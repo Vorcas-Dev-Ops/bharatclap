@@ -418,14 +418,14 @@ export default function AdminSettlementsPage() {
           </thead>
           <tbody className="divide-y divide-gray-50 text-[11px]">
             {filteredSettlements.length === 0 ? (
-              <tr>
-                <td colSpan={11} className="text-center py-6 text-gray-400 font-bold">
+              <tr key="no-settlement-records">
+                <td colSpan={12} className="text-center py-6 text-gray-400 font-bold">
                   No settlement records found.
                 </td>
               </tr>
             ) : (
-              filteredSettlements.map(s => (
-                <tr key={s._id} className={`hover:bg-blue-50/20 transition-colors cursor-pointer ${selectedIds.includes(s._id) ? 'bg-blue-50/40' : ''}`} onClick={() => setSelectedSettlement(s)}>
+              filteredSettlements.map((s, idx) => (
+                <tr key={s._id || s.id || `settlement-${idx}`} className={`hover:bg-blue-50/20 transition-colors cursor-pointer ${selectedIds.includes(s._id) ? 'bg-blue-50/40' : ''}`} onClick={() => setSelectedSettlement(s)}>
                   <td className="pl-2 pr-1 py-1.5" onClick={e => e.stopPropagation()}>
                     {s.status === 'ready_for_payout' ? (
                       <input

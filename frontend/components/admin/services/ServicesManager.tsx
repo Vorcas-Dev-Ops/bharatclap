@@ -237,7 +237,7 @@ export default function ServicesManager() {
     } catch (error: any) {
       const msg = error?.response?.data?.message || error?.userMessage || error?.message || 'Unknown error';
       console.error('Error saving category:', msg);
-      alert('Failed to save category: ' + msg);
+      throw error;
     }
   };
 
@@ -794,6 +794,7 @@ export default function ServicesManager() {
         isOpen={isCategoryModalOpen} 
         onClose={() => setIsCategoryModalOpen(false)} 
         category={editingCategory} 
+        existingCategories={categories}
         onSave={handleSaveCategory} 
       />
       

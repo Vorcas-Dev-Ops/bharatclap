@@ -11,7 +11,7 @@ import { protect, admin, checkPermission, optionalProtect } from '../middleware/
 import { internalAuth } from '../middleware/internalAuth';
 import { otpAbuseProtection } from '../middleware/otpAbuseProtection';
 import { createAdmin, listAdmins, updateAdmin } from '../controllers/admin/adminManagementController';
-import { setup2FA, verifySetup2FA, verify2FA, recover2FA } from '../controllers/admin/twoFactorController';
+import { setup2FA, verifySetup2FA, verify2FA, recover2FA, reset2FA, change2FA, get2FAStatus, initiateSetup2FA } from '../controllers/admin/twoFactorController';
 import {
   validate,
   registerSchema,
@@ -117,6 +117,10 @@ router.post('/admin/2fa/setup', otpLimiter, setup2FA);
 router.post('/admin/2fa/verify-setup', otpLimiter, verifySetup2FA);
 router.post('/admin/2fa/verify', otpLimiter, verify2FA);
 router.post('/admin/2fa/recover', otpLimiter, recover2FA);
+router.post('/admin/2fa/reset', otpLimiter, protect, admin, reset2FA);
+router.get('/admin/2fa/status', protect, admin, get2FAStatus);
+router.post('/admin/2fa/initiate-setup', otpLimiter, protect, admin, initiateSetup2FA);
+router.post('/admin/2fa/change', otpLimiter, protect, admin, change2FA);
 
 // Referral Public/Protected routes
 router.get('/referrals/my-code', protect, getMyReferralCode);

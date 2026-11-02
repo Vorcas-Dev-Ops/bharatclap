@@ -521,7 +521,8 @@ export default function BannersOverview() {
       <Modal
         isOpen={isFormOpen}
         onClose={() => setIsFormOpen(false)}
-        title={editingBanner ? "Edit Promotional Banner" : "Create Promotional Banner"}
+        title={editingBanner ? "Edit Promotional Banner Studio" : "Create Promotional Banner Studio"}
+        size="workbench"
       >
         <BannerForm
           key={editingBanner ? editingBanner._id || editingBanner.id : `new-${defaultAudience}`}

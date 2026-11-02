@@ -461,8 +461,56 @@ export class BookingRepository {
         data.idempotencyKey || null,
       ]
     );
+    const newBookingId = res.rows[0].id;
 
-    return this.findById(res.rows[0].id) as Promise<BookingEntity>;
+    // ponytail: Section A.2 / E — Immutable booking financial snapshot saved once upon creation
+    try {
+      const feeIncl = Number(data.platformFee ?? 49);
+      const feeBase = Math.round((feeIncl / 1.18) * 100) / 100;
+      const feeGst = Math.round((feeIncl - feeBase) * 100) / 100;
+      const basePrice = Number(data.basePrice || 0);
+      const svcGstAmount = Math.round((basePrice * 0.05) * 100) / 100;
+      const commissionPct = 15.0;
+      const commissionAmt = Math.round((basePrice * (commissionPct / 100)) * 100) / 100;
+      const tdsAmt = Math.round((basePrice * 0.001) * 100) / 100;
+      const providerNet = basePrice - commissionAmt - tdsAmt;
+      const customerPayable = Number(data.payableAmount ?? data.finalAmount ?? (basePrice + svcGstAmount + feeIncl));
+      const codDue = customerPayable - providerNet;
+
+      await this.pool.query(
+        `INSERT INTO booking.booking_financial_snapshots (
+           booking_id, snapshot_version, base_price, slot_charge, surge, coupon_code,
+           discount_amount, platform_fee, commission_amount, gst_amount, provider_share,
+           customer_payable, service_gst_rate_pct, service_gst_amount, platform_fee_base,
+           platform_fee_gst, platform_fee_rule_version, commission_pct, tax_regime,
+           cod_due_amount, provider_net_amount, reason
+         ) VALUES (
+           $1, 1, $2, 0, 0, null,
+           $3, $4, $5, $6, $7,
+           $8, 5.0, $6, $9,
+           $10, 1, $11, 'SECTION_9_5_ECO',
+           $12, $7, 'Initial booking snapshot'
+         ) ON CONFLICT (booking_id, snapshot_version) DO NOTHING`,
+        [
+          newBookingId,
+          basePrice,
+          data.discountAmount || 0,
+          feeIncl,
+          commissionAmt,
+          svcGstAmount,
+          providerNet,
+          customerPayable,
+          feeBase,
+          feeGst,
+          commissionPct,
+          codDue,
+        ]
+      );
+    } catch (e: any) {
+      console.error('[BOOKING_SNAPSHOT] Failed to save snapshot:', e.message);
+    }
+
+    return this.findById(newBookingId) as Promise<BookingEntity>;
   }
 
   /**

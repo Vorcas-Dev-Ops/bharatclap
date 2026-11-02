@@ -9,7 +9,7 @@ const CANCELLATION_FEE = 50; // ₹50 standard cancellation fee after provider a
 
 export const handleCustomerCancellation = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
-    const { id } = req.params;
+    const id = req.params.id as string;
     const { reason, reasonCategory } = req.body;
     const userId = (req as any).user?._id || (req as any).user?.id;
 

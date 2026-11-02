@@ -5,7 +5,7 @@ import { AuditLogger } from '../logger/auditLogger';
 export class Provider360Controller {
   static async getProvider360(req: Request, res: Response): Promise<void> {
     try {
-      const { id } = req.params;
+      const id = req.params.id as string;
       const data = await Provider360Service.getProvider360(id);
 
       AuditLogger.log({

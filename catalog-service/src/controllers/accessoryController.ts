@@ -49,7 +49,8 @@ export const getAccessoryById = async (req: Request, res: Response): Promise<voi
       return;
     }
 
-    const accessory = await AccessoryRepository.findById(req.params.id);
+    const id = req.params.id as string;
+    const accessory = await AccessoryRepository.findById(id);
     if (!accessory) {
       res.status(404).json({ message: 'Accessory not found' });
       return;
@@ -91,7 +92,8 @@ export const createAccessory = async (req: Request, res: Response): Promise<void
 // @access  Private/Admin
 export const updateAccessory = async (req: Request, res: Response): Promise<void> => {
   try {
-    const existing = await AccessoryRepository.findById(req.params.id);
+    const id = req.params.id as string;
+    const existing = await AccessoryRepository.findById(id);
     if (!existing) {
       res.status(404).json({ message: 'Accessory not found' });
       return;
@@ -99,7 +101,7 @@ export const updateAccessory = async (req: Request, res: Response): Promise<void
 
     const { title, description, price, image, category, status } = req.body;
 
-    const updated = await AccessoryRepository.update(req.params.id, {
+    const updated = await AccessoryRepository.update(id, {
       title,
       description,
       price,
@@ -121,13 +123,14 @@ export const updateAccessory = async (req: Request, res: Response): Promise<void
 // @access  Private/Admin
 export const deleteAccessory = async (req: Request, res: Response): Promise<void> => {
   try {
-    const existing = await AccessoryRepository.findById(req.params.id);
+    const id = req.params.id as string;
+    const existing = await AccessoryRepository.findById(id);
     if (!existing) {
       res.status(404).json({ message: 'Accessory not found' });
       return;
     }
 
-    await AccessoryRepository.softDelete(req.params.id);
+    await AccessoryRepository.softDelete(id);
     await deleteCache('catalog:accessories:*');
 
     res.json({ message: 'Accessory removed (soft delete) successfully' });

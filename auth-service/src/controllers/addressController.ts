@@ -174,13 +174,14 @@ export const updateAddress = async (req: AuthRequest, res: Response): Promise<vo
       return;
     }
 
-    const targetAddress = await AddressRepository.findById(req.params.id, userId);
+    const id = req.params.id as string;
+    const targetAddress = await AddressRepository.findById(id, userId);
     if (!targetAddress) {
       res.status(404).json({ message: 'Address not found' });
       return;
     }
 
-    const updated = await AddressRepository.update(req.params.id, userId, req.body);
+    const updated = await AddressRepository.update(id, userId, req.body);
     if (!updated) {
       res.status(404).json({ message: 'Address not found or update failed' });
       return;
@@ -204,8 +205,9 @@ export const setDefaultAddress = async (req: AuthRequest, res: Response): Promis
       return;
     }
 
-    await AddressRepository.setDefault(req.params.id, userId);
-    const updated = await AddressRepository.findById(req.params.id, userId);
+    const id = req.params.id as string;
+    await AddressRepository.setDefault(id, userId);
+    const updated = await AddressRepository.findById(id, userId);
     if (!updated) {
       res.status(404).json({ message: 'Address not found' });
       return;
@@ -229,14 +231,15 @@ export const deleteAddress = async (req: AuthRequest, res: Response): Promise<vo
       return;
     }
 
-    const address = await AddressRepository.findById(req.params.id, userId);
+    const id = req.params.id as string;
+    const address = await AddressRepository.findById(id, userId);
     if (!address) {
       res.status(404).json({ message: 'Address not found' });
       return;
     }
 
     const wasDefault = address.is_default;
-    await AddressRepository.softDelete(req.params.id, userId);
+    await AddressRepository.softDelete(id, userId);
 
     // Promote the next address to default if needed
     if (wasDefault) {

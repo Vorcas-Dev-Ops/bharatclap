@@ -133,7 +133,8 @@ export default function BookingsPage() {
     const userData = localStorage.getItem("user");
     if (userData) {
       try {
-        const userId = user?.id || user?._id;
+        const userObj = JSON.parse(userData);
+        const userId = userObj?.id || userObj?._id;
         if (userId) {
           socketInstance = connectSocket(userId, 'provider');
 

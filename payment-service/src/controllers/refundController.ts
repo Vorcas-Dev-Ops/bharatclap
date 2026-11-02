@@ -63,13 +63,29 @@ export const createRefund = async (req: AuthRequest, res: Response): Promise<voi
 export const updateRefundStatus = async (req: AuthRequest, res: Response): Promise<void> => {
   try {
     const { status, refund_reason, amount } = req.body;
-    const refund = await RefundRepository.findById(req.params.id);
+    const id = req.params.id as string;
+    const refund = await RefundRepository.findById(id);
     if (!refund) {
       res.status(404).json({ success: false, message: 'Refund request not found' });
       return;
     }
+    // Resolve the associated payment once (used for guard + status sync)
+    const isTerminalRefund = ['approved', 'completed'].includes(status?.toLowerCase());
+    const payment = isTerminalRefund
+      ? (refund.payment_id ? await PaymentRepository.findById(refund.payment_id) : await PaymentRepository.findByBookingId(refund.booking_id))
+      : null;
 
-    const updated = await RefundRepository.updateRefund(req.params.id, {
+    // ponytail: ghost-refund guard — check BEFORE writing to DB
+    // Online payments must be refunded via the refund-service gateway which actually calls Razorpay
+    if (isTerminalRefund && payment?.razorpay_payment_id) {
+      res.status(400).json({
+        success: false,
+        message: 'Online payment refunds must be processed through the refund gateway service (refund-service). This endpoint cannot execute Razorpay refunds.',
+      });
+      return;
+    }
+
+    const updated = await RefundRepository.updateRefund(id, {
       status,
       reason: refund_reason,
       refundAmount: amount,
@@ -77,39 +93,36 @@ export const updateRefundStatus = async (req: AuthRequest, res: Response): Promi
 
     const finalRefund = updated || refund;
 
-    if (['approved', 'completed', 'COMPLETED'].includes(status?.toLowerCase())) {
-      const payment = refund.payment_id ? await PaymentRepository.findById(refund.payment_id) : await PaymentRepository.findByBookingId(refund.booking_id);
-      if (payment) {
-        await PaymentRepository.updatePaymentStatus(
-          payment.id,
-          'Refunded',
-          `Refund of ₹${finalRefund.amount} processed`
-        );
+    if (isTerminalRefund && payment) {
+      await PaymentRepository.updatePaymentStatus(
+        payment.id,
+        'Refunded',
+        `Refund of ₹${finalRefund.amount} processed`
+      );
 
-        if (payment.booking_id) {
-          try {
-            const axios = (await import('axios')).default;
-            const BOOKING_URL = process.env.BOOKING_SERVICE_URL || 'http://127.0.0.1:5004';
-            await axios.post(`${BOOKING_URL}/api/bookings/internal/update-payment-status`, {
-              payment_id: payment._id,
-              booking_id: payment.booking_id,
-              payment_status: 'refunded',
-            }, {
-              headers: { 'x-internal-service-key': process.env.INTERNAL_SERVICE_KEY || '' }
-            });
-          } catch (err: any) {
-            console.error('[REFUND] Failed to sync refund status to booking service:', err.message);
-          }
+      if (payment.booking_id) {
+        try {
+          const axios = (await import('axios')).default;
+          const BOOKING_URL = process.env.BOOKING_SERVICE_URL || 'http://127.0.0.1:5004';
+          await axios.post(`${BOOKING_URL}/api/bookings/internal/update-payment-status`, {
+            payment_id: payment._id,
+            booking_id: payment.booking_id,
+            payment_status: 'refunded',
+          }, {
+            headers: { 'x-internal-service-key': process.env.INTERNAL_SERVICE_KEY || '' }
+          });
+        } catch (err: any) {
+          console.error('[REFUND] Failed to sync refund status to booking service:', err.message);
         }
-
-        sendNotification(
-          payment.user_id.toString(),
-          'Refund Completed',
-          `Your refund of ₹${finalRefund.amount} has been completed and credited back to your account.`,
-          'payment_alert',
-          { refund_id: finalRefund._id, booking_id: finalRefund.booking_id }
-        ).catch(err => console.error('[NOTIFICATION] Failed to send Refund Completed notification:', err));
       }
+
+      sendNotification(
+        payment.user_id.toString(),
+        'Refund Completed',
+        `Your refund of ₹${finalRefund.amount} has been completed and credited back to your account.`,
+        'payment_alert',
+        { refund_id: finalRefund._id, booking_id: finalRefund.booking_id }
+      ).catch(err => console.error('[NOTIFICATION] Failed to send Refund Completed notification:', err));
     }
 
     res.status(200).json({ success: true, data: finalRefund });

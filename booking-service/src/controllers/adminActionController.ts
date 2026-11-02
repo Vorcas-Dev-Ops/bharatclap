@@ -5,7 +5,7 @@ import { getDb } from '../config/db';
 
 export const handleBookingAdminAction = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
-    const { id } = req.params;
+    const id = req.params.id as string;
     const { action, providerId, reason, note } = req.body;
     const adminId = (req as any).user?._id || (req as any).user?.id || 'admin';
 

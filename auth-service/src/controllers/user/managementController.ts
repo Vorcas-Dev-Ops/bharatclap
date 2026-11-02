@@ -60,7 +60,7 @@ export const toSafeProfile = (row: any) => {
 // @access  Internal (Service Key)
 export const getUserInternalById = async (req: Request, res: Response): Promise<void> => {
   try {
-    const targetId = req.params.id;
+    const targetId = req.params.id as string;
     if (!targetId) {
       res.status(404).json({ message: 'User not found' });
       return;
@@ -183,7 +183,7 @@ export const getUsersBatch = async (req: Request, res: Response): Promise<void> 
 // @access  Private/Admin
 export const updateUser = async (req: Request, res: Response): Promise<void> => {
   try {
-    const targetId = req.params.id;
+    const targetId = req.params.id as string;
     const user = await UserRepository.findById(targetId);
     if (!user) {
       res.status(404).json({ message: 'User not found' });
@@ -230,7 +230,8 @@ export const updateUser = async (req: Request, res: Response): Promise<void> => 
 // @access  Private/Admin
 export const deleteUser = async (req: Request, res: Response): Promise<void> => {
   try {
-    const user = await UserRepository.findById(req.params.id);
+    const id = req.params.id as string;
+    const user = await UserRepository.findById(id);
     if (!user) {
       res.status(404).json({ message: 'User not found' });
       return;

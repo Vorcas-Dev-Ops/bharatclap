@@ -1,5 +1,5 @@
 import { Request, Response } from 'express';
-import { Money, encrypt } from '@bharatclap/shared';
+import { Money, encrypt, calculateSettlement, TaxRegime } from '@bharatclap/shared';
 import { AuthRequest } from '../../middleware/authMiddleware';
 import { getDb } from '../../config/db';
 import { ProviderRepository } from '../../repositories/providerRepository';
@@ -44,49 +44,59 @@ export const createInternalSettlement = async (req: Request, res: Response): Pro
       return;
     }
 
-    // Load configurable finance rates
+    // Load configurable finance rates and hold days
     let cfg: any = {};
     try {
       const cfgRes = await db.query('SELECT settings FROM provider.dispatch_settings LIMIT 1');
       cfg = cfgRes.rows[0]?.settings || {};
     } catch (_) {}
 
-    const gstPct = cfg.gstRateOnCommission ?? 18;
-    const tdsPct = cfg.tdsRateOnGross ?? 1;
-    const tcsPct = cfg.tcsRateOnGross ?? 1;
     const holdDays = cfg.settlementHoldDays ?? 3;
-    const defaultCommPct = cfg.defaultCommissionPercentage ?? 20;
+    const defaultCommPct = cfg.defaultCommissionPercentage ?? 15;
 
-    // Calculations — exact decimal arithmetic via Money utility
-    const gross = Money.from(payable_amount);
-    const comm_pct = Number(commission_percentage || defaultCommPct);
-    const commission = Money.percentage(gross, comm_pct);
-    const gst = Money.percentage(commission, gstPct);
-    const tds = Money.percentage(gross, tdsPct);
-    const tcs = Money.percentage(gross, tcsPct);
+    // Resolve Provider Tax Profile
+    const isPanVerified = Boolean(provider.pan_verified || provider.pan_number);
+    const isGstRegistered = Boolean(provider.is_gst_registered || provider.gstin);
 
-    const gross_amount = gross.toNumber();
-    const commission_amount = commission.toNumber();
-    const gst_on_commission = gst.toNumber();
-    const tds_amount = tds.toNumber();
-    const tcs_amount = tcs.toNumber();
-
-    let net_payable_amount = 0;
-    let cod_due_amount = 0;
-    let status: 'pending_hold' | 'cod_pending';
-    let hold_ends_at: Date | undefined;
-
-    if (payment_type === 'online') {
-      const net = gross.sub(commission).sub(gst).sub(tds).sub(tcs);
-      net_payable_amount = net.toNumber();
-      status = 'pending_hold';
-      hold_ends_at = new Date(Date.now() + holdDays * 24 * 60 * 60 * 1000);
-    } else {
-      // COD
-      const due = commission.add(gst).add(tds).add(tcs);
-      cod_due_amount = due.toNumber();
-      status = 'cod_pending';
+    // Resolve Subservice Tax Regime (if provided or looked up from catalog)
+    let taxRegime: TaxRegime = (req.body.tax_regime as TaxRegime) || 'SECTION_9_5_ECO';
+    if (!req.body.tax_regime && booking_id) {
+      try {
+        const bRes = await db.query(
+          `SELECT ss.tax_regime 
+           FROM booking.bookings b
+           JOIN catalog.subservices ss ON ss.id = b.subservice_id
+           WHERE b.id = $1 LIMIT 1`,
+          [booking_id]
+        );
+        if (bRes.rows[0]?.tax_regime) {
+          taxRegime = bRes.rows[0].tax_regime;
+        }
+      } catch (_) {}
     }
+
+    // Call Authoritative Settlement & Tax Engine
+    const commPct = Number(commission_percentage || defaultCommPct);
+    const platformFeeIncl = Number(req.body.platform_fee_inclusive ?? 49);
+    const calcResult = calculateSettlement({
+      grossAmount: Number(payable_amount || 0),
+      commissionPercentage: commPct,
+      paymentType: payment_type === 'cod' ? 'cod' : 'online',
+      taxRegime,
+      platformFeeInclusive: platformFeeIncl,
+      provider: {
+        isPanVerified,
+        isGstRegistered,
+        panNumber: provider.pan_number,
+      },
+      gigWelfareRule: {
+        state: 'KA', // Karnataka platform gig worker welfare fee
+        ratePct: 1.0,
+        capAmountPerPayout: 1.50, // Statutory cap per payout
+      },
+    });
+
+    const status = payment_type === 'online' ? 'pending_hold' : 'cod_pending';
 
     // Insert into provider.provider_settlements
     const settlementRes = await db.query(
@@ -94,12 +104,14 @@ export const createInternalSettlement = async (req: Request, res: Response): Pro
          provider_id, booking_id, booking_display_id, service_name, variant_name,
          payment_type, gross_amount, commission_percentage, commission_amount,
          gst_on_commission, tds_amount, tcs_amount, net_payable_amount, cod_due_amount,
-         status, audit_trail
+         service_gst_amount, platform_fee_base, platform_fee_gst, customer_total_amount,
+         status, statutory_rate_snapshot, levy_snapshot, audit_trail
        ) VALUES (
          $1, $2, $3, $4, $5,
          $6, $7, $8, $9,
          $10, $11, $12, $13, $14,
-         $15, $16::jsonb
+         $15, $16, $17, $18,
+         $19, $20::jsonb, $21::jsonb, $22::jsonb
        ) RETURNING *`,
       [
         provider.id,
@@ -108,25 +120,32 @@ export const createInternalSettlement = async (req: Request, res: Response): Pro
         service_name || '',
         variant_name || '',
         payment_type,
-        gross_amount,
-        comm_pct,
-        commission_amount,
-        gst_on_commission,
-        tds_amount,
-        tcs_amount,
-        net_payable_amount,
-        cod_due_amount,
+        calcResult.grossAmount,
+        commPct,
+        calcResult.commissionAmount,
+        calcResult.gstOnCommission,
+        calcResult.tdsAmount,
+        calcResult.tcsAmount,
+        calcResult.netPayableToProvider,
+        calcResult.codDueAmount,
+        calcResult.serviceGstAmount,
+        calcResult.platformFeeBase,
+        calcResult.platformFeeGst,
+        calcResult.customerTotalAmount,
         status,
+        JSON.stringify(calcResult.explainability),
+        JSON.stringify(calcResult.platformGigLevy || {}),
         JSON.stringify([{
           action: 'SETTLEMENT_CREATED',
           performed_by: 'system',
           timestamp: new Date().toISOString(),
-          notes: `Settlement initialized for ${payment_type} payment`
+          notes: `Settlement initialized for ${payment_type} (${calcResult.explainability.note}). Net: ₹${calcResult.netPayableToProvider}, COD Due: ₹${calcResult.codDueAmount}`
         }])
       ]
     );
 
     const settlement = settlementRes.rows[0];
+    const cod_due_amount = calcResult.codDueAmount;
 
     // If COD, update provider COD due balance
     if (payment_type === 'cod' && cod_due_amount > 0) {
@@ -753,8 +772,9 @@ export const createManualAdjustmentAdmin = async (req: AuthRequest, res: Respons
 // @access  Private/Admin
 export const releaseSettlementPayoutAdmin = async (req: AuthRequest, res: Response): Promise<void> => {
   try {
-    const success = await processSingleSettlementPayout(req.params.id, { skipCapCheck: true });
-    const settlement = await SettlementRepository.findById(req.params.id);
+    const id = req.params.id as string;
+    const success = await processSingleSettlementPayout(id, { skipCapCheck: true });
+    const settlement = await SettlementRepository.findById(id);
 
     if (success || settlement?.status === 'paid' || settlement?.status === 'processing') {
       res.json({

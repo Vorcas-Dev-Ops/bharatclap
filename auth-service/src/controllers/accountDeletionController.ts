@@ -212,7 +212,7 @@ export const getDeletionStatus = async (req: AuthRequest, res: Response): Promis
 // 5. Internal Status Check
 export const getUserDeletionStatusInternal = async (req: Request, res: Response): Promise<void> => {
   try {
-    const userId = req.params.userId;
+    const userId = req.params.userId as string;
     const request = await AccountDeletionRepository.findActiveRequest(userId);
     res.json({
       hasActiveRequest: Boolean(request),
@@ -240,7 +240,7 @@ export const getAdminDeletionRequests = async (req: Request, res: Response): Pro
 // 7. Admin Clear Financial Action
 export const adminClearFinancialAction = async (req: Request, res: Response): Promise<void> => {
   try {
-    const { id } = req.params;
+    const id = req.params.id as string;
     const updated = await AccountDeletionRepository.updateStatus(id, 'completed', new Date());
     res.json({ success: true, data: updated });
   } catch (error: any) {

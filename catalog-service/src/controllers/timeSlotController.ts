@@ -112,17 +112,18 @@ export const createTimeSlotRule = async (req: Request, res: Response): Promise<v
 // PUT update a rule (with versioning & audit log)
 export const updateTimeSlotRule = async (req: Request, res: Response): Promise<void> => {
   try {
-    const existingRule = await TimeSlotRepository.findById(req.params.id);
+    const id = req.params.id as string;
+    const existingRule = await TimeSlotRepository.findById(id);
     if (!existingRule) {
       res.status(404).json({ message: 'Rule not found' });
       return;
     }
 
-    const updatedRule = await TimeSlotRepository.update(req.params.id, req.body);
+    const updatedRule = await TimeSlotRepository.update(id, req.body);
 
     const adminUser = (req as any).user || {};
     await TimeSlotRepository.recordAudit({
-      ruleId: req.params.id,
+      ruleId: id,
       fieldChanged: 'updated',
       oldValue: existingRule,
       newValue: updatedRule,
@@ -138,17 +139,18 @@ export const updateTimeSlotRule = async (req: Request, res: Response): Promise<v
 // DELETE a rule (soft delete to archived)
 export const deleteTimeSlotRule = async (req: Request, res: Response): Promise<void> => {
   try {
-    const existingRule = await TimeSlotRepository.findById(req.params.id);
+    const id = req.params.id as string;
+    const existingRule = await TimeSlotRepository.findById(id);
     if (!existingRule) {
       res.status(404).json({ message: 'Rule not found' });
       return;
     }
 
-    await TimeSlotRepository.update(req.params.id, { isActive: false, status: 'archived' });
+    await TimeSlotRepository.update(id, { isActive: false, status: 'archived' });
 
     const adminUser = (req as any).user || {};
     await TimeSlotRepository.recordAudit({
-      ruleId: req.params.id,
+      ruleId: id,
       fieldChanged: 'status',
       oldValue: existingRule.status,
       newValue: 'archived',
@@ -164,18 +166,19 @@ export const deleteTimeSlotRule = async (req: Request, res: Response): Promise<v
 // PATCH toggle isActive
 export const toggleTimeSlotRule = async (req: Request, res: Response): Promise<void> => {
   try {
-    const existingRule = await TimeSlotRepository.findById(req.params.id);
+    const id = req.params.id as string;
+    const existingRule = await TimeSlotRepository.findById(id);
     if (!existingRule) {
       res.status(404).json({ message: 'Rule not found' });
       return;
     }
 
     const newActive = !existingRule.isActive;
-    const updated = await TimeSlotRepository.update(req.params.id, { isActive: newActive });
+    const updated = await TimeSlotRepository.update(id, { isActive: newActive });
 
     const adminUser = (req as any).user || {};
     await TimeSlotRepository.recordAudit({
-      ruleId: req.params.id,
+      ruleId: id,
       fieldChanged: 'is_active',
       oldValue: existingRule.isActive,
       newValue: newActive,

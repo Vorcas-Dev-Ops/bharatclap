@@ -177,7 +177,7 @@ export const getProviderStats = async (req: Request, res: Response): Promise<voi
 // @access  Private/Admin
 export const getProviderById = async (req: Request, res: Response): Promise<void> => {
   try {
-    const provider = await ProviderRepository.findById(req.params.id);
+    const provider = await ProviderRepository.findById(req.params.id as string);
     if (!provider) {
       res.status(404).json({ message: 'Provider not found' });
       return;
@@ -267,7 +267,7 @@ export const createProvider = async (req: Request, res: Response): Promise<void>
 export const updateProvider = async (req: Request, res: Response): Promise<void> => {
   try {
     const db = getDb();
-    const provider = await ProviderRepository.findById(req.params.id);
+    const provider = await ProviderRepository.findById(req.params.id as string);
     if (!provider) {
       res.status(404).json({ message: 'Provider not found' });
       return;
@@ -402,7 +402,7 @@ export const releaseProviderAdmin = async (req: Request, res: Response): Promise
   try {
     const db = getDb();
     const { force } = req.body;
-    const providerId = req.params.id;
+    const providerId = req.params.id as string;
 
     const provider = await ProviderRepository.findById(providerId);
     if (!provider) {

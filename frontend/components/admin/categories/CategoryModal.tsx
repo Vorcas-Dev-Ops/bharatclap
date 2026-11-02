@@ -11,11 +11,14 @@ interface CategoryModalProps {
   isOpen: boolean;
   onClose: () => void;
   category: any | null;
-  onSave: (category: any) => void;
+  existingCategories?: any[];
+  onSave: (category: any) => Promise<void> | void;
 }
 
-const CategoryModal: React.FC<CategoryModalProps> = ({ isOpen, onClose, category, onSave }) => {
+const CategoryModal: React.FC<CategoryModalProps> = ({ isOpen, onClose, category, existingCategories = [], onSave }) => {
   const [mounted, setMounted] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [isSaving, setIsSaving] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [formData, setFormData] = useState({
     category_name: '',
@@ -36,6 +39,8 @@ const CategoryModal: React.FC<CategoryModalProps> = ({ isOpen, onClose, category
   useEffect(() => {
     if (isOpen) {
       document.body.style.overflow = 'hidden';
+      setError(null);
+      setIsSaving(false);
       if (category) {
         setFormData({
           category_name: category.category_name || category.name || '',
@@ -69,28 +74,63 @@ const CategoryModal: React.FC<CategoryModalProps> = ({ isOpen, onClose, category
     };
   }, [isOpen, category]);
 
+  const currentId = category?.id || category?._id;
+  const cleanName = formData.category_name.trim().toLowerCase();
+  const cleanSlug = formData.slug.trim().toLowerCase();
+
+  const isNameDuplicate = cleanName.length > 0 && existingCategories.some((c: any) => {
+    const cId = c.id || c._id;
+    if (currentId && cId === currentId) return false;
+    return (c.name || c.category_name || '').trim().toLowerCase() === cleanName;
+  });
+
+  const isSlugDuplicate = cleanSlug.length > 0 && existingCategories.some((c: any) => {
+    const cId = c.id || c._id;
+    if (currentId && cId === currentId) return false;
+    return (c.slug || '').trim().toLowerCase() === cleanSlug;
+  });
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const { codeLocked, ...payload } = formData;
-    // ponytail: don't send empty code — backend validates it even when empty string
-    if (!payload.code) delete (payload as any).code;
-
-    let optimizedIcon = payload.icon;
-    let optimizedImage = payload.image;
-    if (optimizedIcon && optimizedIcon.startsWith('data:image/')) {
-      optimizedIcon = await optimizeDataUrl(optimizedIcon, 1000, 1000, 0.85);
+    if (isNameDuplicate) {
+      setError(`A category named "${formData.category_name.trim()}" already exists. Please choose a different name.`);
+      return;
     }
-    if (optimizedImage && optimizedImage.startsWith('data:image/')) {
-      optimizedImage = await optimizeDataUrl(optimizedImage, 1000, 1000, 0.85);
+    if (isSlugDuplicate) {
+      setError(`The slug "${formData.slug.trim()}" is already in use. Please enter a unique slug.`);
+      return;
     }
 
-    onSave({
-      ...payload,
-      icon: optimizedIcon,
-      image: optimizedImage,
-      serviceCount: category ? category.serviceCount : 0,
-    });
-    // NOTE: do NOT call onClose() here — the parent's async onSave handler closes this modal on success
+    setError(null);
+    setIsSaving(true);
+
+    try {
+      const { codeLocked, ...payload } = formData;
+      // ponytail: don't send empty code — backend validates it even when empty string
+      if (!payload.code) delete (payload as any).code;
+
+      let optimizedIcon = payload.icon;
+      let optimizedImage = payload.image;
+      if (optimizedIcon && optimizedIcon.startsWith('data:image/')) {
+        optimizedIcon = await optimizeDataUrl(optimizedIcon, 1000, 1000, 0.85);
+      }
+      if (optimizedImage && optimizedImage.startsWith('data:image/')) {
+        optimizedImage = await optimizeDataUrl(optimizedImage, 1000, 1000, 0.85);
+      }
+
+      await onSave({
+        ...payload,
+        icon: optimizedIcon,
+        image: optimizedImage,
+        serviceCount: category ? category.serviceCount : 0,
+      });
+      // NOTE: do NOT call onClose() here — the parent's async onSave handler closes this modal on success
+    } catch (err: any) {
+      const msg = err?.response?.data?.message || err?.userMessage || err?.message || 'Failed to save category';
+      setError(msg);
+    } finally {
+      setIsSaving(false);
+    }
   };
 
   if (!mounted || !isOpen) return null;
@@ -130,6 +170,13 @@ const CategoryModal: React.FC<CategoryModalProps> = ({ isOpen, onClose, category
           <form onSubmit={handleSubmit} className="flex-1 overflow-hidden flex flex-col">
             <div className="flex-1 overflow-y-auto px-8 py-6 space-y-4 custom-scrollbar">
 
+            {error && (
+              <div className="p-4 bg-red-50 border border-red-200 rounded-2xl flex items-start gap-2.5 text-xs font-bold text-red-600 animate-in fade-in">
+                <span className="text-base leading-none">⚠️</span>
+                <span className="flex-1 leading-relaxed">{error}</span>
+              </div>
+            )}
+
             {/* Form Section Hub */}
             <div className="bg-[#F8FAFC] border border-gray-100 p-6 rounded-[2rem] space-y-4 relative group">
               <div className="absolute inset-0 rounded-[2rem] overflow-hidden pointer-events-none">
@@ -153,9 +200,17 @@ const CategoryModal: React.FC<CategoryModalProps> = ({ isOpen, onClose, category
                         const name = e.target.value;
                         const slug = name.toLowerCase().replace(/ /g, '-').replace(/[^\w-]+/g, '');
                         setFormData({ ...formData, category_name: name, slug: (category && category.slug) ? formData.slug : slug });
+                        setError(null);
                       }}
-                      className="w-full px-4 py-3 bg-white border border-gray-100 rounded-2xl text-xs font-bold text-gray-700 focus:outline-none focus:ring-4 focus:ring-blue-500/10 focus:border-blue-200 transition-all"
+                      className={`w-full px-4 py-3 bg-white border rounded-2xl text-xs font-bold text-gray-700 focus:outline-none focus:ring-4 transition-all ${
+                        isNameDuplicate
+                          ? 'border-amber-300 focus:ring-amber-500/10 focus:border-amber-400'
+                          : 'border-gray-100 focus:ring-blue-500/10 focus:border-blue-200'
+                      }`}
                     />
+                    {isNameDuplicate && (
+                      <p className="text-[10px] text-amber-600 font-bold ml-1 mt-1">⚠️ A category with this name already exists.</p>
+                    )}
                   </div>
 
                   <div className="space-y-1">
@@ -186,9 +241,19 @@ const CategoryModal: React.FC<CategoryModalProps> = ({ isOpen, onClose, category
                       required
                       placeholder="e.g. electrical-services"
                       value={formData.slug}
-                      onChange={(e) => setFormData({ ...formData, slug: e.target.value.toLowerCase().replace(/ /g, '-') })}
-                      className="w-full px-4 py-3 bg-white border border-gray-100 rounded-2xl text-xs font-bold text-gray-700 focus:outline-none focus:ring-4 focus:ring-blue-500/10 focus:border-blue-200 transition-all"
+                      onChange={(e) => {
+                        setFormData({ ...formData, slug: e.target.value.toLowerCase().replace(/ /g, '-') });
+                        setError(null);
+                      }}
+                      className={`w-full px-4 py-3 bg-white border rounded-2xl text-xs font-bold text-gray-700 focus:outline-none focus:ring-4 transition-all ${
+                        isSlugDuplicate
+                          ? 'border-amber-300 focus:ring-amber-500/10 focus:border-amber-400'
+                          : 'border-gray-100 focus:ring-blue-500/10 focus:border-blue-200'
+                      }`}
                     />
+                    {isSlugDuplicate && (
+                      <p className="text-[10px] text-amber-600 font-bold ml-1 mt-1">⚠️ This slug is already in use.</p>
+                    )}
                   </div>
                 </div>
 
@@ -349,9 +414,10 @@ const CategoryModal: React.FC<CategoryModalProps> = ({ isOpen, onClose, category
               </button>
               <button
                 type="submit"
-                className="flex-[2] py-4 bg-blue-600 text-white rounded-2xl text-[10px] font-black tracking-widest shadow-lg shadow-blue-200 hover:scale-105 active:scale-95 transition-all flex items-center justify-center gap-2"
+                disabled={isSaving || isNameDuplicate || isSlugDuplicate}
+                className="flex-[2] py-4 bg-blue-600 disabled:bg-blue-300 disabled:cursor-not-allowed text-white rounded-2xl text-[10px] font-black tracking-widest shadow-lg shadow-blue-200 hover:scale-105 active:scale-95 transition-all flex items-center justify-center gap-2"
               >
-                <Save size={14} /> {category ? 'Update Category' : 'Save Category'}
+                <Save size={14} /> {isSaving ? 'Saving...' : category ? 'Update Category' : 'Save Category'}
               </button>
             </div>
           </form>

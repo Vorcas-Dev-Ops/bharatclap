@@ -1,136 +1,251 @@
-version: '3.8'
-
 services:
   # ----------------------------------------------------
-  # INFRASTRUCTURE DATABASES
+  # INFRASTRUCTURE: POSTGRESQL (WITH POSTGIS) & REDIS
   # ----------------------------------------------------
-  mongodb:
-    image: mongo:latest
-    container_name: serviceapp-mongodb
+  postgres:
+    image: postgis/postgis:16-3.4-alpine
+    container_name: bharatclap-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: bharatclap_migration_test
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
     ports:
-      - "127.0.0.1:27018:27017" # Bound strictly to loopback to prevent external port scanning
+      # Bound to host 5433 by default to avoid collision with local Windows Postgres (5432)
+      - "${POSTGRES_PORT:-5433}:5432"
     volumes:
-      - mongodb_data:/data/db
+      - postgres_data:/var/lib/postgresql/data
     networks:
-      - serviceapp-network
+      - bharatclap-network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d bharatclap_migration_test"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
 
   redis:
     image: redis:alpine
-    container_name: serviceapp-redis
+    container_name: bharatclap-redis
+    restart: unless-stopped
     ports:
-      - "127.0.0.1:6379:6379" # Bound strictly to loopback
+      # Bound to host 6380 by default to avoid collision with local Windows Redis (6379)
+      - "${REDIS_PORT:-6380}:6379"
+    volumes:
+      - redis_data:/data
     networks:
-      - serviceapp-network
+      - bharatclap-network
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
 
   # ----------------------------------------------------
-  # MICROSERVICES
+  # BACKEND MICROSERVICES
   # ----------------------------------------------------
   auth-service:
-    build: ./auth-service
-    container_name: serviceapp-auth-service
+    build:
+      context: .
+      dockerfile: ./auth-service/Dockerfile
+    container_name: bharatclap-auth-service
+    restart: unless-stopped
     ports:
-      - "127.0.0.1:5001:5001"
+      - "5001:5001"
     environment:
       - PORT=5001
-      - MONGO_URI=mongodb://mongodb:27017/auth_db
-      - JWT_SECRET=${JWT_SECRET}
-      - JWT_REFRESH_SECRET=${JWT_REFRESH_SECRET}
-      - INTERNAL_SERVICE_KEY=${INTERNAL_SERVICE_KEY}
+      - DATABASE_URL=postgresql://postgres:postgres@postgres:5432/bharatclap_migration_test
+      - PG_URI=postgresql://postgres:postgres@postgres:5432/bharatclap_migration_test
+      - REDIS_URL=redis://redis:6379
+      - JWT_SECRET=${JWT_SECRET:-e54a5ea657fd1d25d021433b58a9c6e101d63feb4f6549cc9520bd3c2d815222}
+      - JWT_REFRESH_SECRET=${JWT_REFRESH_SECRET:-f72c3d9a184e56b02a9c41d7e8f0a3b2c1d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8}
+      - INTERNAL_SERVICE_KEY=${INTERNAL_SERVICE_KEY:-2a6c1e55ff67db6dfde863d08f7fbdf9435b5463ff868bdcf0eb3d08c5c709e2}
+      - MSG91_AUTHKEY=${MSG91_AUTHKEY:-558212AK153nZQZ6aaa6346P1}
+      - MSG91_TEMPLATE_ID=${MSG91_TEMPLATE_ID:-6aaa60f6dc11c03f81012382}
+      - MSG91_SENDER_ID=${MSG91_SENDER_ID:-BHRTCP}
     depends_on:
-      - redis
-      - mongodb
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
     networks:
-      - serviceapp-network
+      - bharatclap-network
 
   catalog-service:
-    build: ./catalog-service
-    container_name: serviceapp-catalog-service
+    build:
+      context: .
+      dockerfile: ./catalog-service/Dockerfile
+    container_name: bharatclap-catalog-service
+    restart: unless-stopped
     ports:
-      - "127.0.0.1:5002:5002"
+      - "5002:5002"
     environment:
       - PORT=5002
-      - MONGO_URI=mongodb://mongodb:27017/catalog_db
+      - DATABASE_URL=postgresql://postgres:postgres@postgres:5432/bharatclap_migration_test
+      - PG_URI=postgresql://postgres:postgres@postgres:5432/bharatclap_migration_test
       - REDIS_URL=redis://redis:6379
-      - JWT_SECRET=${JWT_SECRET}
-      - INTERNAL_SERVICE_KEY=${INTERNAL_SERVICE_KEY}
+      - JWT_SECRET=${JWT_SECRET:-e54a5ea657fd1d25d021433b58a9c6e101d63feb4f6549cc9520bd3c2d815222}
+      - INTERNAL_SERVICE_KEY=${INTERNAL_SERVICE_KEY:-2a6c1e55ff67db6dfde863d08f7fbdf9435b5463ff868bdcf0eb3d08c5c709e2}
     depends_on:
-      - redis
-      - mongodb
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
     networks:
-      - serviceapp-network
+      - bharatclap-network
 
   provider-service:
-    build: ./provider-service
-    container_name: serviceapp-provider-service
+    build:
+      context: .
+      dockerfile: ./provider-service/Dockerfile
+    container_name: bharatclap-provider-service
+    restart: unless-stopped
     ports:
-      - "127.0.0.1:5003:5003"
+      - "5003:5003"
     environment:
       - PORT=5003
-      - MONGO_URI=mongodb://mongodb:27017/provider_db
-      - JWT_SECRET=${JWT_SECRET}
-      - INTERNAL_SERVICE_KEY=${INTERNAL_SERVICE_KEY}
+      - DATABASE_URL=postgresql://postgres:postgres@postgres:5432/bharatclap_migration_test
+      - PG_URI=postgresql://postgres:postgres@postgres:5432/bharatclap_migration_test
+      - REDIS_URL=redis://redis:6379
+      - JWT_SECRET=${JWT_SECRET:-e54a5ea657fd1d25d021433b58a9c6e101d63feb4f6549cc9520bd3c2d815222}
+      - INTERNAL_SERVICE_KEY=${INTERNAL_SERVICE_KEY:-2a6c1e55ff67db6dfde863d08f7fbdf9435b5463ff868bdcf0eb3d08c5c709e2}
+      - GOOGLE_MAPS_API_KEY=${GOOGLE_MAPS_API_KEY:-AIzaSyAmSj58A2FgZ-y6FOWadm4_AoxZfuWZJx4}
+      - RAZORPAY_KEY_ID=${RAZORPAY_KEY_ID:-rzp_test_TCwlsGgFYgQdGL}
+      - RAZORPAY_KEY_SECRET=${RAZORPAY_KEY_SECRET:-BEx2OBXwYoQI4YHuVIYh7cSB}
     depends_on:
-      - redis
-      - mongodb
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
     networks:
-      - serviceapp-network
+      - bharatclap-network
 
   booking-service:
-    build: ./booking-service
-    container_name: serviceapp-booking-service
+    build:
+      context: .
+      dockerfile: ./booking-service/Dockerfile
+    container_name: bharatclap-booking-service
+    restart: unless-stopped
     ports:
-      - "127.0.0.1:5004:5004"
+      - "5004:5004"
     environment:
       - PORT=5004
-      - MONGO_URI=mongodb://mongodb:27017/booking_db
-      - JWT_SECRET=${JWT_SECRET}
-      - INTERNAL_SERVICE_KEY=${INTERNAL_SERVICE_KEY}
+      - DATABASE_URL=postgresql://postgres:postgres@postgres:5432/bharatclap_migration_test
+      - PG_URI=postgresql://postgres:postgres@postgres:5432/bharatclap_migration_test
+      - REDIS_URL=redis://redis:6379
+      - JWT_SECRET=${JWT_SECRET:-e54a5ea657fd1d25d021433b58a9c6e101d63feb4f6549cc9520bd3c2d815222}
+      - INTERNAL_SERVICE_KEY=${INTERNAL_SERVICE_KEY:-2a6c1e55ff67db6dfde863d08f7fbdf9435b5463ff868bdcf0eb3d08c5c709e2}
     depends_on:
-      - redis
-      - mongodb
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
     networks:
-      - serviceapp-network
+      - bharatclap-network
 
   payment-service:
-    build: ./payment-service
-    container_name: serviceapp-payment-service
+    build:
+      context: .
+      dockerfile: ./payment-service/Dockerfile
+    container_name: bharatclap-payment-service
+    restart: unless-stopped
     ports:
-      - "127.0.0.1:5005:5005"
+      - "5005:5005"
     environment:
       - PORT=5005
-      - MONGO_URI=mongodb://mongodb:27017/payment_db
-      - JWT_SECRET=${JWT_SECRET}
-      - INTERNAL_SERVICE_KEY=${INTERNAL_SERVICE_KEY}
-      - RAZORPAY_WEBHOOK_SECRET=${RAZORPAY_WEBHOOK_SECRET}
+      - DATABASE_URL=postgresql://postgres:postgres@postgres:5432/bharatclap_migration_test
+      - PG_URI=postgresql://postgres:postgres@postgres:5432/bharatclap_migration_test
+      - REDIS_URL=redis://redis:6379
+      - JWT_SECRET=${JWT_SECRET:-e54a5ea657fd1d25d021433b58a9c6e101d63feb4f6549cc9520bd3c2d815222}
+      - INTERNAL_SERVICE_KEY=${INTERNAL_SERVICE_KEY:-2a6c1e55ff67db6dfde863d08f7fbdf9435b5463ff868bdcf0eb3d08c5c709e2}
+      - RAZORPAY_KEY_ID=${RAZORPAY_KEY_ID:-rzp_test_TCwlsGgFYgQdGL}
+      - RAZORPAY_KEY_SECRET=${RAZORPAY_KEY_SECRET:-BEx2OBXwYoQI4YHuVIYh7cSB}
+      - RAZORPAY_WEBHOOK_SECRET=${RAZORPAY_WEBHOOK_SECRET:-BEx2OBXwYoQI4YHuVIYh7cSB}
     depends_on:
-      - redis
-      - mongodb
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
     networks:
-      - serviceapp-network
+      - bharatclap-network
 
   notification-service:
-    build: ./notification-service
-    container_name: serviceapp-notification-service
+    build:
+      context: .
+      dockerfile: ./notification-service/Dockerfile
+    container_name: bharatclap-notification-service
+    restart: unless-stopped
     ports:
-      - "127.0.0.1:5006:5006"
+      - "5006:5006"
     environment:
       - PORT=5006
-      - MONGO_URI=mongodb://mongodb:27017/notification_db
+      - DATABASE_URL=postgresql://postgres:postgres@postgres:5432/bharatclap_migration_test
+      - PG_URI=postgresql://postgres:postgres@postgres:5432/bharatclap_migration_test
       - REDIS_URL=redis://redis:6379
-      - JWT_SECRET=${JWT_SECRET}
-      - INTERNAL_SERVICE_KEY=${INTERNAL_SERVICE_KEY}
+      - JWT_SECRET=${JWT_SECRET:-e54a5ea657fd1d25d021433b58a9c6e101d63feb4f6549cc9520bd3c2d815222}
+      - INTERNAL_SERVICE_KEY=${INTERNAL_SERVICE_KEY:-2a6c1e55ff67db6dfde863d08f7fbdf9435b5463ff868bdcf0eb3d08c5c709e2}
     depends_on:
-      - redis
-      - mongodb
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
     networks:
-      - serviceapp-network
+      - bharatclap-network
+
+  refund-service:
+    build:
+      context: .
+      dockerfile: ./refund-service/Dockerfile
+    container_name: bharatclap-refund-service
+    restart: unless-stopped
+    ports:
+      - "5007:5007"
+    environment:
+      - PORT=5007
+      - DATABASE_URL=postgresql://postgres:postgres@postgres:5432/bharatclap_migration_test
+      - PG_URI=postgresql://postgres:postgres@postgres:5432/bharatclap_migration_test
+      - REDIS_URL=redis://redis:6379
+      - JWT_SECRET=${JWT_SECRET:-e54a5ea657fd1d25d021433b58a9c6e101d63feb4f6549cc9520bd3c2d815222}
+      - INTERNAL_SERVICE_KEY=${INTERNAL_SERVICE_KEY:-2a6c1e55ff67db6dfde863d08f7fbdf9435b5463ff868bdcf0eb3d08c5c709e2}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - bharatclap-network
+
+  admin-service:
+    build:
+      context: .
+      dockerfile: ./admin-service/Dockerfile
+    container_name: bharatclap-admin-service
+    restart: unless-stopped
+    ports:
+      - "5008:5008"
+    environment:
+      - PORT=5008
+      - DATABASE_URL=postgresql://postgres:postgres@postgres:5432/bharatclap_migration_test
+      - PG_URI=postgresql://postgres:postgres@postgres:5432/bharatclap_migration_test
+      - REDIS_URL=redis://redis:6379
+      - JWT_SECRET=${JWT_SECRET:-e54a5ea657fd1d25d021433b58a9c6e101d63feb4f6549cc9520bd3c2d815222}
+      - INTERNAL_SERVICE_KEY=${INTERNAL_SERVICE_KEY:-2a6c1e55ff67db6dfde863d08f7fbdf9435b5463ff868bdcf0eb3d08c5c709e2}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - bharatclap-network
 
   # ----------------------------------------------------
   # UNIFIED ENTRY API GATEWAY (Port 5000)
   # ----------------------------------------------------
   api-gateway:
-    build: ./api-gateway
-    container_name: serviceapp-api-gateway
+    build:
+      context: .
+      dockerfile: ./api-gateway/Dockerfile
+    container_name: bharatclap-api-gateway
+    restart: unless-stopped
     ports:
       - "5000:5000"
     environment:
@@ -141,8 +256,12 @@ services:
       - BOOKING_SERVICE_URL=http://booking-service:5004
       - PAYMENT_SERVICE_URL=http://payment-service:5005
       - NOTIFICATION_SERVICE_URL=http://notification-service:5006
-      - CORS_ORIGINS=http://localhost:3000,http://localhost:5173,https://bharatclap.in
-      - INTERNAL_SERVICE_KEY=${INTERNAL_SERVICE_KEY}
+      - REFUND_SERVICE_URL=http://refund-service:5007
+      - ADMIN_SERVICE_URL=http://admin-service:5008
+      - REDIS_URL=redis://redis:6379
+      - CORS_ORIGINS=http://localhost:3000,http://127.0.0.1:3000,http://frontend:3000,https://bharatclap.in
+      - INTERNAL_SERVICE_KEY=${INTERNAL_SERVICE_KEY:-2a6c1e55ff67db6dfde863d08f7fbdf9435b5463ff868bdcf0eb3d08c5c709e2}
+      - JWT_SECRET=${JWT_SECRET:-e54a5ea657fd1d25d021433b58a9c6e101d63feb4f6549cc9520bd3c2d815222}
     depends_on:
       - auth-service
       - catalog-service
@@ -150,13 +269,42 @@ services:
       - booking-service
       - payment-service
       - notification-service
+      - refund-service
+      - admin-service
+      - redis
     networks:
-      - serviceapp-network
+      - bharatclap-network
+
+  # ----------------------------------------------------
+  # FRONTEND (Next.js - Port 3000)
+  # ----------------------------------------------------
+  frontend:
+    build:
+      context: .
+      dockerfile: ./frontend/Dockerfile
+    container_name: bharatclap-frontend
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    environment:
+      - PORT=3000
+      - NEXT_PUBLIC_BACKEND_URL=http://localhost:5000
+      - NEXT_PUBLIC_API_URL=/api
+      - API_GATEWAY_INTERNAL_URL=http://api-gateway:5000
+      - NEXT_PUBLIC_RAZORPAY_KEY_ID=rzp_test_TCwlsGgFYgQdGL
+      - NEXT_PUBLIC_GOOGLE_MAPS_API_KEY=${GOOGLE_MAPS_API_KEY:-AIzaSyAmSj58A2FgZ-y6FOWadm4_AoxZfuWZJx4}
+      - JWT_SECRET=${JWT_SECRET:-e54a5ea657fd1d25d021433b58a9c6e101d63feb4f6549cc9520bd3c2d815222}
+    depends_on:
+      - api-gateway
+    networks:
+      - bharatclap-network
 
 networks:
-  serviceapp-network:
+  bharatclap-network:
     driver: bridge
 
 volumes:
-  mongodb_data:
+  postgres_data:
+    driver: local
+  redis_data:
     driver: local

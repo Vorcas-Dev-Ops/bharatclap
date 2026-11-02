@@ -5,6 +5,7 @@ import { sendSuccess, sendError, ErrorCodes, Money } from '@bharatclap/shared';
 // 1. Generate Booking Payment QR Payload
 export const generateBookingQr = async (req: Request, res: Response): Promise<void> => {
   try {
+    const callerId = (req as any).user?._id;
     const { bookingId, providerId, customerId, upiId, displayName, amountBreakdown, idempotencyKey } = req.body;
 
     const bId = (typeof bookingId === 'object' && bookingId !== null) ? String(bookingId._id || bookingId.id || bookingId) : String(bookingId || '');
@@ -15,6 +16,12 @@ export const generateBookingQr = async (req: Request, res: Response): Promise<vo
 
     if (!bId || !amt) {
       sendError(res, 400, 'Missing required booking or amount details for QR generation', ErrorCodes.VALIDATION_ERROR);
+      return;
+    }
+
+    // ponytail: IDOR guard — caller must be the provider generating the QR
+    if (callerId && pId && String(callerId) !== String(pId)) {
+      sendError(res, 403, 'Forbidden: caller is not the provider for this booking', ErrorCodes.FORBIDDEN || 'FORBIDDEN');
       return;
     }
 
@@ -95,6 +102,7 @@ export const generateBookingQr = async (req: Request, res: Response): Promise<vo
 // 2. Customer Confirms UPI Payment
 export const customerConfirmUpi = async (req: Request, res: Response): Promise<void> => {
   try {
+    const callerId = (req as any).user?._id;
     const { collectionId, transactionReference } = req.body;
 
     if (!collectionId) {
@@ -105,6 +113,12 @@ export const customerConfirmUpi = async (req: Request, res: Response): Promise<v
     const collection = await CollectionRepository.findById(collectionId);
     if (!collection) {
       sendError(res, 404, 'Provider collection record not found', ErrorCodes.NOT_FOUND);
+      return;
+    }
+
+    // ponytail: IDOR guard — only the booking's customer may confirm
+    if (callerId && collection.customer_id && String(callerId) !== String(collection.customer_id)) {
+      sendError(res, 403, 'Forbidden: only the booking customer can confirm payment', ErrorCodes.FORBIDDEN || 'FORBIDDEN');
       return;
     }
 
@@ -135,6 +149,7 @@ export const customerConfirmUpi = async (req: Request, res: Response): Promise<v
 // 3. Provider Confirms Receipt of UPI Payment
 export const providerConfirmUpi = async (req: Request, res: Response): Promise<void> => {
   try {
+    const callerId = (req as any).user?._id;
     const { collectionId } = req.body;
 
     if (!collectionId) {
@@ -145,6 +160,12 @@ export const providerConfirmUpi = async (req: Request, res: Response): Promise<v
     const collection = await CollectionRepository.findById(collectionId);
     if (!collection) {
       sendError(res, 404, 'Provider collection record not found', ErrorCodes.NOT_FOUND);
+      return;
+    }
+
+    // ponytail: IDOR guard — only the booking's provider may confirm receipt
+    if (callerId && collection.provider_id && String(callerId) !== String(collection.provider_id)) {
+      sendError(res, 403, 'Forbidden: only the assigned provider can confirm receipt', ErrorCodes.FORBIDDEN || 'FORBIDDEN');
       return;
     }
 

@@ -49,8 +49,9 @@ export const setup2FA = async (req: Request, res: Response): Promise<void> => {
       return;
     }
 
-    if (admin.totp_secret) {
-      res.status(400).json({ message: '2FA is already enabled' });
+    // Only block if 2FA is already fully configured and verified
+    if (admin.totp_secret && admin.two_factor_recovery && admin.two_factor_recovery.length > 0) {
+      res.status(400).json({ message: '2FA is already enabled. Use change 2FA to reconfigure.' });
       return;
     }
 
@@ -95,11 +96,12 @@ export const verifySetup2FA = async (req: Request, res: Response): Promise<void>
       return;
     }
 
+    const cleanCode = String(code || '').trim().replace(/\s+/g, '');
     const isValid = speakeasy.totp.verify({
       secret: admin.totp_secret,
       encoding: 'base32',
-      token: code,
-      window: 1,
+      token: cleanCode,
+      window: 2, // Allow +/- 2 time steps (60s) for clock skew tolerance
     });
 
     if (!isValid) {
@@ -161,11 +163,12 @@ export const verify2FA = async (req: Request, res: Response): Promise<void> => {
       return;
     }
 
+    const cleanCode = String(code || '').trim().replace(/\s+/g, '');
     const isValid = speakeasy.totp.verify({
       secret: admin.totp_secret || '',
       encoding: 'base32',
-      token: code,
-      window: 1,
+      token: cleanCode,
+      window: 2, // Allow +/- 2 time steps (60s) for clock skew tolerance
     });
 
     if (!isValid) {
@@ -273,6 +276,282 @@ export const recover2FA = async (req: Request, res: Response): Promise<void> => 
   } catch (error: any) {
     console.error('[2FA] Recovery error:', error.message);
     res.status(500).json({ message: 'Failed to recover with backup code' });
+  }
+};
+
+/**
+ * POST /api/users/admin/2fa/reset
+ * Authenticated admin resets their own 2FA by providing a valid current TOTP code.
+ * Clears the secret and returns a tempToken so they can re-enroll immediately.
+ */
+export const reset2FA = async (req: Request, res: Response): Promise<void> => {
+  try {
+    const adminId = (req as any).user?.id || (req as any).user?._id;
+    if (!adminId) {
+      res.status(401).json({ message: 'Not authenticated' });
+      return;
+    }
+
+    const { code } = req.body;
+    if (!code) {
+      res.status(400).json({ message: 'Current 2FA code is required' });
+      return;
+    }
+
+    const admin = await AdminRepository.findById(adminId);
+    if (!admin) {
+      res.status(404).json({ message: 'Admin not found' });
+      return;
+    }
+
+    if (!admin.totp_secret) {
+      res.status(400).json({ message: '2FA is not enabled on this account' });
+      return;
+    }
+
+    // Verify the current TOTP code before allowing reset
+    const isValid = speakeasy.totp.verify({
+      secret: admin.totp_secret,
+      encoding: 'base32',
+      token: code,
+      window: 1,
+    });
+
+    if (!isValid) {
+      res.status(401).json({ message: 'Invalid 2FA code. Provide your current authenticator code to reset.' });
+      return;
+    }
+
+    // Clear 2FA data
+    await AdminRepository.update(admin.id, {
+      totp_secret: null,
+      two_factor_recovery: [],
+      failed_otp_attempts: 0,
+      otp_locked_until: null,
+    });
+
+    await AdminLogRepository.createLog({
+      adminId: admin.id,
+      adminName: admin.name,
+      action: 'ADMIN_2FA_RESET',
+      targetId: admin.id,
+      details: { email: admin.email, resetBy: 'self' },
+    });
+
+    // Issue a tempToken so the admin can immediately re-enroll
+    const secret = process.env.JWT_SECRET;
+    if (!secret) {
+      res.status(500).json({ message: 'Server misconfigured' });
+      return;
+    }
+
+    const tempToken = jwt.sign(
+      { id: admin.id, purpose: 'two_factor_setup' as const },
+      secret,
+      { expiresIn: '10m' }
+    );
+
+    res.json({
+      message: '2FA has been reset. Set up your new authenticator now.',
+      tempToken,
+    });
+  } catch (error: any) {
+    console.error('[2FA] Reset error:', error.message);
+    res.status(500).json({ message: 'Failed to reset 2FA' });
+  }
+};
+
+/**
+ * GET /api/users/admin/2fa/status
+ * Returns current 2FA status for the logged-in admin.
+ */
+export const get2FAStatus = async (req: Request, res: Response): Promise<void> => {
+  try {
+    const adminId = (req as any).user?.id || (req as any).user?._id;
+    if (!adminId) {
+      res.status(401).json({ message: 'Not authenticated' });
+      return;
+    }
+
+    const admin = await AdminRepository.findById(adminId);
+    if (!admin) {
+      res.status(404).json({ message: 'Admin not found' });
+      return;
+    }
+
+    const isEnabled = Boolean(admin.totp_secret && admin.two_factor_recovery && admin.two_factor_recovery.length > 0);
+    res.json({
+      twoFactorEnabled: isEnabled,
+      hasPendingSetup: Boolean(admin.totp_secret && (!admin.two_factor_recovery || admin.two_factor_recovery.length === 0)),
+      recoveryCodesRemaining: admin.two_factor_recovery?.length || 0,
+      isLocked: Boolean(admin.otp_locked_until && new Date(admin.otp_locked_until) > new Date()),
+    });
+  } catch (error: any) {
+    console.error('[2FA] Status error:', error.message);
+    res.status(500).json({ message: 'Failed to fetch 2FA status' });
+  }
+};
+
+/**
+ * POST /api/users/admin/2fa/initiate-setup
+ * Authenticated admin sets up 2FA for the first time from settings.
+ */
+export const initiateSetup2FA = async (req: Request, res: Response): Promise<void> => {
+  try {
+    const adminId = (req as any).user?.id || (req as any).user?._id;
+    if (!adminId) {
+      res.status(401).json({ message: 'Not authenticated' });
+      return;
+    }
+
+    const admin = await AdminRepository.findById(adminId);
+    if (!admin) {
+      res.status(404).json({ message: 'Admin not found' });
+      return;
+    }
+
+    if (admin.totp_secret && admin.two_factor_recovery && admin.two_factor_recovery.length > 0) {
+      res.status(400).json({ message: '2FA is already enabled. Use change 2FA to reconfigure.' });
+      return;
+    }
+
+    const appName = process.env.APP_NAME || 'BharatClap Admin';
+    const secret = speakeasy.generateSecret({
+      name: `${appName} (${admin.email})`,
+      issuer: appName,
+    });
+
+    const qrCodeDataUrl = await QRCode.toDataURL(secret.otpauth_url!);
+
+    await AdminRepository.update(admin.id, { totp_secret: secret.base32 });
+
+    const secretKey = process.env.JWT_SECRET;
+    if (!secretKey) {
+      res.status(500).json({ message: 'Server misconfigured' });
+      return;
+    }
+
+    const tempToken = jwt.sign(
+      { id: admin.id, purpose: 'two_factor_setup' as const },
+      secretKey,
+      { expiresIn: '10m' }
+    );
+
+    res.json({
+      secret: secret.base32,
+      qrCode: qrCodeDataUrl,
+      tempToken,
+      message: 'Scan the QR code with Google Authenticator, then verify with a code.',
+    });
+  } catch (error: any) {
+    console.error('[2FA] Initiate setup error:', error.message);
+    res.status(500).json({ message: 'Failed to initiate 2FA setup' });
+  }
+};
+
+/**
+ * POST /api/users/admin/2fa/change
+ * Authenticated admin changes their 2FA details by verifying their current 2FA code (or recovery code).
+ * Generates a new TOTP secret & QR code and returns a tempToken to complete setup with the new app.
+ */
+export const change2FA = async (req: Request, res: Response): Promise<void> => {
+  try {
+    const adminId = (req as any).user?.id || (req as any).user?._id;
+    if (!adminId) {
+      res.status(401).json({ message: 'Not authenticated' });
+      return;
+    }
+
+    const { code, currentCode } = req.body;
+    const inputCode = code || currentCode;
+    if (!inputCode) {
+      res.status(400).json({ message: 'Current 2FA code or recovery code is required' });
+      return;
+    }
+
+    const admin = await AdminRepository.findById(adminId);
+    if (!admin) {
+      res.status(404).json({ message: 'Admin not found' });
+      return;
+    }
+
+    const cleanCode = String(inputCode).trim().replace(/\s+/g, '');
+    let isValid = false;
+
+    // 1. Verify against current TOTP secret
+    if (admin.totp_secret) {
+      isValid = speakeasy.totp.verify({
+        secret: admin.totp_secret,
+        encoding: 'base32',
+        token: cleanCode,
+        window: 2,
+      });
+    }
+
+    // 2. If TOTP check didn't pass, check if it matches a recovery code
+    if (!isValid && admin.two_factor_recovery && admin.two_factor_recovery.length > 0) {
+      for (let i = 0; i < admin.two_factor_recovery.length; i++) {
+        if (await bcrypt.compare(cleanCode, admin.two_factor_recovery[i])) {
+          isValid = true;
+          // Consume used recovery code
+          const remaining = [...admin.two_factor_recovery];
+          remaining.splice(i, 1);
+          await AdminRepository.update(admin.id, { two_factor_recovery: remaining });
+          break;
+        }
+      }
+    }
+
+    if (!isValid) {
+      res.status(401).json({ message: 'Invalid 2FA code. Please enter the current code from your authenticator app.' });
+      return;
+    }
+
+    // 3. Current 2FA verified! Generate new secret and QR code
+    const appName = process.env.APP_NAME || 'BharatClap Admin';
+    const newSecret = speakeasy.generateSecret({
+      name: `${appName} (${admin.email})`,
+      issuer: appName,
+    });
+
+    const qrCodeDataUrl = await QRCode.toDataURL(newSecret.otpauth_url!);
+
+    // Store new secret temporarily until confirmed with the new authenticator code
+    await AdminRepository.update(admin.id, {
+      totp_secret: newSecret.base32,
+      failed_otp_attempts: 0,
+      otp_locked_until: null,
+    });
+
+    await AdminLogRepository.createLog({
+      adminId: admin.id,
+      adminName: admin.name,
+      action: 'ADMIN_2FA_CHANGE_INITIATED',
+      targetId: admin.id,
+      details: { email: admin.email },
+    });
+
+    const secretKey = process.env.JWT_SECRET;
+    if (!secretKey) {
+      res.status(500).json({ message: 'Server misconfigured' });
+      return;
+    }
+
+    const tempToken = jwt.sign(
+      { id: admin.id, purpose: 'two_factor_setup' as const },
+      secretKey,
+      { expiresIn: '10m' }
+    );
+
+    res.json({
+      message: 'Current 2FA verified. Scan the new QR code with your authenticator app, then enter the 6-digit code.',
+      tempToken,
+      secret: newSecret.base32,
+      qrCode: qrCodeDataUrl,
+    });
+  } catch (error: any) {
+    console.error('[2FA] Change error:', error.message);
+    res.status(500).json({ message: 'Failed to change 2FA details' });
   }
 };
 

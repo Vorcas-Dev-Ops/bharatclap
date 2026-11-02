@@ -118,7 +118,7 @@ export const listAdmins = async (req: AuthRequest, res: Response): Promise<void>
  */
 export const updateAdmin = async (req: AuthRequest, res: Response): Promise<void> => {
   try {
-    const { id } = req.params;
+    const id = req.params.id as string;
     const { admin_role, permissions, status, unlock2fa, confirmEscalation } = req.body;
 
     const targetAdmin = await AdminRepository.findById(id);

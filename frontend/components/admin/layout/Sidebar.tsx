@@ -56,8 +56,7 @@ const sidebarLinks: SidebarItem[] = [
       { name: 'Providers', href: '/admin/providers' },
       { name: 'Users', href: '/admin/users' },
       { name: 'Live Tracking', href: '/admin/live-tracking' },
-      { name: 'Live Chat Console', href: '/admin/chat' },
-      { name: 'Support & Live Chat', href: '/admin/support' },
+      { name: 'Live Support & Chat', href: '/admin/chat' },
     ]
   },
   {
@@ -79,9 +78,8 @@ const sidebarLinks: SidebarItem[] = [
       { name: 'COD Collections', href: '/admin/cod-collections' },
       { name: 'Payments', href: '/admin/payments' },
       { name: 'Payouts', href: '/admin/payouts' },
-      { name: 'Commission Rules', href: '/admin/commissions' },
+      { name: 'Fee & Commission Engine', href: '/admin/fee-rules' },
       { name: 'Refunds', href: '/admin/refunds' },
-      { name: 'Refund Policy', href: '/admin/refund-policy' },
     ]
   },
   {
@@ -93,7 +91,6 @@ const sidebarLinks: SidebarItem[] = [
       { name: 'Provider Subscriptions', href: '/admin/providers/subscriptions' },
       { name: 'Subscription Policies', href: '/admin/settings/policies' },
       { name: 'Provider Starter Kit', href: '/admin/starter-kit' },
-      { name: 'Kit Collection Hub', href: '/admin/kit-collection' },
     ]
   },
   {
@@ -251,6 +248,7 @@ const getPermissionKey = (name: string): string => {
     case 'Payouts': return 'payouts';
     case 'Commissions': return 'commissions';
     case 'Commission Rules': return 'commissions';
+    case 'Fee & Commission Engine': return 'commissions';
     case 'COD Collections': return 'payments';
     case 'Provider Starter Kit': return 'starterKit';
     case 'Reports': return 'reports';
@@ -495,11 +493,11 @@ const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose }) => {
                   Platform Settings
                 </Link>
                 <Link 
-                  href="/admin/refund-policy" 
+                  href="/admin/refunds" 
                   onClick={() => setIsSettingsMenuOpen(false)}
                   className="px-4 py-2.5 text-xs font-bold text-gray-300 hover:text-white hover:bg-white/5 transition-colors"
                 >
-                  Refund Policy
+                  Refunds
                 </Link>
                 <Link 
                   href="/admin/timeslot" 

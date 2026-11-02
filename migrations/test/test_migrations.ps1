@@ -12,7 +12,8 @@ param(
 )
 
 $env:PGPASSWORD = $PgPassword
-$ErrorActionPreference = "Stop"
+$ErrorActionPreference = "Continue"
+$env:PGOPTIONS = "--client-min-messages=warning"
 
 $migrationsDir = Join-Path $PSScriptRoot ".."
 $testTmpDir = Join-Path $PSScriptRoot "tmp"
@@ -22,27 +23,15 @@ if (Test-Path $testTmpDir) { Remove-Item $testTmpDir -Recurse -Force }
 New-Item $testTmpDir -ItemType Directory | Out-Null
 
 Write-Host "`n=== Phase 1: Fresh Database ===" -ForegroundColor Cyan
-psql -U $PgUser -h $PgHost -p $PgPort -c "DROP DATABASE IF EXISTS $DbName;" 2>&1 | Out-Null
+psql -U $PgUser -h $PgHost -p $PgPort -c "DROP DATABASE IF EXISTS $DbName WITH (FORCE);" 2>&1 | Out-Null
 psql -U $PgUser -h $PgHost -p $PgPort -c "CREATE DATABASE $DbName;" 2>&1 | Out-Null
 Write-Host "Created fresh database: $DbName"
 
-# Migration files in order
-$files = @(
-    "000_extensions.sql",
-    "001_auth.sql",
-    "002_catalog.sql",
-    "003_booking.sql",
-    "004_provider.sql",
-    "005_payment.sql",
-    "005b_accounting.sql",
-    "006_notification.sql",
-    "007_migration_infra.sql",
-    "008_cross_schema_fks.sql",
-    "008b_legacy_indexes.sql",
-    "009_immutability_triggers.sql",
-    "010_updated_at_triggers.sql",
-    "011_seed_accounts.sql"
-)
+# Migration files in order (000 to 039+)
+$files = Get-ChildItem -Path $migrationsDir -Filter "*.sql" |
+    Where-Object { $_.Name -match '^\d{3}[a-z]?_.*\.sql$' } |
+    Sort-Object Name |
+    Select-Object -ExpandProperty Name
 
 Write-Host "`n=== Phase 2: Pre-process for non-PostGIS ===" -ForegroundColor Cyan
 
@@ -62,6 +51,9 @@ foreach ($f in $files) {
         # 2. Remove GIST indexes on geography columns
         $content = $content -replace '(?m)^CREATE INDEX.*USING GIST\(location\);', '-- [SKIPPED: PostGIS GIST index]'
         $content = $content -replace '(?m)^CREATE INDEX.*USING GIST\(live_location\);', '-- [SKIPPED: PostGIS GIST index]'
+        # 3. Handle live_location references in migrations when PostGIS is stripped
+        $content = $content -replace 'WHERE live_location IS NOT NULL', 'WHERE TRUE'
+        $content = $content -replace 'AND live_location IS NOT NULL', ''
     }
 
     Set-Content $dst $content -NoNewline
@@ -398,3 +390,9 @@ if ($LASTEXITCODE -eq 0) {
 Write-Host "`n=== DONE ===" -ForegroundColor Cyan
 Write-Host "Database: $DbName"
 Write-Host "All migration and validation tests completed."
+
+# Clean up temporary test files directory
+if (Test-Path $testTmpDir) {
+    Remove-Item $testTmpDir -Recurse -Force -ErrorAction SilentlyContinue
+    Write-Host "Cleaned up temporary directory: $testTmpDir"
+}

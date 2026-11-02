@@ -98,7 +98,7 @@ export const createAdminCampaignController = async (req: AuthRequest, res: Respo
 
 export const updateAdminCampaignController = async (req: AuthRequest, res: Response): Promise<void> => {
   try {
-    const campaign = await updateAdminCampaign(req.params.id, req.body, req.user);
+    const campaign = await updateAdminCampaign(req.params.id as string, req.body, req.user);
     res.json(campaign);
   } catch (error: any) {
     res.status(500).json({ message: error.message });
@@ -107,7 +107,7 @@ export const updateAdminCampaignController = async (req: AuthRequest, res: Respo
 
 export const duplicateAdminCampaignController = async (req: AuthRequest, res: Response): Promise<void> => {
   try {
-    const copy = await duplicateAdminCampaign(req.params.id);
+    const copy = await duplicateAdminCampaign(req.params.id as string);
     res.status(201).json(copy);
   } catch (error: any) {
     res.status(500).json({ message: error.message });
@@ -144,7 +144,7 @@ export const getAdminReferralsListController = async (req: AuthRequest, res: Res
 export const processFraudReviewController = async (req: AuthRequest, res: Response): Promise<void> => {
   try {
     const { action } = req.body;
-    const result = await processFraudReviewDecision(req.params.id, action);
+    const result = await processFraudReviewDecision(req.params.id as string, action);
     res.json(result);
   } catch (error: any) {
     res.status(500).json({ message: error.message });

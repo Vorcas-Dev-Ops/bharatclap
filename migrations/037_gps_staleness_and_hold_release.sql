@@ -12,7 +12,7 @@ UPDATE provider.providers
    AND live_location_updated_at IS NULL;
 
 -- Index for the reconciliation worker's stale-provider sweep
-CREATE INDEX CONCURRENTLY IF NOT EXISTS ix_providers_location_staleness
+CREATE INDEX IF NOT EXISTS ix_providers_location_staleness
     ON provider.providers (live_location_updated_at)
  WHERE is_online = TRUE AND live_location IS NOT NULL;
 

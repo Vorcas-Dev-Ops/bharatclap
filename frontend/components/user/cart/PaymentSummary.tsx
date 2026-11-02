@@ -18,6 +18,8 @@ const Gift = ({ className }: { className?: string }) => (
 interface PaymentSummaryProps {
   totalAmount: number;
   platformFee: number;
+  serviceGst?: number;
+  taxesAndFee?: number;
   discount: number;
   finalTotal: number;
   couponCode: string;
@@ -29,6 +31,8 @@ interface PaymentSummaryProps {
 export default function PaymentSummary({
   totalAmount,
   platformFee,
+  serviceGst,
+  taxesAndFee,
   discount,
   finalTotal,
   couponCode,
@@ -36,6 +40,8 @@ export default function PaymentSummary({
   handleCheckout,
   messageApi
 }: PaymentSummaryProps) {
+  const calculatedTaxesAndFee = taxesAndFee ?? (platformFee + (serviceGst ?? Math.round(totalAmount * 0.05)));
+
   return (
     <div className="lg:col-span-4 lg:sticky lg:top-28 space-y-6">
       <div className="bg-white rounded-[2.5rem] p-8 border border-slate-100 shadow-xl shadow-slate-200/50">
@@ -46,9 +52,12 @@ export default function PaymentSummary({
             <span className="font-bold text-slate-400">Items Total</span>
             <span className="font-black text-slate-800">₹{totalAmount}</span>
           </div>
-          <div className="flex justify-between items-center text-sm">
-            <span className="font-bold text-slate-400">Platform Fee</span>
-            <span className="font-black text-slate-800">₹{platformFee}</span>
+          <div className="flex justify-between items-start text-sm">
+            <div>
+              <span className="font-bold text-slate-400">Taxes and Fee</span>
+              <span className="block text-[11px] text-slate-400 font-medium">Incl. 5% GST & Platform Fee</span>
+            </div>
+            <span className="font-black text-slate-800">₹{calculatedTaxesAndFee}</span>
           </div>
           {discount > 0 && (
             <div className="flex justify-between items-center text-sm text-emerald-600">

@@ -253,7 +253,7 @@ export const updateSlot = async (req: AuthRequest, res: Response): Promise<void>
 // @access  Internal
 export const getUserCartInternal = async (req: Request, res: Response): Promise<void> => {
   try {
-    const { userId } = req.params;
+    const userId = req.params.userId as string;
     const cart = await CartRepository.findByUserId(userId);
     if (!cart || !cart.items || cart.items.length === 0) {
       res.status(404).json({ message: 'Cart is empty or not found' });

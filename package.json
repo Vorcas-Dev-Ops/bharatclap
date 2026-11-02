@@ -6,23 +6,33 @@
     "predev:services": "node scripts/free-ports.js",
     "dev:services": "concurrently \"npm run dev --prefix api-gateway\" \"npm run dev --prefix auth-service\" \"npm run dev --prefix booking-service\" \"npm run dev --prefix catalog-service\" \"npm run dev --prefix notification-service\" \"npm run dev --prefix payment-service\" \"npm run dev --prefix provider-service\" \"npm run dev --prefix refund-service\" \"npm run dev --prefix admin-service\"",
     "dev:all": "concurrently \"npm run dev:services\" \"npm run dev --prefix frontend\"",
-    "docker:infra": "docker-compose up -d mongodb redis"
+    "docker:up": "docker compose up -d",
+    "docker:down": "docker compose down",
+    "docker:build": "docker compose build",
+    "docker:logs": "docker compose logs -f",
+    "docker:infra": "docker compose up -d postgres redis",
+    "docker:migrate": "npx tsx migrations/runner.ts"
   },
   "dependencies": {
-    "@types/node": "^26.1.2",
+    "@types/node": "^22.0.0",
     "concurrently": "^8.2.2",
-    "express": "^4.22.2",
+    "express": "^5.0.0",
     "mongodb": "^7.2.0",
     "mongoose": "^8.24.2",
     "redis": "^6.0.0"
   },
   "devDependencies": {
     "@tailwindcss/postcss": "^4.3.1",
-    "@types/express": "^4.17.25",
+    "@types/express": "^5.0.0",
     "@types/pg": "^8.23.1",
+    "dotenv": "^18.0.9",
     "ioredis": "^6.0.0",
     "pg": "^8.23.0",
     "postcss": "^8.5.15",
+    "razorpay": "^2.9.8",
     "tailwindcss": "^4.3.1"
+  },
+  "engines": {
+    "node": ">=22.0.0"
   }
 }

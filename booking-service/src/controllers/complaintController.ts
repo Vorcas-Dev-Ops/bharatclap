@@ -116,7 +116,7 @@ export const submitComplaint = async (req: AuthRequest, res: Response): Promise<
 export const updateComplaintStatus = async (req: Request, res: Response): Promise<void> => {
   try {
     const { status } = req.body;
-    const complaint = await ComplaintRepository.updateStatus(req.params.id, status);
+    const complaint = await ComplaintRepository.updateStatus(req.params.id as string, status);
     if (!complaint) {
       res.status(404).json({ message: 'Complaint not found' });
       return;

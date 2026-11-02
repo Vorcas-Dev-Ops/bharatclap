@@ -207,7 +207,7 @@ export default function DashboardOverview() {
          title: 'Total Customers',
          value: Number(rawData?.totalCustomers || 0).toLocaleString('en-IN'),
          icon: Users,
-         link: '/admin/customers',
+         link: '/admin/users',
       },
       {
          title: 'Verified Providers',
@@ -220,7 +220,7 @@ export default function DashboardOverview() {
          title: 'Pending Settlements',
          value: String(rawData?.pendingSettlements || 0),
          icon: Clock,
-         link: '/admin/finance/settlements',
+         link: '/admin/settlements',
       },
       {
          title: 'Cancelled Today',

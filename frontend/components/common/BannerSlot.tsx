@@ -29,6 +29,17 @@ export interface BannerData {
       type?: 'none' | 'dark' | 'light' | 'gradient';
       opacity?: number;
     } | null;
+    button_style?: 'pill' | 'rounded' | 'rectangle' | null;
+    button_weight?: 'normal' | 'bold' | 'extrabold' | null;
+    button_variant?: 'solid' | 'outline' | 'glass' | null;
+    button_bg_color?: string | null;
+    button_text_color?: string | null;
+    button_border_color?: string | null;
+    button_position?: 'inline' | 'middle' | 'bottom' | null;
+    button_offset_x?: number | null;
+    button_offset_y?: number | null;
+    text_offset_x?: number | null;
+    text_offset_y?: number | null;
   };
   placement?: string;
   position?: number;
@@ -93,6 +104,60 @@ export default function BannerSlot({ placement, className = "" }: BannerSlotProp
 
   const textColor = currentBanner.text_color || currentBanner.textColor || "#FFFFFF";
   const bgColor = currentBanner.background_color || currentBanner.backgroundColor || "#5E2FD9";
+  const btnPosition = currentBanner.template_config?.button_position || "inline";
+  const textOffsetX = currentBanner.template_config?.text_offset_x || 0;
+  const textOffsetY = currentBanner.template_config?.text_offset_y || 0;
+
+  const renderCtaLink = (extraClass = "") => {
+    if (!currentBanner.button_text) return null;
+
+    const bStyle = currentBanner.template_config?.button_style || "pill";
+    const bWeight = currentBanner.template_config?.button_weight || "bold";
+    const bVariant = currentBanner.template_config?.button_variant || "solid";
+    const bOffsetX = currentBanner.template_config?.button_offset_x || 0;
+    const bOffsetY = currentBanner.template_config?.button_offset_y || 0;
+
+    const radiusClass =
+      bStyle === "rectangle" ? "rounded-xs" : bStyle === "rounded" ? "rounded-xl" : "rounded-full";
+    const weightClass =
+      bWeight === "normal" ? "font-semibold" : bWeight === "extrabold" ? "font-black tracking-wider" : "font-extrabold";
+
+    const isOutline = bVariant === "outline";
+    const isGlass = bVariant === "glass";
+
+    const bg = currentBanner.template_config?.button_bg_color ||
+      (isOutline ? "transparent" : isGlass ? "rgba(255, 255, 255, 0.22)" : "#FFFFFF");
+    const col = currentBanner.template_config?.button_text_color ||
+      (isOutline ? textColor : isGlass ? textColor : "#0F172A");
+    const border = currentBanner.template_config?.button_border_color ||
+      (isOutline ? textColor : isGlass ? "rgba(255, 255, 255, 0.35)" : "transparent");
+
+    return (
+      <div
+        style={{
+          transform: `translate(${bOffsetX}px, ${bOffsetY}px)`,
+        }}
+        className="inline-block transition-transform duration-200"
+      >
+        <Link
+          href={currentBanner.redirect_url || "/"}
+          onClick={(e) => handleBannerClick(e, currentBanner.redirect_url)}
+          style={{
+            backgroundColor: bg,
+            color: col,
+            borderColor: border,
+            borderWidth: isOutline || isGlass || currentBanner.template_config?.button_border_color ? "1.5px" : "1px",
+            borderStyle: "solid",
+            backdropFilter: isGlass ? "blur(12px)" : undefined,
+          }}
+          className={`inline-flex items-center gap-3 text-xs sm:text-sm uppercase tracking-[0.12em] px-8 py-3.5 shadow-xl transition-all duration-300 hover:scale-105 ${radiusClass} ${weightClass} ${extraClass}`}
+        >
+          {currentBanner.button_text}
+          <ArrowRight className="h-4 w-4" />
+        </Link>
+      </div>
+    );
+  };
 
   return (
     <section className={`bg-white py-6 sm:py-10 relative overflow-hidden ${className}`}>
@@ -157,7 +222,12 @@ export default function BannerSlot({ placement, className = "" }: BannerSlotProp
                   className="absolute inset-0 pointer-events-none"
                 />
 
-                <div className="relative z-10 max-w-2xl space-y-4 sm:space-y-6">
+                <div
+                  style={{
+                    transform: `translate(${textOffsetX}px, ${textOffsetY}px)`,
+                  }}
+                  className="relative z-10 max-w-2xl space-y-4 sm:space-y-6"
+                >
                   {badgeText && (
                     <div className={`inline-flex items-center gap-2 bg-white/20 backdrop-blur-md px-4 py-1.5 border border-white/20 ${badgeStyle === "rounded" ? "rounded-xl" : "rounded-full"}`}>
                       <ShieldCheck className="h-4 w-4" style={{ color: textColor }} />
@@ -171,6 +241,13 @@ export default function BannerSlot({ placement, className = "" }: BannerSlotProp
                     {currentBanner.title}
                   </h2>
 
+                  {/* Middle button placement */}
+                  {btnPosition === "middle" && (
+                    <div className="pt-1 pb-1">
+                      {renderCtaLink()}
+                    </div>
+                  )}
+
                   {currentBanner.subtitle && (
                     <p style={{ color: textColor }} className="text-sm sm:text-lg opacity-90 leading-relaxed font-medium drop-shadow-sm max-w-xl">
                       {currentBanner.subtitle}
@@ -183,16 +260,9 @@ export default function BannerSlot({ placement, className = "" }: BannerSlotProp
                     </div>
                   )}
 
-                  {currentBanner.button_text && (
+                  {btnPosition !== "middle" && (
                     <div className="pt-2">
-                      <Link
-                        href={currentBanner.redirect_url || "/"}
-                        onClick={(e) => handleBannerClick(e, currentBanner.redirect_url)}
-                        className="inline-flex items-center gap-3 bg-white text-slate-900 hover:bg-slate-100 text-xs sm:text-sm font-extrabold uppercase tracking-[0.15em] px-8 py-4 rounded-xl shadow-xl transition-all duration-300 hover:scale-105"
-                      >
-                        {currentBanner.button_text}
-                        <ArrowRight className="h-4 w-4" />
-                      </Link>
+                      {renderCtaLink()}
                     </div>
                   )}
                 </div>
@@ -208,7 +278,12 @@ export default function BannerSlot({ placement, className = "" }: BannerSlotProp
                 style={{ backgroundColor: bgColor }}
                 className="absolute inset-0 w-full overflow-hidden rounded-[2rem] sm:rounded-[3rem] p-8 sm:p-14 text-white shadow-2xl flex flex-col items-center justify-center text-center"
               >
-                <div className="relative z-10 max-w-2xl space-y-4 flex flex-col items-center">
+                <div
+                  style={{
+                    transform: `translate(${textOffsetX}px, ${textOffsetY}px)`,
+                  }}
+                  className="relative z-10 max-w-2xl space-y-4 flex flex-col items-center"
+                >
                   <div className={`inline-flex items-center gap-2 bg-white/10 px-4 py-1.5 border border-white/10 ${badgeStyle === "rounded" ? "rounded-xl" : "rounded-full"}`}>
                     <Building2 className="h-4 w-4" style={{ color: textColor }} />
                     <span className="text-[10px] font-bold uppercase tracking-[0.2em]" style={{ color: textColor }}>
@@ -232,18 +307,9 @@ export default function BannerSlot({ placement, className = "" }: BannerSlotProp
                     </div>
                   )}
 
-                  {currentBanner.button_text && (
-                    <div className="pt-2">
-                      <Link
-                        href={currentBanner.redirect_url || "/"}
-                        onClick={(e) => handleBannerClick(e, currentBanner.redirect_url)}
-                        className="inline-flex items-center gap-2.5 bg-white text-slate-900 hover:bg-slate-100 text-xs sm:text-sm font-extrabold uppercase tracking-[0.15em] px-8 py-3.5 rounded-xl shadow-xl transition-all duration-300 hover:scale-105"
-                      >
-                        {currentBanner.button_text}
-                        <ArrowRight className="h-4 w-4" />
-                      </Link>
-                    </div>
-                  )}
+                  <div className="pt-2">
+                    {renderCtaLink()}
+                  </div>
                 </div>
               </motion.div>
             ) : tmpl === "image_left" ? (
@@ -270,7 +336,12 @@ export default function BannerSlot({ placement, className = "" }: BannerSlotProp
                     </div>
                   )}
 
-                  <div className="flex flex-col gap-4 sm:gap-5 max-w-xl text-center md:text-left items-center md:items-start order-2">
+                  <div
+                    style={{
+                      transform: `translate(${textOffsetX}px, ${textOffsetY}px)`,
+                    }}
+                    className="flex flex-col gap-4 sm:gap-5 max-w-xl text-center md:text-left items-center md:items-start order-2"
+                  >
                     <div className={`flex items-center gap-2.5 bg-white/10 w-fit px-3.5 py-1.5 border border-white/10 backdrop-blur-sm ${badgeStyle === "rounded" ? "rounded-xl" : "rounded-full"}`}>
                       <ShieldCheck className="h-4 w-4" style={{ color: textColor }} />
                       <span className="text-[9px] font-bold uppercase tracking-[0.2em]" style={{ color: textColor }}>
@@ -294,18 +365,9 @@ export default function BannerSlot({ placement, className = "" }: BannerSlotProp
                       </span>
                     )}
 
-                    {currentBanner.button_text && (
-                      <div className="mt-2">
-                        <Link
-                          href={currentBanner.redirect_url || "/"}
-                          onClick={(e) => handleBannerClick(e, currentBanner.redirect_url)}
-                          className="relative overflow-hidden bg-white text-slate-900 hover:bg-slate-100 text-xs sm:text-sm font-bold uppercase tracking-[0.15em] px-7 sm:px-9 py-3.5 sm:py-4 rounded-xl shadow-xl transition-all duration-300 hover:scale-105 flex items-center gap-2.5 group isolate"
-                        >
-                          {currentBanner.button_text}
-                          <ArrowRight className="h-4 w-4 transition-transform duration-300 group-hover:translate-x-1.5" />
-                        </Link>
-                      </div>
-                    )}
+                    <div className="mt-2">
+                      {renderCtaLink()}
+                    </div>
                   </div>
                 </div>
               </motion.div>
@@ -321,7 +383,12 @@ export default function BannerSlot({ placement, className = "" }: BannerSlotProp
                 className="absolute inset-0 w-full overflow-hidden rounded-[2rem] sm:rounded-[3rem] p-8 sm:p-14 text-white shadow-2xl flex items-center"
               >
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-6 sm:gap-8 items-center relative z-10 w-full">
-                  <div className="md:col-span-2 flex flex-col gap-4 text-center md:text-left items-center md:items-start">
+                  <div
+                    style={{
+                      transform: `translate(${textOffsetX}px, ${textOffsetY}px)`,
+                    }}
+                    className="md:col-span-2 flex flex-col gap-4 text-center md:text-left items-center md:items-start"
+                  >
                     <div className={`flex items-center gap-2 bg-amber-400 text-slate-950 font-black px-3.5 py-1.5 uppercase text-[10px] tracking-wider ${badgeStyle === "rounded" ? "rounded-xl" : "rounded-full"}`}>
                       {badgeText || "Flash Deal"}
                     </div>
@@ -344,15 +411,9 @@ export default function BannerSlot({ placement, className = "" }: BannerSlotProp
                     <span className="text-2xl sm:text-3xl font-black text-amber-300 drop-shadow-sm">
                       {highlightText || "Starting ₹499"}
                     </span>
-                    {currentBanner.button_text && (
-                      <Link
-                        href={currentBanner.redirect_url || "/"}
-                        onClick={(e) => handleBannerClick(e, currentBanner.redirect_url)}
-                        className="w-full text-center bg-white text-slate-900 hover:bg-slate-100 font-extrabold text-xs uppercase tracking-wider py-3 px-6 rounded-xl shadow-lg transition-transform hover:scale-105"
-                      >
-                        {currentBanner.button_text}
-                      </Link>
-                    )}
+                    <div className="w-full">
+                      {renderCtaLink("w-full justify-center")}
+                    </div>
                   </div>
                 </div>
               </motion.div>
@@ -371,7 +432,12 @@ export default function BannerSlot({ placement, className = "" }: BannerSlotProp
                 <div className="absolute -bottom-10 -left-10 h-40 w-40 rounded-full bg-indigo-400/10 blur-2xl" />
 
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-6 sm:gap-8 items-center relative z-10 w-full">
-                  <div className="flex flex-col gap-4 sm:gap-5 max-w-xl text-center md:text-left items-center md:items-start">
+                  <div
+                    style={{
+                      transform: `translate(${textOffsetX}px, ${textOffsetY}px)`,
+                    }}
+                    className="flex flex-col gap-4 sm:gap-5 max-w-xl text-center md:text-left items-center md:items-start"
+                  >
                     <div className={`flex items-center gap-2.5 bg-white/10 w-fit px-3.5 py-1.5 border border-white/10 backdrop-blur-sm ${badgeStyle === "rounded" ? "rounded-xl" : "rounded-full"}`}>
                       <ShieldCheck className="h-4 w-4" style={{ color: textColor }} />
                       <span className="text-[9px] font-bold uppercase tracking-[0.2em]" style={{ color: textColor }}>
@@ -395,18 +461,9 @@ export default function BannerSlot({ placement, className = "" }: BannerSlotProp
                       </span>
                     )}
 
-                    {currentBanner.button_text && (
-                      <div className="mt-2">
-                        <Link
-                          href={currentBanner.redirect_url || "/"}
-                          onClick={(e) => handleBannerClick(e, currentBanner.redirect_url)}
-                          className="relative overflow-hidden bg-white text-slate-900 hover:bg-slate-100 text-xs sm:text-sm font-bold uppercase tracking-[0.15em] px-7 sm:px-9 py-3.5 sm:py-4 rounded-xl shadow-xl transition-all duration-300 hover:scale-105 flex items-center gap-2.5 group isolate"
-                        >
-                          {currentBanner.button_text}
-                          <ArrowRight className="h-4 w-4 transition-transform duration-300 group-hover:translate-x-1.5" />
-                        </Link>
-                      </div>
-                    )}
+                    <div className="mt-2">
+                      {renderCtaLink()}
+                    </div>
                   </div>
 
                   {bannerImage && (

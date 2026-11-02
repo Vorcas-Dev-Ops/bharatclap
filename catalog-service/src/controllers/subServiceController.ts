@@ -101,7 +101,7 @@ export const getSubServices = async (req: Request, res: Response): Promise<void>
 // @access  Public
 export const getSubServiceById = async (req: Request, res: Response): Promise<void> => {
   try {
-    const targetId = req.params.id;
+    const targetId = req.params.id as string;
     const cacheKey = `catalog:subservices:id:${targetId}`;
     const cachedData = await getCache(cacheKey);
 
@@ -251,7 +251,8 @@ export const createSubService = async (req: Request, res: Response): Promise<voi
 // @access  Private/Admin
 export const updateSubService = async (req: Request, res: Response): Promise<void> => {
   try {
-    const existing = await SubServiceRepository.findById(req.params.id);
+    const id = req.params.id as string;
+    const existing = await SubServiceRepository.findById(id);
     if (!existing) {
       res.status(404).json({ message: 'Sub-service not found' });
       return;
@@ -292,7 +293,7 @@ export const updateSubService = async (req: Request, res: Response): Promise<voi
     }
 
     try {
-      const updated = await SubServiceRepository.update(req.params.id, {
+      const updated = await SubServiceRepository.update(id, {
         service_id: targetServiceId,
         subservice_name,
         description,
@@ -349,13 +350,14 @@ export const updateSubService = async (req: Request, res: Response): Promise<voi
 // @access  Private/Admin
 export const deleteSubService = async (req: Request, res: Response): Promise<void> => {
   try {
-    const subService = await SubServiceRepository.findById(req.params.id);
+    const id = req.params.id as string;
+    const subService = await SubServiceRepository.findById(id);
     if (!subService) {
       res.status(404).json({ message: 'Sub-service not found' });
       return;
     }
 
-    await SubServiceRepository.softDelete(req.params.id);
+    await SubServiceRepository.softDelete(id);
 
     // Selective Invalidation for the deleted subservice & parent service
     await invalidateSubServiceCacheSelective(subService.id, subService.service_id);

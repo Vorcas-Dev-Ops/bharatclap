@@ -86,7 +86,7 @@ router.post('/create-collection-link', internalAuth, createCollectionLink);
 
 router.route('/')
   .get(protect, admin, checkPermission('payments', 'view'), getAllPayments)
-  .post(protect, validate(processPaymentSchema), processPayment);
+  .post(protect, admin, validate(processPaymentSchema), processPayment);
 
 router.get('/:bookingId', protect, getPaymentByBooking);
 

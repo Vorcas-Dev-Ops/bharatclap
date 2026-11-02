@@ -23,9 +23,12 @@ export const processSettlementOutbox = async () => {
 
     for (const entry of pending) {
       try {
-        // Fetch booking display ID if needed
+        // Fetch booking display ID, tax regime, and platform fee
         const bRes = await db.query(
-          `SELECT booking_id, commission_percentage, payable_amount, payment_method FROM booking.bookings WHERE id = $1`,
+          `SELECT b.booking_id, b.commission_percentage, b.payable_amount, b.platform_fee, b.payment_method, ss.tax_regime 
+           FROM booking.bookings b
+           LEFT JOIN catalog.subservices ss ON ss.id = b.subservice_id
+           WHERE b.id = $1`,
           [entry.booking_id]
         );
         const booking = bRes.rows[0];
@@ -39,6 +42,8 @@ export const processSettlementOutbox = async () => {
             payment_type: booking?.payment_method === 'cod' ? 'cod' : 'online',
             payable_amount: parseFloat(entry.amount || booking?.payable_amount || 0),
             commission_percentage: parseFloat(booking?.commission_percentage || 15),
+            platform_fee_inclusive: parseFloat(booking?.platform_fee || 49),
+            tax_regime: booking?.tax_regime || 'SECTION_9_5_ECO',
           },
           {
             headers: { 'x-internal-service-key': internalKey },

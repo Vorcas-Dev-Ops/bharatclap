@@ -109,7 +109,7 @@ export const getAdminCodSummary = async (req: AuthRequest, res: Response): Promi
 export const getAdminProviderCodDetails = async (req: AuthRequest, res: Response): Promise<void> => {
   try {
     const db = getDb();
-    const pid = req.params.id;
+    const pid = req.params.id as string;
     const provider = await ProviderRepository.findById(pid);
     if (!provider) {
       res.status(404).json({ message: 'Provider not found' });

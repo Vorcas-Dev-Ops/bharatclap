@@ -61,6 +61,10 @@ export interface ProviderEntity {
   razorpay_contact_id?: string;
   razorpay_fund_account_id?: string;
   razorpay_account_status?: string;
+  pan_number?: string;
+  pan_verified?: boolean;
+  is_gst_registered?: boolean;
+  gstin?: string;
   version: number;
   legacy_mongo_id?: string;
   created_at: Date;
@@ -147,6 +151,10 @@ export const mapProviderRow = (row: any): ProviderEntity => {
     razorpay_contact_id: row.razorpay_contact_id,
     razorpay_fund_account_id: row.razorpay_fund_account_id,
     razorpay_account_status: row.razorpay_account_status,
+    pan_number: row.pan_number,
+    pan_verified: Boolean(row.pan_verified),
+    is_gst_registered: Boolean(row.is_gst_registered),
+    gstin: row.gstin,
     version: Number(row.version) || 1,
     legacy_mongo_id: row.legacy_mongo_id,
     created_at: new Date(row.created_at || Date.now()),

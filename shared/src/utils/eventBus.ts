@@ -169,7 +169,18 @@ async function subscribe(
       } catch (err: any) {
         if (shutdownRequested || controller.signal.aborted) break;
         metrics.errors++;
-        console.error(`[EVENT-BUS] Poll error for ${eventType}:`, err.message);
+        if (err.message?.includes('NOGROUP')) {
+          try {
+            await redis.xgroup('CREATE', stream, group, '$', 'MKSTREAM');
+            console.log(`[EVENT-BUS] Auto-recreated missing consumer group '${group}' on '${stream}'`);
+          } catch (createErr: any) {
+            if (!createErr.message?.includes('BUSYGROUP')) {
+              console.error(`[EVENT-BUS] Re-create group error for ${eventType}:`, createErr.message);
+            }
+          }
+        } else {
+          console.error(`[EVENT-BUS] Poll error for ${eventType}:`, err.message);
+        }
         await sleep(1000); // back off on error
       }
     }

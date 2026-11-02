@@ -97,7 +97,8 @@ export const updateBanner = async (req: Request, res: Response): Promise<void> =
   let isNewUpload = false;
 
   try {
-    const existing = await BannerRepository.findById(req.params.id);
+    const id = req.params.id as string;
+    const existing = await BannerRepository.findById(id);
     if (!existing) {
       res.status(404).json({ message: 'Banner not found' });
       return;
@@ -112,7 +113,7 @@ export const updateBanner = async (req: Request, res: Response): Promise<void> =
     }
 
     try {
-      const banner = await BannerRepository.update(req.params.id, {
+      const banner = await BannerRepository.update(id, {
         ...req.body,
         image_url: processedUrl !== undefined ? processedUrl : existing.image_url,
       });
@@ -168,7 +169,8 @@ export const reorderBanners = async (req: Request, res: Response): Promise<void>
 // @access  Private/Admin
 export const deleteBanner = async (req: Request, res: Response): Promise<void> => {
   try {
-    const existing = await BannerRepository.findById(req.params.id);
+    const id = req.params.id as string;
+    const existing = await BannerRepository.findById(id);
     if (!existing) {
       res.status(404).json({ message: 'Banner not found' });
       return;
@@ -176,8 +178,8 @@ export const deleteBanner = async (req: Request, res: Response): Promise<void> =
 
     const permanent = req.query.permanent === 'true';
     const success = permanent
-      ? await BannerRepository.delete(req.params.id)
-      : await BannerRepository.softDelete(req.params.id);
+      ? await BannerRepository.delete(id)
+      : await BannerRepository.softDelete(id);
 
     if (!success) {
       res.status(404).json({ message: 'Banner not found' });

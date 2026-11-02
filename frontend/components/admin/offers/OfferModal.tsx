@@ -194,10 +194,13 @@ const OfferModal: React.FC<OfferModalProps> = ({ isOpen, onClose, onSave, offerS
                         >
                             <option value="">Apply Globally to All Services</option>
                             {providerServices.map(ps => {
-                                const providerName = typeof ps.provider_id === 'object' ? ps.provider_id.user_id.name : 'Unknown';
+                                const providerName = typeof ps.provider_id === 'object' && ps.provider_id?.user_id?.name ? ps.provider_id.user_id.name : 'Unknown';
+                                const subservicesDisplay = Array.isArray(ps.subservice_ids) && ps.subservice_ids.length > 0
+                                    ? ps.subservice_ids.map((s: any) => s?.subservice_name || String(s)).join(', ')
+                                    : 'All Services';
                                 return (
                                     <option key={ps._id} value={ps._id}>
-                                        {providerName} - {ps.subservice_ids?.[0]?.subservice_name || 'Service'} (₹{ps.price})
+                                        {providerName} — {subservicesDisplay} (Catalog Price)
                                     </option>
                                 );
                             })}

@@ -29,6 +29,8 @@ interface CheckoutSummaryModalProps {
   slot?: string | null;
   paymentMethod: "online" | "cod";
   platformFee: number;
+  serviceGst?: number;
+  taxesAndFee?: number;
   discount: number;
   totalAmount: number;
   finalTotal: number;
@@ -80,8 +82,12 @@ export default function CheckoutSummaryModal({
   onClose,
   cart,
   address,
+  date,
+  slot,
   paymentMethod,
   platformFee,
+  serviceGst,
+  taxesAndFee,
   discount,
   totalAmount,
   finalTotal,
@@ -408,9 +414,12 @@ export default function CheckoutSummaryModal({
                   <span className="text-slate-400 font-bold">Items Subtotal</span>
                   <span className="text-slate-600 font-bold">₹{totalAmount}</span>
                 </div>
-                <div className="flex justify-between items-center text-sm">
-                  <span className="text-slate-400 font-bold">Platform Fee</span>
-                  <span className="text-slate-600 font-bold">₹{platformFee}</span>
+                <div className="flex justify-between items-start text-sm">
+                  <div>
+                    <span className="text-slate-400 font-bold">Taxes and Fee</span>
+                    <span className="block text-[11px] text-slate-400 font-medium">5% Service GST + Platform Fee (incl. 18% GST)</span>
+                  </div>
+                  <span className="text-slate-600 font-bold">₹{taxesAndFee ?? (platformFee + (serviceGst ?? Math.round(totalAmount * 0.05)))}</span>
                 </div>
                 {discount > 0 && (
                   <div className="flex justify-between items-center text-sm text-green-600">

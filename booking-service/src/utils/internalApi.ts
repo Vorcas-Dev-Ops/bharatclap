@@ -421,3 +421,45 @@ export const searchProviderIdsByKeyword = async (userIds: string[], keyword: str
     return { providerIds: [], userIds: [] };
   }
 };
+
+/**
+ * Check serviceability for a location against the authoritative catalog-service.
+ * Returns the full serviceability result or null on error (fail-open for non-critical checks,
+ * callers that enforce must treat null as NOT_SERVED).
+ */
+export interface ServiceabilityCheckResult {
+  status: 'LIVE' | 'COMING_SOON' | 'NOT_SERVED' | 'PARTIAL';
+  city_id: string | null;
+  city_code: string | null;
+  city_name: string | null;
+  area_id: string | null;
+  area_name: string | null;
+  available_service_ids: string[] | null;
+  resolved_by: 'polygon' | 'pincode' | 'proximity' | null;
+  message: string;
+}
+
+export const checkServiceability = async (
+  lat: number,
+  lng: number,
+  pincode?: string,
+  authoritative: boolean = true
+): Promise<ServiceabilityCheckResult | null> => {
+  try {
+    const params: Record<string, string> = {
+      lat: String(lat),
+      lng: String(lng),
+    };
+    if (pincode) params.pincode = pincode;
+    if (authoritative) params.authoritative = 'true';
+
+    const response = await internalAxios.get(`${CATALOG_SERVICE_URL}/api/serviceability`, {
+      params,
+      headers: internalHeaders()
+    });
+    return response.data as ServiceabilityCheckResult;
+  } catch (error: any) {
+    console.error('[INTERNAL API] checkServiceability error:', error.message);
+    return null;
+  }
+};

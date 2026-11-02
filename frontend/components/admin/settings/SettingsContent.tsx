@@ -1,9 +1,9 @@
 "use client";
 
 import React, { useState, useEffect, useRef } from 'react';
-import { Edit2, Save, X, Upload, Globe, Phone, Mail, Building2, ImageIcon } from 'lucide-react';
+import { Edit2, Save, X, Upload, Globe, Phone, Mail, Building2, ImageIcon, ShieldCheck, KeyRound, ShieldAlert, Copy, Check } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { App } from 'antd';
+import { App, Input, Button, Modal } from 'antd';
 import axios from 'axios';
 import { API_URL } from '@/config/api';
 import { useSettings } from '@/context/SettingsContext';
@@ -22,6 +22,128 @@ export default function SettingsContent() {
   const [logoPreview, setLogoPreview] = useState(gLogo);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  // ─── 2FA State ───
+  const [twoFactorStatus, setTwoFactorStatus] = useState<{
+    twoFactorEnabled: boolean;
+    hasPendingSetup?: boolean;
+    recoveryCodesRemaining: number;
+    isLocked?: boolean;
+  } | null>(null);
+  const [is2faModalOpen, setIs2faModalOpen] = useState(false);
+  const [modalStep, setModalStep] = useState<'verify_current' | 'scan_new' | 'show_recovery'>('verify_current');
+  const [current2faCode, setCurrent2faCode] = useState('');
+  const [new2faCode, setNew2faCode] = useState('');
+  const [newQrCode, setNewQrCode] = useState('');
+  const [newSecret, setNewSecret] = useState('');
+  const [setupTempToken, setSetupTempToken] = useState('');
+  const [newRecoveryCodes, setNewRecoveryCodes] = useState<string[]>([]);
+  const [is2faLoading, setIs2faLoading] = useState(false);
+  const [copiedCodes, setCopiedCodes] = useState(false);
+
+  const fetch2FAStatus = async () => {
+    try {
+      const token = localStorage.getItem('token');
+      if (!token) return;
+      const res = await axios.get(`${API_URL}/users/admin/2fa/status`, {
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      setTwoFactorStatus(res.data);
+    } catch (err) {
+      console.error('Failed to fetch 2FA status:', err);
+    }
+  };
+
+  useEffect(() => {
+    fetch2FAStatus();
+  }, []);
+
+  const handleOpen2FAModal = async () => {
+    setCurrent2faCode('');
+    setNew2faCode('');
+    setCopiedCodes(false);
+
+    if (twoFactorStatus?.twoFactorEnabled) {
+      setModalStep('verify_current');
+      setIs2faModalOpen(true);
+    } else {
+      try {
+        setIs2faLoading(true);
+        const token = localStorage.getItem('token');
+        const res = await axios.post(`${API_URL}/users/admin/2fa/initiate-setup`, {}, {
+          headers: { Authorization: `Bearer ${token}` }
+        });
+        setNewQrCode(res.data.qrCode);
+        setNewSecret(res.data.secret);
+        setSetupTempToken(res.data.tempToken);
+        setModalStep('scan_new');
+        setIs2faModalOpen(true);
+      } catch (err: any) {
+        message.error(err.response?.data?.message || 'Failed to initiate 2FA setup');
+      } finally {
+        setIs2faLoading(false);
+      }
+    }
+  };
+
+  const handleVerifyCurrentCode = async () => {
+    if (!current2faCode || current2faCode.trim().length < 6) {
+      message.error('Please enter a valid 6-digit 2FA code or recovery code');
+      return;
+    }
+    setIs2faLoading(true);
+    try {
+      const token = localStorage.getItem('token');
+      const res = await axios.post(`${API_URL}/users/admin/2fa/change`, {
+        code: current2faCode.trim().replace(/\s+/g, '')
+      }, {
+        headers: { Authorization: `Bearer ${token}` }
+      });
+
+      setNewQrCode(res.data.qrCode);
+      setNewSecret(res.data.secret);
+      setSetupTempToken(res.data.tempToken);
+      setModalStep('scan_new');
+      message.success('Current 2FA verified. Scan the new QR code to complete changing 2FA.');
+    } catch (err: any) {
+      message.error(err.response?.data?.message || 'Verification failed. Please check your code.');
+    } finally {
+      setIs2faLoading(false);
+    }
+  };
+
+  const handleConfirmNew2FA = async () => {
+    if (!new2faCode || new2faCode.trim().length !== 6) {
+      message.error('Please enter the 6-digit code from your new authenticator app');
+      return;
+    }
+    setIs2faLoading(true);
+    try {
+      const res = await axios.post(`${API_URL}/users/admin/2fa/verify-setup`, {
+        tempToken: setupTempToken,
+        code: new2faCode.trim().replace(/\s+/g, '')
+      });
+
+      if (res.data.recoveryCodes) {
+        setNewRecoveryCodes(res.data.recoveryCodes);
+        setModalStep('show_recovery');
+      } else {
+        message.success('2FA updated successfully!');
+        setIs2faModalOpen(false);
+        fetch2FAStatus();
+      }
+    } catch (err: any) {
+      message.error(err.response?.data?.message || 'Invalid code from your new authenticator app. Please try again.');
+    } finally {
+      setIs2faLoading(false);
+    }
+  };
+
+  const handleCloseRecovery = () => {
+    setIs2faModalOpen(false);
+    fetch2FAStatus();
+    message.success('2FA configuration updated successfully!');
+  };
 
   useEffect(() => {
     setPlatformName(gName);
@@ -231,7 +353,226 @@ export default function SettingsContent() {
             </div>
           </div>
         </div>
+
+        {/* Two-Factor Authentication Security Card */}
+        <div className="xl:col-span-3 bg-white rounded-2xl p-6 shadow-sm border border-slate-100 relative overflow-hidden group">
+          <div className="absolute top-0 right-0 w-32 h-32 bg-emerald-50 rounded-bl-full -mr-6 -mt-6 transition-transform group-hover:scale-110 pointer-events-none"></div>
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6 relative z-10">
+            <div className="flex items-center gap-4">
+              <div className="w-12 h-12 rounded-xl bg-emerald-500/10 flex items-center justify-center text-emerald-600">
+                <ShieldCheck size={24} />
+              </div>
+              <div>
+                <h2 className="text-lg font-bold text-slate-800">Two-Factor Authentication (2FA)</h2>
+                <p className="text-xs font-medium text-slate-500">Protect your admin account with TOTP (Google Authenticator).</p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-3">
+              {twoFactorStatus?.twoFactorEnabled ? (
+                <span className="inline-flex items-center gap-1.5 px-3 py-1 bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs font-bold rounded-full">
+                  <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
+                  2FA Active
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-1.5 px-3 py-1 bg-amber-50 border border-amber-200 text-amber-700 text-xs font-bold rounded-full">
+                  <span className="w-2 h-2 rounded-full bg-amber-500"></span>
+                  2FA Inactive
+                </span>
+              )}
+
+              <button
+                type="button"
+                onClick={handleOpen2FAModal}
+                className="flex items-center gap-2 px-5 py-2.5 bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold rounded-xl transition-all shadow-sm"
+              >
+                <KeyRound size={14} />
+                {twoFactorStatus?.twoFactorEnabled ? 'Change 2FA Device' : 'Set Up 2FA'}
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-2 border-t border-slate-100 relative z-10 text-xs text-slate-600">
+            <div className="p-3 bg-slate-50 rounded-xl">
+              <span className="font-bold text-slate-700 block mb-1">Status</span>
+              <span className={twoFactorStatus?.twoFactorEnabled ? "text-emerald-600 font-semibold" : "text-amber-600 font-semibold"}>
+                {twoFactorStatus?.twoFactorEnabled ? "Enforced & Verified" : "Not yet configured"}
+              </span>
+            </div>
+            <div className="p-3 bg-slate-50 rounded-xl">
+              <span className="font-bold text-slate-700 block mb-1">Backup Recovery Codes</span>
+              <span className="text-slate-800 font-semibold">
+                {twoFactorStatus?.twoFactorEnabled ? `${twoFactorStatus.recoveryCodesRemaining} remaining` : "None"}
+              </span>
+            </div>
+            <div className="p-3 bg-slate-50 rounded-xl">
+              <span className="font-bold text-slate-700 block mb-1">Supported Apps</span>
+              <span className="text-slate-500">Google Authenticator, Authy, 1Password</span>
+            </div>
+          </div>
+        </div>
+
       </div>
+
+      {/* 2FA Change / Setup Modal */}
+      <Modal
+        open={is2faModalOpen}
+        onCancel={() => {
+          if (!is2faLoading) setIs2faModalOpen(false);
+        }}
+        footer={null}
+        centered
+        width={480}
+        destroyOnClose
+      >
+        <div className="py-2">
+          {modalStep === 'verify_current' && (
+            <div className="space-y-4">
+              <div className="text-center mb-6">
+                <div className="w-12 h-12 bg-indigo-50 text-indigo-600 rounded-2xl flex items-center justify-center mx-auto mb-3">
+                  <KeyRound size={24} />
+                </div>
+                <h3 className="text-lg font-bold text-slate-900">Change 2FA Authenticator</h3>
+                <p className="text-xs text-slate-500 mt-1">
+                  Enter the 6-digit code from your current authenticator app (or a backup recovery code) to verify your identity.
+                </p>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-2">
+                  Current 2FA Code / Recovery Code
+                </label>
+                <Input
+                  size="large"
+                  placeholder="e.g. 123456 or A1B2C3D4E5"
+                  value={current2faCode}
+                  onChange={(e) => setCurrent2faCode(e.target.value)}
+                  className="rounded-xl text-center text-lg font-mono tracking-widest uppercase"
+                  maxLength={10}
+                  autoFocus
+                  onPressEnter={handleVerifyCurrentCode}
+                />
+              </div>
+
+              <div className="pt-2">
+                <Button
+                  type="primary"
+                  size="large"
+                  loading={is2faLoading}
+                  onClick={handleVerifyCurrentCode}
+                  className="w-full bg-indigo-600 hover:bg-indigo-500 font-bold rounded-xl h-11"
+                >
+                  Verify Current Code & Continue
+                </Button>
+              </div>
+            </div>
+          )}
+
+          {modalStep === 'scan_new' && (
+            <div className="space-y-4">
+              <div className="text-center mb-4">
+                <div className="w-12 h-12 bg-indigo-50 text-indigo-600 rounded-2xl flex items-center justify-center mx-auto mb-3">
+                  <ShieldCheck size={24} />
+                </div>
+                <h3 className="text-lg font-bold text-slate-900">Link New Authenticator</h3>
+                <p className="text-xs text-slate-500 mt-1">
+                  Scan this QR code in Google Authenticator or your authenticator app.
+                </p>
+              </div>
+
+              {newQrCode && (
+                <div className="flex justify-center p-3 bg-white rounded-2xl border border-slate-100 shadow-sm max-w-[200px] mx-auto">
+                  <img src={newQrCode} alt="2FA QR Code" className="w-44 h-44 object-contain" />
+                </div>
+              )}
+
+              {newSecret && (
+                <div className="bg-slate-50 rounded-xl p-3 text-center">
+                  <p className="text-[11px] text-slate-400 font-medium mb-1">Manual entry key:</p>
+                  <code className="text-xs font-mono font-bold text-indigo-600 select-all tracking-wider">
+                    {newSecret}
+                  </code>
+                </div>
+              )}
+
+              <div>
+                <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-2">
+                  Enter 6-Digit Code from New App
+                </label>
+                <Input
+                  size="large"
+                  placeholder="000000"
+                  value={new2faCode}
+                  onChange={(e) => setNew2faCode(e.target.value)}
+                  className="rounded-xl text-center text-xl font-mono tracking-[0.3em]"
+                  maxLength={6}
+                  onPressEnter={handleConfirmNew2FA}
+                />
+              </div>
+
+              <div className="pt-2">
+                <Button
+                  type="primary"
+                  size="large"
+                  loading={is2faLoading}
+                  onClick={handleConfirmNew2FA}
+                  className="w-full bg-emerald-600 hover:bg-emerald-500 font-bold rounded-xl h-11"
+                >
+                  Confirm & Activate New 2FA
+                </Button>
+              </div>
+            </div>
+          )}
+
+          {modalStep === 'show_recovery' && (
+            <div className="space-y-4">
+              <div className="text-center mb-4">
+                <div className="w-12 h-12 bg-amber-50 text-amber-600 rounded-2xl flex items-center justify-center mx-auto mb-3">
+                  <ShieldAlert size={24} />
+                </div>
+                <h3 className="text-lg font-bold text-slate-900">Save New Recovery Codes</h3>
+                <p className="text-xs text-slate-500 mt-1">
+                  Keep these backup codes in a safe place. If you ever lose your phone, you can use these to log in.
+                  <strong className="text-amber-600 block mt-1">They will not be shown again.</strong>
+                </p>
+              </div>
+
+              <div className="bg-slate-900 rounded-xl p-4">
+                <div className="grid grid-cols-2 gap-2">
+                  {newRecoveryCodes.map((code, idx) => (
+                    <code key={idx} className="text-xs font-mono text-emerald-400 bg-slate-800 rounded px-2.5 py-1.5 text-center">
+                      {code}
+                    </code>
+                  ))}
+                </div>
+              </div>
+
+              <div className="flex gap-2 pt-2">
+                <Button
+                  size="large"
+                  onClick={() => {
+                    navigator.clipboard.writeText(newRecoveryCodes.join('\n'));
+                    setCopiedCodes(true);
+                    message.success('Recovery codes copied to clipboard');
+                  }}
+                  className="flex-1 font-bold rounded-xl h-11"
+                  icon={copiedCodes ? <Check size={16} className="text-emerald-500" /> : <Copy size={16} />}
+                >
+                  {copiedCodes ? 'Copied!' : 'Copy Codes'}
+                </Button>
+                <Button
+                  type="primary"
+                  size="large"
+                  onClick={handleCloseRecovery}
+                  className="flex-1 bg-indigo-600 hover:bg-indigo-500 font-bold rounded-xl h-11"
+                >
+                  Done
+                </Button>
+              </div>
+            </div>
+          )}
+        </div>
+      </Modal>
 
       {/* Save Button */}
       <AnimatePresence>

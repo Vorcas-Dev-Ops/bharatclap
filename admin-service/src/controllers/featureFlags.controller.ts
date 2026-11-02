@@ -26,7 +26,7 @@ export class FeatureFlagsController {
 
   static async toggleFlag(req: Request, res: Response): Promise<void> {
     try {
-      const { key } = req.params;
+      const key = req.params.key as string;
       const { enabled } = req.body;
 
       const data = await FeatureFlagsService.toggleFeatureFlag(key, Boolean(enabled));

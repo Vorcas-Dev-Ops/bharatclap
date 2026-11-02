@@ -676,7 +676,17 @@ export const internalUpiConfirmed = async (req: AuthRequest, res: Response): Pro
 
     const now = new Date();
     const db = getDb();
-    const paidAmount = amount || booking.payable_amount;
+    const expectedAmount = booking.payable_amount || booking.final_amount || 0;
+    const paidAmount = amount || expectedAmount;
+
+    // ponytail: underpayment guard — partial link payments must not auto-complete bookings
+    if (expectedAmount > 0 && paidAmount < expectedAmount - 0.01) {
+      res.status(400).json({
+        message: `Underpayment: received ₹${paidAmount}, expected ₹${expectedAmount}. Booking not completed.`,
+        underpayment: true,
+      });
+      return;
+    }
 
     await db.query(
       `UPDATE booking.booking_payment_collections

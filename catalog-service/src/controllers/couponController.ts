@@ -84,7 +84,7 @@ export const getAllCoupons = async (req: Request, res: Response): Promise<void> 
 // @access  Private/Admin
 export const updateCoupon = async (req: Request, res: Response): Promise<void> => {
   try {
-    const { id } = req.params;
+    const id = req.params.id as string;
     const coupon = await CouponRepository.update(id, req.body);
     if (!coupon) {
       res.status(404).json({ message: 'Coupon not found' });
@@ -105,7 +105,7 @@ export const updateCoupon = async (req: Request, res: Response): Promise<void> =
 // @access  Private/Admin
 export const deleteCoupon = async (req: Request, res: Response): Promise<void> => {
   try {
-    const { id } = req.params;
+    const id = req.params.id as string;
     const success = await CouponRepository.softDelete(id);
     if (!success) {
       res.status(404).json({ message: 'Coupon not found' });

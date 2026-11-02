@@ -70,8 +70,10 @@ export default function CartClient() {
   };
 
   const platformFee = 49;
+  const serviceGst = Math.round(totalAmount * 0.05 * 100) / 100;
+  const taxesAndFee = serviceGst + platformFee;
   const discount = (couponCode === "FIXVO50" || couponCode === "BHARATCLAP50") ? 50 : 0;
-  const finalTotal = totalAmount + platformFee - discount;
+  const finalTotal = totalAmount + taxesAndFee - discount;
 
   const handleCheckout = async () => {
     if (!defaultAddress) {
@@ -264,6 +266,8 @@ export default function CartClient() {
           <PaymentSummary
             totalAmount={totalAmount}
             platformFee={platformFee}
+            serviceGst={serviceGst}
+            taxesAndFee={taxesAndFee}
             discount={discount}
             finalTotal={finalTotal}
             couponCode={couponCode}
@@ -309,6 +313,8 @@ export default function CartClient() {
         paymentMethod={paymentMethod}
         totalAmount={totalAmount}
         platformFee={platformFee}
+        serviceGst={serviceGst}
+        taxesAndFee={taxesAndFee}
         discount={discount}
         finalTotal={finalTotal}
         onConfirm={handleConfirmBooking}

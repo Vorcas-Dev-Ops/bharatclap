@@ -32,17 +32,24 @@ export default function NotificationsPage() {
     const storedUser = localStorage.getItem('user');
     let socket: any = null;
     if (storedUser) {
-      const userId = user.id || user._id;
-      if (userId) {
-        socket = connectSocket(userId, 'user');
+      try {
+        const user = JSON.parse(storedUser);
+        const userId = user?.id || user?._id;
+        if (userId) {
+          socket = connectSocket(userId, 'user');
+        }
+        
+        const handleSocketUpdate = () => {
+          fetchNotifications();
+        };
+        
+        if (socket) {
+          socket.on('booking_status_update', handleSocketUpdate);
+          socket.on('user_notification', handleSocketUpdate);
+        }
+      } catch (e) {
+        console.error("Failed to parse user for notifications socket", e);
       }
-      
-      const handleSocketUpdate = () => {
-        fetchNotifications();
-      };
-      
-      socket.on('booking_status_update', handleSocketUpdate);
-      socket.on('user_notification', handleSocketUpdate);
     }
 
     return () => {

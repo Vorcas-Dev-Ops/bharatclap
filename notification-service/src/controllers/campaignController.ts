@@ -468,7 +468,8 @@ export const getScheduledCampaigns = async (req: Request, res: Response): Promis
 // @access  Private/Admin
 export const sendCampaignNow = async (req: Request, res: Response): Promise<void> => {
   try {
-    const campaign = await CampaignRepository.getCampaignById(req.params.id);
+    const id = req.params.id as string;
+    const campaign = await CampaignRepository.getCampaignById(id);
     if (!campaign) {
       res.status(404).json({ message: 'Campaign not found' });
       return;
@@ -519,6 +520,7 @@ export const getTestTargets = async (req: Request, res: Response): Promise<void>
 // @access  Private/Admin
 export const updateCampaign = async (req: Request, res: Response): Promise<void> => {
   try {
+    const id = req.params.id as string;
     if (req.body.app === 'partner') {
       req.body.app = 'provider';
     }
@@ -534,7 +536,7 @@ export const updateCampaign = async (req: Request, res: Response): Promise<void>
       req.body.sound_enabled = false;
       req.body.sound = 'silent';
     }
-    const campaign = await CampaignRepository.updateCampaign(req.params.id, req.body);
+    const campaign = await CampaignRepository.updateCampaign(id, req.body);
     if (!campaign) {
       res.status(404).json({ message: 'Campaign not found' });
       return;
@@ -550,19 +552,20 @@ export const updateCampaign = async (req: Request, res: Response): Promise<void>
 // @access  Private/Admin
 export const deleteCampaign = async (req: Request, res: Response): Promise<void> => {
   try {
-    const existing = await CampaignRepository.getCampaignById(req.params.id);
+    const id = req.params.id as string;
+    const existing = await CampaignRepository.getCampaignById(id);
     if (!existing) {
       res.status(404).json({ message: 'Campaign not found' });
       return;
     }
 
     if (existing.status === 'scheduled') {
-      await CampaignRepository.cancelScheduledCampaign(req.params.id);
+      await CampaignRepository.cancelScheduledCampaign(id);
       res.json({ message: 'Scheduled campaign cancelled successfully' });
       return;
     }
 
-    const success = await CampaignRepository.deleteCampaign(req.params.id);
+    const success = await CampaignRepository.deleteCampaign(id);
     res.json({ message: 'Campaign deleted successfully' });
   } catch (error: any) {
     res.status(500).json({ message: error.message });
@@ -648,7 +651,8 @@ export const createTemplate = async (req: Request, res: Response): Promise<void>
 // @access  Private/Admin
 export const updateTemplate = async (req: Request, res: Response): Promise<void> => {
   try {
-    const template = await CampaignRepository.updateTemplate(req.params.id, req.body);
+    const id = req.params.id as string;
+    const template = await CampaignRepository.updateTemplate(id, req.body);
     if (!template) {
       res.status(404).json({ message: 'Template not found' });
       return;
@@ -664,7 +668,8 @@ export const updateTemplate = async (req: Request, res: Response): Promise<void>
 // @access  Private/Admin
 export const deleteTemplate = async (req: Request, res: Response): Promise<void> => {
   try {
-    const success = await CampaignRepository.deleteTemplate(req.params.id);
+    const id = req.params.id as string;
+    const success = await CampaignRepository.deleteTemplate(id);
     if (!success) {
       res.status(404).json({ message: 'Template not found' });
       return;

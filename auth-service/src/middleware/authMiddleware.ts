@@ -4,7 +4,13 @@ import { UserRepository } from '../repositories/userRepository';
 import { AdminRepository } from '../repositories/adminRepository';
 import { readAccessToken } from '@bharatclap/shared';
 
-export interface AuthRequest extends Request {
+export interface AuthRequest<
+  P = Record<string, string>,
+  ResBody = any,
+  ReqBody = any,
+  ReqQuery = any,
+  LocalsObj extends Record<string, any> = Record<string, any>
+> extends Request<P, ResBody, ReqBody, ReqQuery, LocalsObj> {
   user?: {
     id: string;
     _id: string;

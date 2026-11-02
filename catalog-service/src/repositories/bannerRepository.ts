@@ -13,6 +13,26 @@ export interface BannerTemplateConfig {
     type?: 'none' | 'dark' | 'light' | 'gradient';
     opacity?: number;
   } | null;
+  image_scale?: number;
+  image_offset_x?: number;
+  image_offset_y?: number;
+  image_fit?: string;
+  image_position?: string;
+  image_side?: string;
+  split_ratio?: number;
+  text_align?: string;
+  vertical_align?: string;
+  button_style?: 'pill' | 'rounded' | 'rectangle';
+  button_weight?: 'normal' | 'bold' | 'extrabold';
+  button_variant?: 'solid' | 'outline' | 'glass';
+  button_bg_color?: string;
+  button_text_color?: string;
+  button_border_color?: string;
+  button_position?: 'inline' | 'middle' | 'bottom';
+  button_offset_x?: number;
+  button_offset_y?: number;
+  text_offset_x?: number;
+  text_offset_y?: number;
 }
 
 export interface BannerEntity {

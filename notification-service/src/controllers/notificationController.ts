@@ -52,7 +52,7 @@ export const getAdminNotifications = async (req: AuthRequest, res: Response): Pr
 // @access  Private
 export const markAsRead = async (req: AuthRequest, res: Response): Promise<void> => {
   try {
-    const notification = await NotificationRepository.markAsRead(req.params.id, String(req.user?._id));
+    const notification = await NotificationRepository.markAsRead(req.params.id as string, String(req.user?._id));
 
     if (!notification) {
       res.status(404).json({ message: 'Notification not found' });
@@ -70,7 +70,7 @@ export const markAsRead = async (req: AuthRequest, res: Response): Promise<void>
 // @access  Private
 export const deleteNotification = async (req: AuthRequest, res: Response): Promise<void> => {
   try {
-    const success = await NotificationRepository.deleteNotification(req.params.id, String(req.user?._id));
+    const success = await NotificationRepository.deleteNotification(req.params.id as string, String(req.user?._id));
 
     if (!success) {
       res.status(404).json({ message: 'Notification not found' });
@@ -88,7 +88,7 @@ export const deleteNotification = async (req: AuthRequest, res: Response): Promi
 // @access  Private/Admin
 export const markAdminAsRead = async (req: AuthRequest, res: Response): Promise<void> => {
   try {
-    const notification = await NotificationRepository.markAsRead(req.params.id, undefined, true);
+    const notification = await NotificationRepository.markAsRead(req.params.id as string, undefined, true);
 
     if (!notification) {
       res.status(404).json({ message: 'Notification not found' });
@@ -106,7 +106,7 @@ export const markAdminAsRead = async (req: AuthRequest, res: Response): Promise<
 // @access  Private/Admin
 export const deleteAdminNotification = async (req: AuthRequest, res: Response): Promise<void> => {
   try {
-    const success = await NotificationRepository.deleteNotification(req.params.id, undefined, true);
+    const success = await NotificationRepository.deleteNotification(req.params.id as string, undefined, true);
 
     if (!success) {
       res.status(404).json({ message: 'Notification not found' });
@@ -202,7 +202,7 @@ export const enqueueNotification = async (req: Request, res: Response): Promise<
 // @access  Private
 export const markAsDelivered = async (req: AuthRequest, res: Response): Promise<void> => {
   try {
-    const notification = await NotificationRepository.markAsRead(req.params.id, String(req.user?._id));
+    const notification = await NotificationRepository.markAsRead(req.params.id as string, String(req.user?._id));
     if (!notification) {
       res.status(404).json({ message: 'Notification not found or already delivered' });
       return;

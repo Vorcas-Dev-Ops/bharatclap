@@ -11,7 +11,7 @@ import { evaluateReferralStatusPipeline } from '../../services/providerReferralS
 // @access  Private/Admin
 export const processVerificationAction = async (req: AuthRequest, res: Response): Promise<void> => {
   try {
-    const providerId = req.params.id;
+    const providerId = req.params.id as string;
     const { action_type, reasons, custom_message, requested_docs } = req.body;
     const adminId = req.user?._id;
 

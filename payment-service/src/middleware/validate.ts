@@ -28,7 +28,8 @@ export const validate = (schema: any) => {
 
 export const createRazorpayOrderSchema = z.object({
   body: z.object({
-    amount: z.number().positive('Amount must be positive'),
+    booking_id: z.string().min(1, 'booking_id is required'),
+    amount: z.number().positive().optional(),
   }),
 });
 
@@ -37,8 +38,8 @@ export const verifyRazorpayPaymentSchema = z.object({
     razorpay_order_id: z.string().min(1),
     razorpay_payment_id: z.string().min(1),
     razorpay_signature: z.string().min(1),
+    booking_id: z.string().min(1, 'booking_id is required'),
     amount: z.number().optional(),
-    booking_id: z.string().optional(),
   }),
 });
 

@@ -115,12 +115,29 @@ export class CategoryRepository {
     return res.rows[0] ? mapCategoryRow(res.rows[0]) : null;
   }
 
-  static async findByName(name: string): Promise<CategoryEntity | null> {
+  static async findByName(name: string, excludeId?: string): Promise<CategoryEntity | null> {
     if (!name) return null;
-    const res = await this.pool.query(
-      `SELECT * FROM catalog.categories WHERE LOWER(name) = LOWER($1) AND deleted_at IS NULL LIMIT 1`,
-      [name.trim()]
-    );
+    let query = `SELECT * FROM catalog.categories WHERE LOWER(name) = LOWER($1) AND deleted_at IS NULL`;
+    const params: any[] = [name.trim()];
+    if (excludeId) {
+      params.push(excludeId);
+      query += ` AND (id::text != $2 AND (legacy_mongo_id IS NULL OR legacy_mongo_id != $2))`;
+    }
+    query += ` LIMIT 1`;
+    const res = await this.pool.query(query, params);
+    return res.rows[0] ? mapCategoryRow(res.rows[0]) : null;
+  }
+
+  static async findBySlug(slug: string, excludeId?: string): Promise<CategoryEntity | null> {
+    if (!slug) return null;
+    let query = `SELECT * FROM catalog.categories WHERE LOWER(slug) = LOWER($1) AND deleted_at IS NULL`;
+    const params: any[] = [slug.trim()];
+    if (excludeId) {
+      params.push(excludeId);
+      query += ` AND (id::text != $2 AND (legacy_mongo_id IS NULL OR legacy_mongo_id != $2))`;
+    }
+    query += ` LIMIT 1`;
+    const res = await this.pool.query(query, params);
     return res.rows[0] ? mapCategoryRow(res.rows[0]) : null;
   }
 

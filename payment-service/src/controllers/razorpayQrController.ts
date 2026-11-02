@@ -164,7 +164,7 @@ export const createRazorpayBookingQr = async (req: AuthRequest, res: Response): 
 // 2. Poll Razorpay QR Payment Status (UX Polling Endpoint)
 export const getRazorpayQrStatus = async (req: Request, res: Response): Promise<void> => {
   try {
-    const { bookingId } = req.params;
+    const bookingId = req.params.bookingId as string;
 
     const qrRecord = await RazorpayQrRepository.findActiveByBookingId(bookingId);
     if (!qrRecord) {
@@ -334,6 +334,9 @@ export const handleRazorpayQrWebhook = async (req: Request, res: Response): Prom
           payment_status: 'completed',
           payment_method: 'PROVIDER_UPI',
           razorpay_qr_id: qrRecord.razorpay_qr_id,
+        }, {
+          headers: { 'x-internal-service-key': process.env.INTERNAL_SERVICE_KEY || '' },
+          timeout: 5000,
         });
         console.log(`[BOOKING SYNC] Successfully synced PAID status for booking ${qrRecord.booking_id}`);
       } catch (syncErr: any) {

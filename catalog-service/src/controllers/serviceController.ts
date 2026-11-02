@@ -56,7 +56,8 @@ export const getServices = async (req: Request, res: Response): Promise<void> =>
 // @access  Public
 export const getServiceById = async (req: Request, res: Response): Promise<void> => {
   try {
-    const cacheKey = `catalog:services:id:${req.params.id}`;
+    const id = req.params.id as string;
+    const cacheKey = `catalog:services:id:${id}`;
     const cachedData = await getCache(cacheKey);
 
     if (cachedData) {
@@ -64,7 +65,7 @@ export const getServiceById = async (req: Request, res: Response): Promise<void>
       return;
     }
 
-    const service = await ServiceRepository.findById(req.params.id);
+    const service = await ServiceRepository.findById(id);
     if (!service) {
       res.status(404).json({ message: 'Service not found' });
       return;
@@ -83,7 +84,7 @@ export const getServiceById = async (req: Request, res: Response): Promise<void>
 export const getBookingOverviewBundle = async (req: Request, res: Response): Promise<void> => {
   const startTime = Date.now();
   try {
-    const serviceId = req.params.id;
+    const serviceId = req.params.id as string;
     const version = await getCatalogVersion();
     const cacheKey = `catalog:v${version}:booking-overview:${serviceId}`;
     const cachedData = await getCache(cacheKey);
@@ -260,7 +261,8 @@ export const createService = async (req: Request, res: Response): Promise<void> 
 export const updateService = async (req: Request, res: Response): Promise<void> => {
   let newlyUploadedImages: string[] = [];
   try {
-    const existingService = await ServiceRepository.findById(req.params.id);
+    const id = req.params.id as string;
+    const existingService = await ServiceRepository.findById(id);
     if (!existingService) {
       res.status(404).json({ message: 'Service not found' });
       return;
@@ -315,7 +317,7 @@ export const updateService = async (req: Request, res: Response): Promise<void> 
     }
 
     try {
-      const updated = await ServiceRepository.update(req.params.id, {
+      const updated = await ServiceRepository.update(id, {
         category_id: targetCategoryId,
         service_name,
         slug,
@@ -357,13 +359,14 @@ export const updateService = async (req: Request, res: Response): Promise<void> 
 // @access  Private/Admin
 export const deleteService = async (req: Request, res: Response): Promise<void> => {
   try {
-    const service = await ServiceRepository.findById(req.params.id);
+    const id = req.params.id as string;
+    const service = await ServiceRepository.findById(id);
     if (!service) {
       res.status(404).json({ message: 'Service not found' });
       return;
     }
 
-    await ServiceRepository.softDelete(req.params.id);
+    await ServiceRepository.softDelete(id);
 
     // Selective Invalidation for the deleted service & its category
     await invalidateServiceCacheSelective(service.id, service.category_id);

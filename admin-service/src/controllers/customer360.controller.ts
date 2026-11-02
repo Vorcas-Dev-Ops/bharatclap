@@ -5,7 +5,7 @@ import { AuditLogger } from '../logger/auditLogger';
 export class Customer360Controller {
   static async getCustomer360(req: Request, res: Response): Promise<void> {
     try {
-      const { id } = req.params;
+      const id = req.params.id as string;
       const data = await Customer360Service.getCustomer360(id);
 
       AuditLogger.log({

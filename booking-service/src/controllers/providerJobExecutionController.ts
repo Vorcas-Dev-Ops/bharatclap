@@ -17,7 +17,7 @@ function calculateHaversineDistanceMeters(lat1: number, lon1: number, lat2: numb
 
 export const validateProviderArrival = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
-    const { id } = req.params;
+    const id = req.params.id as string;
     const { providerLat, providerLng, customerLat, customerLng } = req.body;
 
     if (providerLat === undefined || providerLng === undefined || customerLat === undefined || customerLng === undefined) {

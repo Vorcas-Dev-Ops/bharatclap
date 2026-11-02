@@ -186,9 +186,13 @@ export const registerUser = async (req: Request, res: Response): Promise<void> =
 // @access  Public (customers + providers only)
 export const loginUser = async (req: Request, res: Response): Promise<void> => {
   try {
-    const { email, password } = req.body;
+    const rawIdentifier = String(req.body.identifier || req.body.email || req.body.phone || '').trim();
+    const { password } = req.body;
 
-    const user = await UserRepository.findByEmail(email);
+    const isEmail = rawIdentifier.includes('@');
+    const user = isEmail
+      ? await UserRepository.findByEmail(rawIdentifier)
+      : await UserRepository.findByEmailOrPhone(undefined, rawIdentifier);
 
     if (user && user.password_hash && (await bcrypt.compare(password, user.password_hash))) {
       // Reject suspended or soft-deleted accounts before issuing tokens
@@ -254,8 +258,10 @@ export const adminLogin = async (req: Request, res: Response): Promise<void> => 
         return;
       }
 
-      // If 2FA is enabled on this account, require TOTP verification
-      if (admin.totp_secret) {
+      // If 2FA is enabled on this account, require TOTP verification.
+      // 2FA is only confirmed active if both totp_secret exists AND recovery codes were generated.
+      const is2faActive = Boolean(admin.totp_secret && admin.two_factor_recovery && admin.two_factor_recovery.length > 0);
+      if (is2faActive) {
         const tempToken = jwt.sign(
           { id: admin.id, purpose: 'two_factor_verify' },
           secret,
@@ -265,6 +271,22 @@ export const adminLogin = async (req: Request, res: Response): Promise<void> => 
           requiresTwoFactor: true,
           tempToken,
           message: 'Two-factor authentication code required',
+        });
+        return;
+      }
+
+      // If setup was initiated but never verified (recovery codes empty),
+      // allow completing or restarting setup instead of permanently locking the admin out:
+      if (admin.totp_secret && (!admin.two_factor_recovery || admin.two_factor_recovery.length === 0)) {
+        const tempToken = jwt.sign(
+          { id: admin.id, purpose: 'two_factor_setup' },
+          secret,
+          { expiresIn: '10m' }
+        );
+        res.json({
+          requiresTwoFactorSetup: true,
+          tempToken,
+          message: 'Two-factor authentication setup was not completed. Please complete setup.',
         });
         return;
       }

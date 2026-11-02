@@ -11,7 +11,7 @@ interface ModalProps {
   title: string;
   children: React.ReactNode;
   footer?: React.ReactNode;
-  size?: 'sm' | 'md' | 'lg' | 'xl';
+  size?: 'sm' | 'md' | 'lg' | 'xl' | '2xl' | 'workbench' | 'full';
 }
 
 const Modal: React.FC<ModalProps> = ({ 
@@ -40,11 +40,14 @@ const Modal: React.FC<ModalProps> = ({
     };
   }, [isOpen]);
 
-  const sizes = {
+  const sizes: Record<string, string> = {
     sm: "max-w-md",
     md: "max-w-lg",
     lg: "max-w-2xl",
     xl: "max-w-4xl",
+    '2xl': "max-w-6xl",
+    workbench: "max-w-[1520px] w-[96vw]",
+    full: "max-w-[98vw] w-[98vw]",
   };
 
   if (!mounted) return null;
@@ -82,7 +85,7 @@ const Modal: React.FC<ModalProps> = ({
               </div>
 
               {/* Body */}
-              <div className="px-6 py-6 max-h-[75vh] overflow-y-auto">
+              <div className={`px-6 py-6 ${size === 'workbench' || size === 'full' ? 'max-h-[86vh]' : 'max-h-[75vh]'} overflow-y-auto`}>
                 {children}
               </div>
 

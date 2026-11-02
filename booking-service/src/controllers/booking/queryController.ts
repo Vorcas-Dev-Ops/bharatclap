@@ -339,7 +339,7 @@ export const getBookingsByUserId = async (req: Request, res: Response): Promise<
     const limit = Number(req.query.limit) || 20;
 
     const result = await BookingRepository.findBookings({
-      userId: req.params.userId,
+      userId: req.params.userId as string,
       page,
       limit,
     });
@@ -368,7 +368,7 @@ export const getBookingsByProvider = async (req: AuthRequest, res: Response): Pr
     const limit = Number(req.query.limit) || 20;
 
     const result = await BookingRepository.findBookings({
-      providerId: req.params.providerId,
+      providerId: req.params.providerId as string,
       page,
       limit,
     });

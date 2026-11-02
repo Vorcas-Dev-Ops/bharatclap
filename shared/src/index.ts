@@ -1,3 +1,4 @@
+/// <reference path="./types/express.d.ts" />
 export * from './constants/errorCodes';
 export * from './errors';
 export * from './config';
@@ -31,4 +32,6 @@ export { writeLog, logSystem, logSystemInfo, logSystemWarn, logProviderError, lo
 export { logRoutes } from './routes/logRoutes';
 export * from './auth/cookies';
 export * from './auth/requireRole';
+export * from './utils/settlementCalculator';
+export * from './utils/feeResolver';
 

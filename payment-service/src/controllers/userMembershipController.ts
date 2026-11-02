@@ -7,7 +7,7 @@ import { sendNotification } from '../utils/internalApi';
 // @access  Public (Internal)
 export const getActiveUserMembership = async (req: Request, res: Response): Promise<void> => {
   try {
-    const { userId } = req.params;
+    const userId = req.params.userId as string;
     if (!userId) {
       res.status(404).json({ message: 'No active membership found' });
       return;

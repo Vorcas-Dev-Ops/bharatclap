@@ -54,7 +54,6 @@ import { corsMiddleware } from './utils/corsConfig';
 
 // Apply environment-aware CORS middleware with strict allowlist
 app.use(corsMiddleware);
-app.options('*', corsMiddleware);
 
 // Gzip compression for payloads >= 1KB
 app.use(compression({ threshold: 1024, level: 6 }));
@@ -113,6 +112,21 @@ const authOtpLimiter = rateLimit({
   }
 });
 
+// Rate limiter for location / serviceability checks
+const serviceabilityLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: isProd ? 120 : 5000,
+  standardHeaders: true,
+  legacyHeaders: false,
+  store: createRedisStore(),
+  message: {
+    success: false,
+    error: 'TOO_MANY_REQUESTS',
+    errorCode: ErrorCodes.RATE_LIMIT_EXCEEDED,
+    message: 'Too many serviceability requests. Please try again after a few minutes.'
+  }
+});
+
 // Apply tighter rate limits to sensitive routes first
 app.use('/api/users/login', authOtpLimiter);
 app.use('/api/users/send-otp', authOtpLimiter);
@@ -121,15 +135,22 @@ app.use('/api/users/forgot-password', authOtpLimiter);
 app.use('/api/users/verify-reset-otp', authOtpLimiter);
 app.use('/api/users/reset-password', authOtpLimiter);
 app.use('/api/bookings/otp/verify-start', authOtpLimiter);
+app.use('/api/serviceability', serviceabilityLimiter);
 
 // Apply global rate limit to all API routes
 app.use('/api', globalLimiter);
 
 
-// Security Middleware: Strip x-internal-service-key from external client requests
+// Security Middleware: Strip x-internal-service-key and authoritative bypass parameters from external client requests
 app.use((req, res, next) => {
   if (req.headers['x-internal-service-key']) {
     delete req.headers['x-internal-service-key'];
+  }
+  if (req.headers['x-authoritative']) {
+    delete req.headers['x-authoritative'];
+  }
+  if (req.query && (req.query as any).authoritative) {
+    delete (req.query as any).authoritative;
   }
   next();
 });
@@ -359,6 +380,24 @@ app.use(createProxyMiddleware({
 
 app.use(createProxyMiddleware({
   pathFilter: '/api/commissions',
+  target: CATALOG_SERVICE,
+  changeOrigin: true
+}));
+
+app.use(createProxyMiddleware({
+  pathFilter: '/api/fee-rules',
+  target: CATALOG_SERVICE,
+  changeOrigin: true
+}));
+
+app.use(createProxyMiddleware({
+  pathFilter: '/api/serviceability',
+  target: CATALOG_SERVICE,
+  changeOrigin: true
+}));
+
+app.use(createProxyMiddleware({
+  pathFilter: '/api/cities',
   target: CATALOG_SERVICE,
   changeOrigin: true
 }));

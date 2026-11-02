@@ -50,7 +50,7 @@ export const getAllMemberships = async (req: Request, res: Response): Promise<vo
 // @access  Private/Admin
 export const updateMembership = async (req: Request, res: Response): Promise<void> => {
   try {
-    const { id } = req.params;
+    const id = req.params.id as string;
     const membership = await MembershipRepository.update(id, req.body);
     if (!membership) {
       res.status(404).json({ message: 'Membership not found' });
@@ -71,7 +71,7 @@ export const updateMembership = async (req: Request, res: Response): Promise<voi
 // @access  Private/Admin
 export const deleteMembership = async (req: Request, res: Response): Promise<void> => {
   try {
-    const { id } = req.params;
+    const id = req.params.id as string;
     const success = await MembershipRepository.delete(id);
     if (!success) {
       res.status(404).json({ message: 'Membership not found' });
@@ -92,7 +92,7 @@ export const deleteMembership = async (req: Request, res: Response): Promise<voi
 // @access  Private/Admin
 export const getMembershipUsers = async (req: Request, res: Response): Promise<void> => {
   try {
-    const { id } = req.params;
+    const id = req.params.id as string;
 
     // Fetch user memberships from payment-service (data owner)
     const umRes = await axios.get(`${PAYMENT_URL}/api/user-memberships?membership_id=${id}`).catch(() => ({ data: [] }));

@@ -77,14 +77,15 @@ export const bulkUpdateCommissions = async (req: Request, res: Response): Promis
 // @access  Private/Admin
 export const updateCommission = async (req: Request, res: Response): Promise<void> => {
   try {
-    const commission = await CommissionRepository.findById(req.params.id);
+    const id = req.params.id as string;
+    const commission = await CommissionRepository.findById(id);
     if (!commission) {
       res.status(404).json({ message: 'Commission not found' });
       return;
     }
 
     const { category_name, rate, status } = req.body;
-    const updated = await CommissionRepository.update(req.params.id, {
+    const updated = await CommissionRepository.update(id, {
       category_name,
       rate,
       status,
@@ -101,13 +102,14 @@ export const updateCommission = async (req: Request, res: Response): Promise<voi
 // @access  Private/Admin
 export const deleteCommission = async (req: Request, res: Response): Promise<void> => {
   try {
-    const commission = await CommissionRepository.findById(req.params.id);
+    const id = req.params.id as string;
+    const commission = await CommissionRepository.findById(id);
     if (!commission) {
       res.status(404).json({ message: 'Commission not found' });
       return;
     }
 
-    await CommissionRepository.delete(req.params.id);
+    await CommissionRepository.delete(id);
     res.json({ message: 'Commission deleted successfully' });
   } catch (error: any) {
     res.status(500).json({ message: error.message });

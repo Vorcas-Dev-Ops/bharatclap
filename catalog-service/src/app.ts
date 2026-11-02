@@ -13,6 +13,8 @@ import settingsRoutes from './routes/settingsRoutes';
 import timeSlotRoutes from './routes/timeSlotRoutes';
 import accessoryRoutes from './routes/accessoryRoutes';
 import batchRoutes from './routes/batchRoutes';
+import feeRuleRoutes from './routes/feeRuleRoutes';
+import serviceabilityRoutes from './routes/serviceabilityRoutes';
 
 const app = express();
 
@@ -86,6 +88,12 @@ app.use('/api/commissions', commissionRoutes);
 app.use('/api/settings', settingsRoutes);
 app.use('/api/timeslot-rules', timeSlotRoutes);
 app.use('/api/accessories', accessoryRoutes);
+app.use('/api/fee-rules', feeRuleRoutes);
+app.use('/api/serviceability', serviceabilityRoutes);
+
+// Standalone /api/cities endpoint (mirrors /api/serviceability/cities)
+import { getCities } from './controllers/serviceabilityController';
+app.get('/api/cities', getCities);
 
 import { createLivenessHandler, createReadinessHandler } from '@bharatclap/shared';
 

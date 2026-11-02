@@ -4,6 +4,7 @@ import { useEffect } from 'react';
 import axios from 'axios';
 import { API_URL, apiClient } from '@/config/api';
 import { handleAuthenticationFailure, authLog, getIsLoggingOut, setAuthState } from '@/utils/auth';
+import { fetchCities } from '@/config/cities';
 
 // Shared queue logic for concurrent request refresh deduplication
 let isRefreshing = false;
@@ -112,6 +113,9 @@ export default function AxiosInterceptor() {
     if (token) {
       axios.defaults.headers.common['Authorization'] = `Bearer ${token}`;
     }
+
+    // ponytail: fire-and-forget city fetch on boot; fallback data is fine until it resolves
+    fetchCities();
 
     return () => {
       axios.interceptors.response.eject(interceptor);

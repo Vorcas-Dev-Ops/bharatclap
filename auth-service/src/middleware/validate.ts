@@ -103,9 +103,28 @@ export const registerSchema = z.object({
 
 export const loginSchema = z.object({
   body: z.object({
-    email: z.string().regex(EMAIL_REGEX, EMAIL_MSG),
+    email: z.string().optional().or(z.literal('')),
+    identifier: z.string().optional().or(z.literal('')),
+    phone: z.string().optional().or(z.literal('')),
     password: z.string().min(1, 'Password is required'),
     portal: z.string().optional(),
+  }).refine((data) => Boolean(data.email || data.identifier || data.phone), {
+    message: 'Please enter your email or mobile number.',
+    path: ['email'],
+  }).superRefine((data, ctx) => {
+    const raw = (data.identifier || data.email || data.phone || '').trim();
+    if (!raw) return;
+    const isEmail = raw.includes('@');
+    if (isEmail) {
+      if (!EMAIL_REGEX.test(raw)) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, message: EMAIL_MSG, path: ['email'] });
+      }
+    } else {
+      const res = validatePhoneString(raw, false);
+      if (!res.valid) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, message: res.message || 'Please enter a valid mobile number.', path: ['email'] });
+      }
+    }
   })
 });
 

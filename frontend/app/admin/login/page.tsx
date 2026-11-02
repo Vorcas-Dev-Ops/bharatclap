@@ -106,7 +106,7 @@ const AdminLoginPage = () => {
                     'X-Requested-With': 'XMLHttpRequest',
                 },
                 credentials: 'include',
-                body: JSON.stringify({ tempToken, code: values.code }),
+                body: JSON.stringify({ tempToken, code: values.code?.trim().replace(/\s+/g, '') }),
             });
             const data = await res.json();
 
@@ -142,7 +142,7 @@ const AdminLoginPage = () => {
                     'X-Requested-With': 'XMLHttpRequest',
                 },
                 credentials: 'include',
-                body: JSON.stringify({ tempToken, code: values.code }),
+                body: JSON.stringify({ tempToken, code: values.code?.trim().replace(/\s+/g, '') }),
             });
             const data = await res.json();
 
@@ -173,7 +173,7 @@ const AdminLoginPage = () => {
                     'X-Requested-With': 'XMLHttpRequest',
                 },
                 credentials: 'include',
-                body: JSON.stringify({ tempToken, recoveryCode: values.recoveryCode }),
+                body: JSON.stringify({ tempToken, recoveryCode: values.recoveryCode?.trim().toUpperCase() }),
             });
             const data = await res.json();
 

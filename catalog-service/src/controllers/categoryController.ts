@@ -43,7 +43,8 @@ export const getCategoryById = async (req: Request, res: Response): Promise<void
       return;
     }
 
-    const category = await CategoryRepository.findById(req.params.id);
+    const id = req.params.id as string;
+    const category = await CategoryRepository.findById(id);
     if (!category) {
       res.status(404).json({ message: 'Category not found' });
       return;
@@ -61,7 +62,7 @@ export const createCategory = async (req: Request, res: Response): Promise<void>
   try {
     const { name, category_name, code, slug, icon, image, description, status, requiresGenderSelection } = req.body;
 
-    const targetName = name || category_name;
+    const targetName = (name || category_name || '').trim();
     if (!targetName) {
       res.status(400).json({ message: 'Category name is required' });
       return;
@@ -69,11 +70,22 @@ export const createCategory = async (req: Request, res: Response): Promise<void>
 
     const existingCategory = await CategoryRepository.findByName(targetName);
     if (existingCategory) {
-      res.status(400).json({ message: 'Category with this name already exists' });
+      res.status(400).json({ message: `A category with the name "${targetName}" already exists.` });
       return;
     }
 
-    const categorySlug = slug || targetName.toLowerCase().replace(/ /g, '-').replace(/[^\w-]+/g, '');
+    const categorySlug = (slug || targetName.toLowerCase().replace(/ /g, '-').replace(/[^\w-]+/g, '')).trim();
+    if (!categorySlug) {
+      res.status(400).json({ message: 'Category slug is required' });
+      return;
+    }
+
+    const existingSlug = await CategoryRepository.findBySlug(categorySlug);
+    if (existingSlug) {
+      res.status(400).json({ message: `A category with the slug "${categorySlug}" already exists.` });
+      return;
+    }
+
     const rawImage = image || icon;
     let processedImage: string | undefined;
 
@@ -104,6 +116,16 @@ export const createCategory = async (req: Request, res: Response): Promise<void>
     }
   } catch (error: any) {
     if (error?.code === '23505') {
+      const constraint = error?.constraint || '';
+      const detail = error?.detail || '';
+      if (constraint === 'ux_category_name' || detail.includes('(name)=')) {
+        res.status(400).json({ message: 'A category with this name already exists.' });
+        return;
+      }
+      if (constraint === 'ux_category_slug' || detail.includes('(slug)=')) {
+        res.status(400).json({ message: 'A category with this slug already exists.' });
+        return;
+      }
       res.status(400).json({ message: 'A category with this name or slug already exists.' });
       return;
     }
@@ -117,7 +139,8 @@ export const createCategory = async (req: Request, res: Response): Promise<void>
 // @access  Private/Admin
 export const updateCategory = async (req: Request, res: Response): Promise<void> => {
   try {
-    const category = await CategoryRepository.findById(req.params.id);
+    const id = req.params.id as string;
+    const category = await CategoryRepository.findById(id);
     if (!category) {
       res.status(404).json({ message: 'Category not found' });
       return;
@@ -140,13 +163,31 @@ export const updateCategory = async (req: Request, res: Response): Promise<void>
       updates.category_code = formattedCode;
     }
 
-    const targetName = name || category_name;
+    const targetName = (name !== undefined || category_name !== undefined) ? (name || category_name || '').trim() : undefined;
     if (targetName) {
+      const existingName = await CategoryRepository.findByName(targetName, category.id);
+      if (existingName) {
+        res.status(400).json({ message: `A category with the name "${targetName}" already exists.` });
+        return;
+      }
       updates.name = targetName;
     }
 
-    const categorySlug = slug || category.slug || (targetName ? targetName.toLowerCase().replace(/ /g, '-').replace(/[^\w-]+/g, '') : 'category');
-    if (slug !== undefined) updates.slug = slug;
+    if (slug !== undefined) {
+      const cleanSlug = String(slug).trim().toLowerCase();
+      if (!cleanSlug) {
+        res.status(400).json({ message: 'Category slug cannot be empty.' });
+        return;
+      }
+      const existingSlug = await CategoryRepository.findBySlug(cleanSlug, category.id);
+      if (existingSlug) {
+        res.status(400).json({ message: `A category with the slug "${cleanSlug}" already exists.` });
+        return;
+      }
+      updates.slug = cleanSlug;
+    }
+
+    const categorySlug = updates.slug || category.slug || (targetName ? targetName.toLowerCase().replace(/ /g, '-').replace(/[^\w-]+/g, '') : 'category');
 
     const oldImage = category.image || category.icon;
     const rawImage = image !== undefined ? image : icon;
@@ -184,6 +225,16 @@ export const updateCategory = async (req: Request, res: Response): Promise<void>
     }
   } catch (error: any) {
     if (error?.code === '23505') {
+      const constraint = error?.constraint || '';
+      const detail = error?.detail || '';
+      if (constraint === 'ux_category_name' || detail.includes('(name)=')) {
+        res.status(400).json({ message: 'A category with this name already exists.' });
+        return;
+      }
+      if (constraint === 'ux_category_slug' || detail.includes('(slug)=')) {
+        res.status(400).json({ message: 'A category with this slug already exists.' });
+        return;
+      }
       res.status(400).json({ message: 'A category with this name or slug already exists.' });
       return;
     }
@@ -197,7 +248,8 @@ export const updateCategory = async (req: Request, res: Response): Promise<void>
 // @access  Private/Admin
 export const deleteCategory = async (req: Request, res: Response): Promise<void> => {
   try {
-    const category = await CategoryRepository.findById(req.params.id);
+    const id = req.params.id as string;
+    const category = await CategoryRepository.findById(id);
     if (!category) {
       res.status(404).json({ message: 'Category not found' });
       return;

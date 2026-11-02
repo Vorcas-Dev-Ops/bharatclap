@@ -118,7 +118,7 @@ export const reconcileCashRemittance = async (req: Request, res: Response): Prom
 // 4. Admin Payment Dispute Resolution
 export const resolvePaymentDispute = async (req: Request, res: Response): Promise<void> => {
   try {
-    const { id } = req.params;
+    const id = req.params.id as string;
     const { resolution, adminUserId, remarks } = req.body;
 
     if (!resolution || !['RESOLVED_CUSTOMER', 'RESOLVED_PROVIDER'].includes(resolution)) {

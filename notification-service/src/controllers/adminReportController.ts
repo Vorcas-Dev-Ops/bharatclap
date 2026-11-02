@@ -34,7 +34,7 @@ export const createReport = async (req: Request, res: Response): Promise<void> =
 // @access  Private/Admin
 export const deleteReport = async (req: Request, res: Response): Promise<void> => {
   try {
-    const success = await NotificationRepository.deleteReport(req.params.id);
+    const success = await NotificationRepository.deleteReport(req.params.id as string);
     if (!success) {
       res.status(404).json({ message: 'Report not found' });
       return;

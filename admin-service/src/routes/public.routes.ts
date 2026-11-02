@@ -8,7 +8,7 @@ router.get('/settings', SettingsController.getPublicSettings);
 
 // GET /api/v1/public/legal/:slug
 router.get('/legal/:slug', (req: Request, res: Response) => {
-  const { slug } = req.params;
+  const slug = req.params.slug as string;
   const docMeta: Record<string, { docId: string; version: string; title: string }> = {
     privacy: { docId: 'DOC-PRIV-2026-V2.4', version: '2.4', title: 'Privacy Policy' },
     terms: { docId: 'DOC-[#1D2B83]-2026-V2.4', version: '2.4', title: 'Terms & Conditions' },

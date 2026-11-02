@@ -58,7 +58,8 @@ export const createOffer = async (req: Request, res: Response): Promise<void> =>
 // @access  Private/Admin
 export const updateOffer = async (req: Request, res: Response): Promise<void> => {
   try {
-    const offer = await OfferRepository.update(req.params.id, req.body);
+    const id = req.params.id as string;
+    const offer = await OfferRepository.update(id, req.body);
     if (!offer) {
       res.status(404).json({ message: 'Offer not found' });
       return;
@@ -74,7 +75,8 @@ export const updateOffer = async (req: Request, res: Response): Promise<void> =>
 // @access  Private/Admin
 export const deleteOffer = async (req: Request, res: Response): Promise<void> => {
   try {
-    const success = await OfferRepository.delete(req.params.id);
+    const id = req.params.id as string;
+    const success = await OfferRepository.delete(id);
     if (!success) {
       res.status(404).json({ message: 'Offer not found' });
       return;

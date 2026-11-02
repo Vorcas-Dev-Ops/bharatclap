@@ -74,7 +74,7 @@ export const getConversations = async (req: Request, res: Response, next: NextFu
 
 export const getConversationMessages = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
-    const { conversationId } = req.params;
+    const conversationId = req.params.conversationId as string;
     const page = Number(req.query.page) || 1;
     const limit = Math.min(Number(req.query.limit) || 50, 100);
 
@@ -87,7 +87,7 @@ export const getConversationMessages = async (req: Request, res: Response, next:
 
 export const sendMessage = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
-    const { conversationId } = req.params;
+    const conversationId = req.params.conversationId as string;
     const { text, media, idempotencyKey, bookingId } = req.body;
     const user = (req as any).user || {};
     const senderId = user._id || user.id || req.body.senderId || 'guest_user';
@@ -192,7 +192,7 @@ export const getAdminConversations = async (req: Request, res: Response, next: N
 
 export const sendAdminIntervention = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
-    const { conversationId } = req.params;
+    const conversationId = req.params.conversationId as string;
     const { message: text } = req.body;
     const user = (req as any).user || {};
 
@@ -256,7 +256,7 @@ export const getModerationQueue = async (req: Request, res: Response, next: Next
 
 export const resolveModerationAlert = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
-    const { conversationId } = req.params;
+    const conversationId = req.params.conversationId as string;
     await ChatRepository.updateStatus(conversationId, 'resolved');
     sendSuccess(res, 200, 'Moderation alert resolved');
   } catch (err) {

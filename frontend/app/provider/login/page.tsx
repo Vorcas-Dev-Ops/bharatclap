@@ -22,6 +22,20 @@ import { API_URL } from "@/config/api";
 import { useAuth } from "@/context/AuthContext";
 import { setAuthState } from "@/utils/auth";
 
+const formatIndianMobile = (raw: string): string | null => {
+  const digits = raw.trim().replace(/\D/g, "");
+  let mobile10 = digits;
+  if (digits.length === 12 && digits.startsWith("91")) {
+    mobile10 = digits.slice(2);
+  } else if (digits.length === 11 && digits.startsWith("0")) {
+    mobile10 = digits.slice(1);
+  }
+  if (mobile10.length === 10 && /^[6-9]\d{9}$/.test(mobile10)) {
+    return `+91${mobile10}`;
+  }
+  return null;
+};
+
 export default function ProviderLoginPage() {
   const router = useRouter();
   const { loginSuccess } = useAuth();
@@ -55,11 +69,24 @@ export default function ProviderLoginPage() {
     setError("");
     setRoleWarning(null);
 
-    if (!identifier.trim()) return setError("Please enter your email or mobile number.");
+    const trimmedId = identifier.trim();
+    if (!trimmedId) return setError("Please enter your email or mobile number.");
     if (!password) return setError("Please enter your password.");
 
     setLoading(true);
     try {
+      const isEmail = trimmedId.includes("@");
+      let loginIdentifier = trimmedId;
+      if (!isEmail) {
+        const phoneFormatted = formatIndianMobile(trimmedId);
+        if (!phoneFormatted) {
+          setError("Please enter a valid email address or 10-digit mobile number.");
+          setLoading(false);
+          return;
+        }
+        loginIdentifier = phoneFormatted;
+      }
+
       const res = await fetch(`${API_URL}/users/login`, {
         method: "POST",
         headers: {
@@ -69,7 +96,8 @@ export default function ProviderLoginPage() {
         },
         credentials: "include",
         body: JSON.stringify({
-          email: identifier.trim(),
+          email: loginIdentifier,
+          identifier: loginIdentifier,
           password,
           portal: "provider",
         }),
@@ -103,20 +131,14 @@ export default function ProviderLoginPage() {
     setError("");
     setRoleWarning(null);
 
-    const cleanPhone = identifier.trim().replace(/[^0-9]/g, "");
-    if (cleanPhone.length < 10) {
-      setError("Please enter a valid 10-digit mobile number for OTP login.");
+    const formattedPhone = formatIndianMobile(identifier);
+    if (!formattedPhone) {
+      setError("Please enter a valid 10-digit Indian mobile number (e.g. 9876543210).");
       return;
     }
 
     setLoading(true);
     try {
-      const formattedPhone = cleanPhone.startsWith("91") && cleanPhone.length === 12
-        ? `+${cleanPhone}`
-        : cleanPhone.startsWith("+")
-        ? cleanPhone
-        : `+91${cleanPhone}`;
-
       const res = await fetch(`${API_URL}/users/send-otp`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -150,18 +172,17 @@ export default function ProviderLoginPage() {
       return;
     }
 
+    const formattedPhone = formatIndianMobile(identifier);
+    if (!formattedPhone) {
+      setError("Please enter a valid 10-digit Indian mobile number.");
+      return;
+    }
+
     setLoading(true);
     setError("");
     setRoleWarning(null);
 
     try {
-      const cleanPhone = identifier.trim().replace(/[^0-9]/g, "");
-      const formattedPhone = cleanPhone.startsWith("91") && cleanPhone.length === 12
-        ? `+${cleanPhone}`
-        : cleanPhone.startsWith("+")
-        ? cleanPhone
-        : `+91${cleanPhone}`;
-
       const res = await fetch(`${API_URL}/users/verify-otp`, {
         method: "POST",
         headers: {
@@ -180,6 +201,16 @@ export default function ProviderLoginPage() {
       const data = await res.json();
       if (!res.ok) {
         throw new Error(data.message || "Invalid OTP code.");
+      }
+
+      // If phone is not registered as a provider, do not accept the dummy token
+      const isNewUser = (data.user?.id || data.user?._id) === "pending_verification";
+      if (isNewUser) {
+        setError("No partner account found with this mobile number. Redirecting to registration...");
+        setTimeout(() => {
+          router.push(`/provider/register?phone=${encodeURIComponent(formattedPhone)}`);
+        }, 1500);
+        return;
       }
 
       const userRole = (data.user?.role || data.role)?.toLowerCase();

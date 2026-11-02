@@ -23,7 +23,8 @@ export const getLocations = async (req: Request, res: Response): Promise<void> =
 // @access  Public
 export const getLocationById = async (req: Request, res: Response): Promise<void> => {
   try {
-    const location = await LocationRepository.findById(req.params.id);
+    const id = req.params.id as string;
+    const location = await LocationRepository.findById(id);
     if (!location) {
       res.status(404).json({ message: 'Location not found' });
       return;
@@ -68,13 +69,14 @@ export const createLocation = async (req: Request, res: Response): Promise<void>
 // @access  Private/Admin
 export const updateLocation = async (req: Request, res: Response): Promise<void> => {
   try {
-    const location = await LocationRepository.findById(req.params.id);
+    const id = req.params.id as string;
+    const location = await LocationRepository.findById(id);
     if (!location) {
       res.status(404).json({ message: 'Location not found' });
       return;
     }
 
-    const updated = await LocationRepository.update(req.params.id, req.body);
+    const updated = await LocationRepository.update(id, req.body);
     res.json(updated);
   } catch (error: any) {
     res.status(500).json({ message: error.message });
@@ -86,13 +88,14 @@ export const updateLocation = async (req: Request, res: Response): Promise<void>
 // @access  Private/Admin
 export const deleteLocation = async (req: Request, res: Response): Promise<void> => {
   try {
-    const location = await LocationRepository.findById(req.params.id);
+    const id = req.params.id as string;
+    const location = await LocationRepository.findById(id);
     if (!location) {
       res.status(404).json({ message: 'Location not found' });
       return;
     }
 
-    await LocationRepository.delete(req.params.id);
+    await LocationRepository.delete(id);
     res.json({ message: 'Location removed' });
   } catch (error: any) {
     res.status(500).json({ message: error.message });

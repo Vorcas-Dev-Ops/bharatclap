@@ -47,7 +47,7 @@ export class ChatController {
 
   static async intervene(req: Request, res: Response): Promise<void> {
     try {
-      const { conversationId } = req.params;
+      const conversationId = req.params.conversationId as string;
       const { message, adminName } = req.body;
       const adminId = (req as any).user?.id || 'admin_user';
 
@@ -83,7 +83,7 @@ export class ChatController {
 
   static async moderate(req: Request, res: Response): Promise<void> {
     try {
-      const { conversationId } = req.params;
+      const conversationId = req.params.conversationId as string;
       const { action, note, messageId } = req.body;
       const adminId = (req as any).user?.id || 'admin_user';
 

@@ -6,8 +6,9 @@ import { getDb } from '../../config/db';
 import { CartRepository } from '../../repositories/cartRepository';
 import { BookingRepository, mapBookingRow } from '../../repositories/bookingRepository';
 import { CouponRedemptionRepository } from '../../repositories/couponRedemptionRepository';
+import { PricingQuoteRepository } from '../../repositories/pricingQuoteRepository';
 import { pricingEngine } from '../../services/pricingEngine';
-import { getActiveMembershipFeatures, getCatalogBatch, linkPaymentInternal, verifyPaymentInternal } from '../../utils/internalApi';
+import { getActiveMembershipFeatures, getCatalogBatch, linkPaymentInternal, verifyPaymentInternal, checkServiceability } from '../../utils/internalApi';
 import { dispatchMultipleBookings } from '../../services/bookingDispatchService';
 
 // @desc    Create new booking
@@ -74,11 +75,93 @@ export const createBooking = async (req: AuthRequest, res: Response): Promise<vo
       }
     }
 
-    const cart = await CartRepository.findByUserId(String(req.user?._id));
+    // Canonical UUID resolution (ensures type-safe matching against UUID columns)
+    const canonicalUserRes = await db.query(
+      `SELECT id FROM auth.users WHERE id::text = $1 OR legacy_mongo_id = $1 LIMIT 1`,
+      [req.user?._id]
+    );
+    const canonicalUserId = canonicalUserRes.rows[0]?.id;
+    if (!canonicalUserId) {
+      res.status(401).json({ message: 'User account not found' });
+      return;
+    }
+
+    const cart = await CartRepository.findByUserId(String(canonicalUserId));
     if (!cart || !cart.items || cart.items.length === 0) {
       res.status(400).json({ message: 'Cart is empty' });
       return;
     }
+
+    // ── D9+D12: Server-side serviceability enforcement ──────────────────
+    // Resolve address coordinates from DB (never trust client-supplied coords)
+    const addressId = typeof address === 'object' ? (address._id || address.id) : address;
+    const addrRes = await db.query(
+      `SELECT latitude, longitude, pincode, city, user_id FROM auth.addresses
+       WHERE (id::text = $1 OR legacy_mongo_id = $1) AND deleted_at IS NULL LIMIT 1`,
+      [String(addressId)]
+    );
+    const addrRow = addrRes.rows[0];
+    if (!addrRow) {
+      res.status(400).json({ message: 'Address not found' });
+      return;
+    }
+
+    // Section 3: Verify address ownership — address must belong to authenticated customer
+    if (addrRow.user_id && String(addrRow.user_id) !== String(canonicalUserId) && String(addrRow.user_id) !== String(req.user?._id)) {
+      res.status(403).json({ message: 'Address does not belong to the authenticated user' });
+      return;
+    }
+
+    const addrLat = addrRow.latitude != null ? Number(addrRow.latitude) : null;
+    const addrLng = addrRow.longitude != null ? Number(addrRow.longitude) : null;
+    const hasValidCoords = addrLat !== null && addrLng !== null &&
+      Number.isFinite(addrLat) && Number.isFinite(addrLng) &&
+      addrLat >= -90 && addrLat <= 90 &&
+      addrLng >= -180 && addrLng <= 180 &&
+      !(addrLat === 0 && addrLng === 0);
+
+    if (!hasValidCoords) {
+      res.status(422).json({
+        error: 'INVALID_ADDRESS_COORDINATES',
+        message: 'This address is missing valid GPS coordinates. Please update the address location pin on the map to proceed.'
+      });
+      return;
+    }
+
+    const svcResult = await checkServiceability(
+      addrLat!,
+      addrLng!,
+      addrRow.pincode || undefined,
+      true // authoritative check: bypass 110m cache
+    );
+
+    // Fail closed: null = catalog-service unreachable = reject
+    if (!svcResult || (svcResult.status !== 'LIVE' && svcResult.status !== 'PARTIAL')) {
+      res.status(422).json({
+        error: 'AREA_NOT_SERVICEABLE',
+        message: svcResult?.message || 'This address is not in a serviceable area. Please choose a different address.',
+        city_name: svcResult?.city_name || addrRow.city,
+        status: svcResult?.status || 'NOT_SERVED',
+      });
+      return;
+    }
+
+    // D9/D12: Authoritative booking requires polygon-confirmed coverage.
+    // Provisional pincode or proximity matches cannot authorize a booking.
+    if (svcResult.resolved_by !== 'polygon') {
+      res.status(422).json({
+        error: 'LOCATION_NOT_SERVICEABLE',
+        message: 'Your exact address coordinates fall outside our current operational boundary for this area.',
+        city_name: svcResult.city_name || addrRow.city,
+        status: 'NOT_SERVED',
+        resolved_by: svcResult.resolved_by
+      });
+      return;
+    }
+
+    const serviceabilityAllowedServiceIds = (svcResult.status === 'PARTIAL' && Array.isArray(svcResult.available_service_ids))
+      ? new Set(svcResult.available_service_ids.map(String))
+      : null;
 
     // Pre-check schedule token before transaction
     if (schedule_token) {
@@ -133,6 +216,31 @@ export const createBooking = async (req: AuthRequest, res: Response): Promise<vo
       const mappedS = { ...s, service_id: serviceMap.get(String(s.service_id)) || null };
       return [String(s._id), mappedS];
     }));
+
+    // D9: Enforce service-level availability in PARTIAL areas
+    if (serviceabilityAllowedServiceIds) {
+      for (const item of cart.items) {
+        const subservice: any = subserviceMap.get(String(item.subservice_id));
+        const svc = subservice?.service_id;
+        const candidateIds = [
+          svc?.id,
+          svc?._id,
+          svc?.legacy_mongo_id,
+          typeof svc === 'string' ? svc : null
+        ].filter(Boolean).map(String);
+
+        const isAllowed = candidateIds.some(cid => serviceabilityAllowedServiceIds.has(cid));
+        if (candidateIds.length > 0 && !isAllowed) {
+          res.status(422).json({
+            error: 'SERVICE_NOT_AVAILABLE_IN_AREA',
+            message: `Service "${subservice?.name || 'Selected service'}" is not available in ${svcResult?.area_name || 'your area'}.`,
+            service_id: candidateIds[0],
+            area_name: svcResult?.area_name
+          });
+          return;
+        }
+      }
+    }
 
     if (coupon_code) {
       const coupon = catalogData.coupons.find((c: any) => c.code === coupon_code);
@@ -223,30 +331,189 @@ export const createBooking = async (req: AuthRequest, res: Response): Promise<vo
       }
     }
 
-    // Quote verification
+    // Quote verification & zero-trust server recompute
     const { quote_id } = req.body;
     let quoteRecord: any = null;
+
     if (quote_id) {
+      // 1. Look up by (quote_id, user_id) WITHOUT expiry check
       const qRes = await db.query(
-        `SELECT * FROM booking.pricing_quotes WHERE quote_id = $1 AND expires_at >= NOW() LIMIT 1`,
-        [quote_id]
+        `SELECT * FROM booking.pricing_quotes
+         WHERE quote_id = $1 AND user_id = $2
+         LIMIT 1`,
+        [quote_id, canonicalUserId]
       );
       quoteRecord = qRes.rows[0] || null;
+
+      if (!quoteRecord) {
+        res.status(403).json({ error: 'INVALID_QUOTE', message: 'Quote does not exist or does not belong to user' });
+        return;
+      }
+
+      // 2. If already consumed, return the created booking (Idempotent Retry Path)
+      if (quoteRecord.consumed_at && quoteRecord.booking_id) {
+        const existingBookingRes = await db.query(
+          `SELECT b.* FROM booking.bookings b WHERE b.id = $1`,
+          [quoteRecord.booking_id]
+        );
+        if ((existingBookingRes.rowCount ?? 0) > 0) {
+          res.status(200).json({
+            success: true,
+            message: 'Booking already confirmed',
+            booking: existingBookingRes.rows[0],
+            is_retry: true
+          });
+          return;
+        }
+      }
+
+      // 3. If unconsumed, check expiry
+      if (new Date(quoteRecord.expires_at) < new Date()) {
+        const freshQuote = await pricingEngine.calculateQuote({
+          userId: String(canonicalUserId),
+          items: cart.items.map(i => {
+            const sub = subserviceMap.get(String(i.subservice_id));
+            let basePrice = Number(sub?.base_price || 0);
+            if (i.package_name && Array.isArray(sub?.packages)) {
+              const pkg = sub.packages.find((p: any) => p.name === i.package_name || p.package_name === i.package_name);
+              if (pkg && pkg.price) basePrice = Number(pkg.price);
+            }
+            return {
+              subserviceId: String(i.subservice_id),
+              quantity: Number(i.quantity) || 1,
+              price: basePrice,
+              packageName: i.package_name
+            };
+          }),
+          timeSlot: cart.items[0]?.selected_time_slot,
+          scheduledDate: cart.items[0]?.selected_date ? new Date(cart.items[0].selected_date) : new Date(),
+          couponCode: coupon_code
+        });
+
+        res.status(409).json({
+          error: 'QUOTE_EXPIRED',
+          message: 'Price quote has expired. Review fresh total before confirming.',
+          fresh_quote: freshQuote
+        });
+        return;
+      }
+
+      // 4. Verify Quote Item & Quantity Consistency
+      const quoteItems = quoteRecord.pricing_breakdown?.items || [];
+      const quoteSubserviceIds = quoteItems.map((qi: any) => String(qi.subservice_id || qi.subserviceId)).sort();
+      const cartSubserviceIds = cart.items.map((ci: any) => String(ci.subservice_id)).sort();
+      if (JSON.stringify(quoteSubserviceIds) !== JSON.stringify(cartSubserviceIds)) {
+        res.status(409).json({
+          error: 'QUOTE_PAYLOAD_MISMATCH',
+          message: 'Cart items do not match the pricing quote. Please re-quote.'
+        });
+        return;
+      }
     }
 
     let calculatedQuote: any = null;
     if (!quoteRecord) {
+      // Validate package and variant names against catalog data
+      for (const i of cart.items) {
+        const sub: any = subserviceMap.get(String(i.subservice_id));
+        if (!sub) {
+          res.status(400).json({ message: `Subservice not found: ${i.subservice_id}` });
+          return;
+        }
+        if (i.package_name) {
+          const packages = Array.isArray(sub.packages) ? sub.packages : [];
+          const matchedPkg = packages.find((p: any) => p.name === i.package_name || p.package_name === i.package_name);
+          if (!matchedPkg) {
+            res.status(400).json({ message: `Invalid package "${i.package_name}" for service "${sub.subservice_name}"` });
+            return;
+          }
+        }
+        if (i.variant_name) {
+          const variants = Array.isArray(sub.variants) ? sub.variants : [];
+          const matchedVariant = variants.find((v: any) => v.name === i.variant_name || v.variant_name === i.variant_name);
+          if (!matchedVariant) {
+            res.status(400).json({ message: `Invalid variant "${i.variant_name}" for service "${sub.subservice_name}"` });
+            return;
+          }
+        }
+      }
+
+      // Legacy Client Path: Recompute authoritative quote via pricing engine
       const firstItem = cart.items[0];
-      calculatedQuote = await pricingEngine.calculateQuote({
-        userId: String(req.user?._id),
-        items: cart.items.map(i => ({
+      const authoritativeItems = cart.items.map(i => {
+        const sub: any = subserviceMap.get(String(i.subservice_id));
+        let basePrice = Number(sub?.base_price || 0);
+        if (i.package_name && Array.isArray(sub?.packages)) {
+          const pkg = sub.packages.find((p: any) => p.name === i.package_name || p.package_name === i.package_name);
+          if (pkg && pkg.price) basePrice = Number(pkg.price);
+        } else if (i.variant_name && Array.isArray(sub?.variants)) {
+          const variant = sub.variants.find((v: any) => v.name === i.variant_name || v.variant_name === i.variant_name);
+          if (variant && variant.price) basePrice = Number(variant.price);
+        }
+        return {
           subserviceId: String(i.subservice_id),
-          quantity: i.quantity || 1,
-          price: i.price_snapshot || i.price || 0
-        })),
+          quantity: Number(i.quantity) || 1,
+          price: basePrice,
+          packageName: i.package_name,
+          variantName: i.variant_name
+        };
+      });
+
+      calculatedQuote = await pricingEngine.calculateQuote({
+        userId: String(canonicalUserId),
+        items: authoritativeItems,
         timeSlot: firstItem?.selected_time_slot,
         scheduledDate: firstItem?.selected_date ? new Date(firstItem.selected_date) : new Date(),
         couponCode: coupon_code
+      });
+
+      // Telemetry: Compare what client had in cart snapshot vs server authoritative quote
+      let clientSnapshotTotal = 0;
+      for (const item of cart.items) {
+        clientSnapshotTotal += Number(item.price_snapshot || item.price || 0) * (Number(item.quantity) || 1);
+      }
+      const serverSubtotal = calculatedQuote.subtotal;
+      if (Math.abs(clientSnapshotTotal - serverSubtotal) > 0.01) {
+        console.warn('[SECURITY TELEMETRY] Legacy price discrepancy detected:', {
+          userId: canonicalUserId,
+          clientSnapshotTotal,
+          serverSubtotal,
+          difference: serverSubtotal - clientSnapshotTotal,
+          appVersion: req.headers['x-app-version'] || 'legacy',
+          platform: req.headers['x-platform'] || 'legacy',
+          timestamp: new Date()
+        });
+      }
+
+      // Business policy for legacy apps:
+      // If server price is higher than what client saw, old apps cannot show confirmation modal.
+      // Fail closed: reject with 409 APP_UPDATE_REQUIRED so customer is never surprised by higher bill.
+      if (serverSubtotal > clientSnapshotTotal + 0.01) {
+        res.status(409).json({
+          error: 'PRICE_CHANGED_APP_UPDATE_REQUIRED',
+          message: 'Catalog prices have updated. Please refresh your cart or update your app to confirm at current rates.',
+          server_subtotal: serverSubtotal,
+          client_snapshot: clientSnapshotTotal
+        });
+        return;
+      }
+
+      // Generate a server-side quote and persist it so legacy bookings are linked to a quote
+      const generatedQuoteId = `QT-LEGACY-${Date.now()}-${Math.floor(1000 + Math.random() * 9000)}`;
+      quoteRecord = await PricingQuoteRepository.create({
+        quote_id: generatedQuoteId,
+        user_id: String(canonicalUserId),
+        items: calculatedQuote.items,
+        subtotal: calculatedQuote.subtotal,
+        slot_charge: calculatedQuote.slot_charge,
+        membership_discount: calculatedQuote.membership_discount,
+        coupon_discount: calculatedQuote.coupon_discount,
+        tax_amount: calculatedQuote.tax_amount,
+        final_total: calculatedQuote.final_total,
+        pricingSnapshot: calculatedQuote.pricingSnapshot,
+        hmacSignature: calculatedQuote.hmacSignature,
+        status: 'ACTIVE',
+        expires_at: new Date(Date.now() + 15 * 60 * 1000)
       });
     }
 
@@ -258,7 +525,13 @@ export const createBooking = async (req: AuthRequest, res: Response): Promise<vo
 
     let finalOrderAmount = 0;
     for (const item of cart.items) {
-      const itemPrice = (item.price_snapshot || item.price || 0) * (item.quantity || 1);
+      const sub = subserviceMap.get(String(item.subservice_id));
+      let basePrice = Number(sub?.base_price || 0);
+      if (item.package_name && Array.isArray(sub?.packages)) {
+        const pkg = sub.packages.find((p: any) => p.name === item.package_name || p.package_name === item.package_name);
+        if (pkg && pkg.price) basePrice = Number(pkg.price);
+      }
+      const itemPrice = basePrice * (Number(item.quantity) || 1);
       const itemDiscount = cart.total > 0 ? (itemPrice / cart.total) * totalDiscount : 0;
       finalOrderAmount += Math.max(0, itemPrice - itemDiscount);
     }
@@ -318,7 +591,7 @@ export const createBooking = async (req: AuthRequest, res: Response): Promise<vo
     };
 
     let currentPointer = parseSlotToDate(targetDate, targetStartStr);
-    const addressId = address._id || address.id || address;
+    // addressId already resolved and validated at line 97
 
     // Transactional creation
     const { order, createdBookings } = await withTransaction(db, async (client) => {
@@ -341,7 +614,13 @@ export const createBooking = async (req: AuthRequest, res: Response): Promise<vo
       // 2. Insert Bookings
       const insertedBookings: any[] = [];
       for (const item of cart.items) {
-        const itemPrice = (item.price_snapshot || item.price || 0) * (item.quantity || 1);
+        const sub = subserviceMap.get(String(item.subservice_id));
+        let basePrice = Number(sub?.base_price || 0);
+        if (item.package_name && Array.isArray(sub?.packages)) {
+          const pkg = sub.packages.find((p: any) => p.name === item.package_name || p.package_name === item.package_name);
+          if (pkg && pkg.price) basePrice = Number(pkg.price);
+        }
+        const itemPrice = basePrice * (Number(item.quantity) || 1);
         const itemDiscount = cart.total > 0 ? (itemPrice / cart.total) * totalDiscount : 0;
         const payableAmount = Math.max(0, itemPrice - itemDiscount) + (appliedSlotCharge / cart.items.length);
 
@@ -375,25 +654,25 @@ export const createBooking = async (req: AuthRequest, res: Response): Promise<vo
              planned_end_time, service_price, discount_amount, slot_charge,
              payable_amount, slot_pricing_snapshot, pricing_explainability,
              payment_method, payment_status, payment_id, payment_link_status,
-             idempotency_key, correlation_id, status, refund_status,
+             idempotency_key, correlation_id, quote_id, status, refund_status,
              is_reviewed, start_otp, start_otp_attempts, start_otp_verified,
              end_otp, end_otp_attempts, end_otp_verified
            ) VALUES (
              $1, $2,
-             (SELECT id FROM auth.users WHERE id::text = $3 OR legacy_mongo_id = $3 LIMIT 1),
+             $3,
              (SELECT id FROM catalog.subservices WHERE id::text = $4 OR legacy_mongo_id = $4 LIMIT 1),
              (SELECT id FROM auth.addresses WHERE id::text = $5 OR legacy_mongo_id = $5 LIMIT 1),
              $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18,
-             $19::uuid, $20, $21, $22, 'pending', 'none', false, $23, 0, false, $24, 0, false
+             $19::uuid, $20, $21, $22, $23, 'pending', 'none', false, $24, 0, false, $25, 0, false
            ) RETURNING *`,
           [
-            bookingDisplayId, orderRow.id, req.user?._id, item.subservice_id, addressId,
+            bookingDisplayId, orderRow.id, canonicalUserId, item.subservice_id, addressId,
             item.package_name || null, itemBookingDate, itemSlotLabel, effectiveDuration,
             plannedEnd, itemPrice, itemDiscount, appliedSlotCharge / cart.items.length,
             payableAmount, JSON.stringify(appliedSnapshot), JSON.stringify(appliedTrace),
             payment_method || 'cod', payment_status, resolvedPaymentId ? resolvedPaymentId : null,
             resolvedPaymentId ? 'linked' : 'pending', idempotencyKey || null, correlation_id || null,
-            startOtpPlain, endOtpPlain
+            quoteRecord.quote_id, startOtpPlain, endOtpPlain
           ]
         );
         const mapped = mapBookingRow(bookingRes.rows[0]);
@@ -415,33 +694,61 @@ export const createBooking = async (req: AuthRequest, res: Response): Promise<vo
         );
       }
 
-      // 3. Insert coupon redemption if coupon used
-      if (coupon_code && totalDiscount > 0) {
-        const coupon = catalogData.coupons.find((c: any) => c.code === coupon_code);
-        await client.query(
-          `INSERT INTO booking.coupon_redemptions (coupon_id, user_id, booking_id, discount_amount, currency)
-           VALUES (
-             (SELECT id FROM catalog.coupons WHERE id::text = $1 OR code = $2 OR legacy_mongo_id = $1 LIMIT 1),
-             (SELECT id FROM auth.users WHERE id::text = $3 OR legacy_mongo_id = $3 LIMIT 1),
-             $4::uuid, $5, 'INR'
-           )`,
-          [
-            coupon?._id || coupon_code,
-            coupon_code,
-            req.user?._id,
-            insertedBookings[0].id,
-            totalDiscount
-          ]
-        );
+      // 3. Atomically consume the quote
+      const consumeRes = await client.query(
+        `UPDATE booking.pricing_quotes
+         SET consumed_at = NOW(), booking_id = $1
+         WHERE quote_id = $2 AND consumed_at IS NULL
+         RETURNING id`,
+        [insertedBookings[0].id, quoteRecord.quote_id]
+      );
+      if (consumeRes.rowCount === 0) {
+        throw new Error('QUOTE_CONCURRENTLY_CONSUMED');
       }
 
-      // 4. Clear cart
+      // 4. Anti-Race Coupon Validation & Insertion
+      if (coupon_code && totalDiscount > 0) {
+        const couponLockRes = await client.query(
+          `SELECT id, usage_limit, per_user_limit FROM catalog.coupons
+           WHERE (code = $1 OR id::text = $1)
+           FOR UPDATE`,
+          [coupon_code]
+        );
+
+        if ((couponLockRes.rowCount ?? 0) > 0) {
+          const couponRow = couponLockRes.rows[0];
+          const totalUsesRes = await client.query(
+            `SELECT COUNT(*)::int AS cnt FROM booking.coupon_redemptions WHERE coupon_id = $1`,
+            [couponRow.id]
+          );
+          const userUsesRes = await client.query(
+            `SELECT COUNT(*)::int AS cnt FROM booking.coupon_redemptions WHERE coupon_id = $1 AND user_id = $2`,
+            [couponRow.id, canonicalUserId]
+          );
+          const totalUses = totalUsesRes.rows[0]?.cnt || 0;
+          const userUses = userUsesRes.rows[0]?.cnt || 0;
+
+          if (couponRow.usage_limit > 0 && totalUses >= couponRow.usage_limit) {
+            throw new Error('COUPON_GLOBAL_LIMIT_EXCEEDED');
+          }
+          if (couponRow.per_user_limit > 0 && userUses >= couponRow.per_user_limit) {
+            throw new Error('COUPON_USER_LIMIT_EXCEEDED');
+          }
+
+          await client.query(
+            `INSERT INTO booking.coupon_redemptions (coupon_id, user_id, booking_id, discount_amount, currency)
+             VALUES ($1, $2, $3::uuid, $4, 'INR')`,
+            [couponRow.id, canonicalUserId, insertedBookings[0].id, totalDiscount]
+          );
+        }
+      }
+
+      // 5. Clear cart
       await client.query(
         `UPDATE booking.carts
          SET items = '[]'::jsonb, total = 0, updated_at = NOW()
-         WHERE user_id::text = $1 OR legacy_mongo_id = $1
-            OR user_id = (SELECT id FROM auth.users WHERE id::text = $1 OR legacy_mongo_id = $1 LIMIT 1)`,
-        [req.user?._id]
+         WHERE user_id = $1`,
+        [canonicalUserId]
       );
 
       return { order: orderRow, createdBookings: insertedBookings };
@@ -471,6 +778,38 @@ export const createBooking = async (req: AuthRequest, res: Response): Promise<vo
       bookings: createdBookings,
     });
   } catch (error: any) {
-    res.status(500).json({ message: error.message });
+    if (error.message === 'QUOTE_CONCURRENTLY_CONSUMED' && req.body?.quote_id) {
+      try {
+        const retryRes = await getDb().query(
+          `SELECT b.* FROM booking.bookings b
+           JOIN booking.pricing_quotes pq ON pq.booking_id = b.id
+           WHERE pq.quote_id = $1 LIMIT 1`,
+          [req.body.quote_id]
+        );
+        if (retryRes.rowCount && retryRes.rowCount > 0) {
+          res.status(200).json({
+            success: true,
+            message: 'Booking already confirmed',
+            booking: retryRes.rows[0],
+            is_retry: true
+          });
+          return;
+        }
+      } catch (retryErr: any) {
+        console.error('[BOOKING RETRY LOOKUP ERROR]', retryErr);
+      }
+    }
+
+    if (error.message === 'COUPON_GLOBAL_LIMIT_EXCEEDED') {
+      res.status(400).json({ message: 'Coupon usage limit has been reached' });
+      return;
+    }
+    if (error.message === 'COUPON_USER_LIMIT_EXCEEDED') {
+      res.status(400).json({ message: 'You have reached the maximum usage limit for this coupon' });
+      return;
+    }
+
+    console.error('[BOOKING CREATION ERROR]', error);
+    res.status(500).json({ message: error.message || 'Failed to create booking' });
   }
 };
