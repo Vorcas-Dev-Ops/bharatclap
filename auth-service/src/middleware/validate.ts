@@ -13,7 +13,7 @@ export const validate = (schema: any) => {
     } catch (error: any) {
       if (error instanceof z.ZodError) {
         res.status(400).json({
-          message: 'Validation error',
+          message: ((error as any).issues?.[0]?.message || (error as any).errors?.[0]?.message || 'Validation error'),
           errors: ((error as any).errors || []).map((err: any) => ({
             path: err.path.slice(1).join('.'),
             message: err.message,
@@ -26,7 +26,7 @@ export const validate = (schema: any) => {
   };
 };
 
-const NAME_REGEX = /^[A-Za-z]+(?:\s[A-Za-z]+)*$/;
+const NAME_REGEX = /^[A-Za-z]+(?:[ .'-][A-Za-z]+)*\.?$/;
 const EMAIL_REGEX = /^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/;
 const PASSWORD_REGEX = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[@$!%*?&#^()_\-+=])[A-Za-z\d@$!%*?&#^()_\-+=]{8,}$/;
 

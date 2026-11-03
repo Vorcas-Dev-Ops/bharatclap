@@ -38,6 +38,8 @@ const generateReferralCode = async (name: string): Promise<string> => {
 export const registerUser = async (req: Request, res: Response): Promise<void> => {
   try {
     const { name, email, phone, password, role, profile_image, gender, date_of_birth, referralCode, deviceFingerprint, verificationToken } = req.body;
+    const cleanName = (name || '').trim().replace(/\s+/g, ' ');
+    const cleanEmail = email ? email.trim().toLowerCase() : undefined;
 
     if (!email && !phone) {
       res.status(400).json({ message: 'Must provide an email or phone number.' });
@@ -52,7 +54,7 @@ export const registerUser = async (req: Request, res: Response): Promise<void> =
       }
     }
 
-    const userExists = await UserRepository.findByEmailOrPhone(email, phone);
+    const userExists = await UserRepository.findByEmailOrPhone(cleanEmail, phone);
 
     if (userExists) {
       if (phone) {
@@ -96,7 +98,7 @@ export const registerUser = async (req: Request, res: Response): Promise<void> =
         try {
           const decoded = jwt.verify(verificationToken, jwtSecret) as any;
           const normalizedTargetPhone = phone ? normalizeIdentifier(phone, false) : '';
-          const normalizedTargetEmail = email ? normalizeIdentifier(email, true) : '';
+          const normalizedTargetEmail = cleanEmail ? normalizeIdentifier(cleanEmail, true) : '';
 
           if (
             decoded.type !== 'registration_proof' ||
@@ -126,7 +128,7 @@ export const registerUser = async (req: Request, res: Response): Promise<void> =
         res.status(400).json({ message: 'Invalid referral code.' });
         return;
       }
-      if (email && referrer.email?.toLowerCase() === email.toLowerCase()) {
+      if (cleanEmail && referrer.email?.toLowerCase() === cleanEmail) {
         res.status(400).json({ message: 'You cannot refer yourself.' });
         return;
       }
@@ -143,18 +145,18 @@ export const registerUser = async (req: Request, res: Response): Promise<void> =
     }
 
     // Generate unique referral code for this user
-    const myReferralCode = await generateReferralCode(name || 'USER');
+    const myReferralCode = await generateReferralCode(cleanName || 'USER');
 
     const user = await UserRepository.create({
-      name,
-      email: email || undefined,
+      name: cleanName,
+      email: cleanEmail || undefined,
       phone: phone || undefined,
       password_hash: hashedPassword,
       role: assignedRole,
       gender,
       date_of_birth: date_of_birth ? new Date(date_of_birth) : undefined,
       profile_image: profile_image || '',
-      is_email_verified: Boolean(email),
+      is_email_verified: Boolean(cleanEmail),
       is_phone_verified: Boolean(phone),
       referral_code: myReferralCode,
     });
