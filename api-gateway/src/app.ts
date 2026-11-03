@@ -50,6 +50,8 @@ if (!process.env.JWT_SECRET) {
 
 const app = express();
 
+app.set('trust proxy', 'loopback');
+
 import { corsMiddleware } from './utils/corsConfig';
 
 // Apply environment-aware CORS middleware with strict allowlist
@@ -90,6 +92,7 @@ const globalLimiter = rateLimit({
   standardHeaders: true,
   legacyHeaders: false,
   store: createRedisStore(),
+  validate: { singleCount: false },
   message: {
     success: false,
     error: 'TOO_MANY_REQUESTS',
@@ -104,6 +107,7 @@ const authOtpLimiter = rateLimit({
   standardHeaders: true,
   legacyHeaders: false,
   store: createRedisStore(),
+  validate: { singleCount: false },
   message: {
     success: false,
     error: 'TOO_MANY_REQUESTS',
@@ -119,6 +123,7 @@ const serviceabilityLimiter = rateLimit({
   standardHeaders: true,
   legacyHeaders: false,
   store: createRedisStore(),
+  validate: { singleCount: false },
   message: {
     success: false,
     error: 'TOO_MANY_REQUESTS',

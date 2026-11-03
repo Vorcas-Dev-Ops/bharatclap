@@ -13,7 +13,7 @@ export const startLocationCleanupCron = () => {
       const staleRes = await pool.query(
         `SELECT id FROM provider.providers
          WHERE is_online = TRUE
-           AND last_active_at < $1`,
+           AND COALESCE(last_active_at, live_location_updated_at, updated_at) < $1`,
         [cutoffTime]
       );
 

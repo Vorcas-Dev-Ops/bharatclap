@@ -6,6 +6,8 @@ import { correlationMiddleware, globalErrorHandler, sendSuccess, sendError, Erro
 
 const app = express();
 
+app.set('trust proxy', 'loopback');
+
 app.use(helmet());
 app.use(correlationMiddleware);
 import { corsMiddleware } from './utils/corsConfig';

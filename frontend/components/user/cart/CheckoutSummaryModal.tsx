@@ -2,12 +2,12 @@
 
 import React, { useState, useEffect, useCallback } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { 
-  X, 
-  MapPin, 
-  Calendar, 
-  Clock, 
-  CreditCard, 
+import {
+  X,
+  MapPin,
+  Calendar,
+  Clock,
+  CreditCard,
   ChevronRight,
   ShieldCheck,
   Receipt,
@@ -215,7 +215,7 @@ export default function CheckoutSummaryModal({
 
             {/* Scrollable Content */}
             <div className="flex-1 overflow-y-auto p-8 custom-scrollbar space-y-8">
-              
+
               {/* Address Section */}
               <div className="space-y-3">
                 <div className="flex items-center gap-2 text-[10px] font-black uppercase tracking-[0.2em] text-slate-400">
@@ -262,11 +262,10 @@ export default function CheckoutSummaryModal({
                     <button
                       key={item.label}
                       onClick={() => setSelectedDate(item.value)}
-                      className={`py-3 px-4 rounded-2xl text-xs font-black border transition-all ${
-                        selectedDate === item.value
+                      className={`py-3 px-4 rounded-2xl text-xs font-black border transition-all ${selectedDate === item.value
                           ? "bg-[#1D2B83] text-white border-[#1D2B83] shadow-md"
                           : "bg-slate-50 text-slate-700 border-slate-200 hover:bg-blue-50"
-                      }`}
+                        }`}
                     >
                       {item.label} ({new Date(item.value).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })})
                     </button>
@@ -282,13 +281,12 @@ export default function CheckoutSummaryModal({
                         key={slotStr}
                         disabled={isPast}
                         onClick={() => setSelectedStartTime(slotStr)}
-                        className={`py-2 px-1 rounded-xl text-[11px] font-black border transition-all ${
-                          isPast
+                        className={`py-2 px-1 rounded-xl text-[11px] font-black border transition-all ${isPast
                             ? "bg-slate-100 text-slate-300 border-slate-100 cursor-not-allowed line-through"
                             : selectedStartTime === slotStr
-                            ? "bg-[#1D2B83] text-white border-[#1D2B83] scale-[1.03]"
-                            : "bg-slate-50 text-slate-600 border-slate-100 hover:bg-blue-50"
-                        }`}
+                              ? "bg-[#1D2B83] text-white border-[#1D2B83] scale-[1.03]"
+                              : "bg-slate-50 text-slate-600 border-slate-100 hover:bg-blue-50"
+                          }`}
                       >
                         {slotStr}
                       </button>
@@ -444,11 +442,11 @@ export default function CheckoutSummaryModal({
                 {address?.city && !isCityServiceable(address.city)
                   ? "Location Not Serviceable"
                   : loading
-                  ? "Processing..."
-                  : "Confirm & Book Now"}
+                    ? "Processing..."
+                    : "Confirm & Book Now"}
                 {!loading && isCityServiceable(address?.city) && <ChevronRight className="w-5 h-5" />}
               </button>
-              
+
               <div className="flex items-center justify-center gap-2 text-[10px] text-slate-400 font-black uppercase tracking-widest">
                 <ShieldCheck className="w-4 h-4 text-green-500" />
                 Secure Checkout Powered by BharatClap

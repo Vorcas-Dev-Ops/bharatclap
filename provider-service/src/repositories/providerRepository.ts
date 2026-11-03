@@ -385,6 +385,7 @@ export class ProviderRepository {
       const sql = `UPDATE provider.providers
          SET live_location = ST_SetSRID(ST_MakePoint($2, $3), 4326)::geography,
              live_location_updated_at = NOW(),
+             last_active_at = NOW(),
              updated_at = NOW()
          WHERE ${isUuid(providerId) ? 'id = $1' : 'legacy_mongo_id = $1'}`;
       const res = await this.pool.query(sql, [providerId, longitude, latitude]);
@@ -395,6 +396,7 @@ export class ProviderRepository {
           `UPDATE provider.providers
            SET live_location = ST_SetSRID(ST_MakePoint($2, $3), 4326)::geography,
                live_location_updated_at = NOW(),
+               last_active_at = NOW(),
                updated_at = NOW()
            WHERE legacy_mongo_id = $1`,
           [providerId, longitude, latitude]
@@ -415,6 +417,9 @@ export class ProviderRepository {
     if (isOnline !== undefined) {
       values.push(isOnline);
       setClauses.push(`is_online = $${values.length}`);
+      if (isOnline) {
+        setClauses.push(`last_active_at = NOW()`);
+      }
     }
     if (isBusy !== undefined) {
       values.push(isBusy);

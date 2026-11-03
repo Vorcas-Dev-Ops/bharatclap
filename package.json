@@ -11,7 +11,8 @@
     "docker:build": "docker compose build",
     "docker:logs": "docker compose logs -f",
     "docker:infra": "docker compose up -d postgres redis",
-    "docker:migrate": "npx tsx migrations/runner.ts"
+    "docker:migrate": "npx tsx migrations/runner.ts",
+    "tunnel": "e:\\vorcas\\sumanth\\bharatclapapp\\cloudflared.exe tunnel --url http://localhost:5000"
   },
   "dependencies": {
     "@types/node": "^22.0.0",

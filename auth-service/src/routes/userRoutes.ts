@@ -31,18 +31,21 @@ const isProd = process.env.NODE_ENV === 'production';
 const loginLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
   max: isProd ? 10 : 500,
+  validate: false,
   message: { message: 'Too many login attempts from this IP, please try again after 15 minutes' }
 });
 
 const otpLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
   max: isProd ? 5 : 200,
+  validate: false,
   message: { message: 'Too many OTP requests from this IP, please try again after 15 minutes' }
 });
 
 const refreshLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
   max: isProd ? 30 : 1000,
+  validate: false,
   message: { message: 'Too many token refresh attempts from this IP, please try again later' }
 });
 

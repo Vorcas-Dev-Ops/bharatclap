@@ -25,6 +25,8 @@ import logsRoutes from './routes/logs.routes';
 
 const app = express();
 
+app.set('trust proxy', 'loopback');
+
 app.use(helmet({ contentSecurityPolicy: false }));
 app.use(cors({
   origin: (origin, callback) => callback(null, origin || true),

@@ -11,6 +11,8 @@ import contactRoutes from './routes/contactRoutes';
 
 const app = express();
 
+app.set('trust proxy', 'loopback');
+
 app.use(helmet());
 app.use(correlationMiddleware);
 

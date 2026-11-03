@@ -14,6 +14,8 @@ import internalRoutes from "./routes/internalRoutes";
 
 const app = express();
 
+app.set('trust proxy', 'loopback');
+
 app.use(helmet());
 
 const isDev = process.env.NODE_ENV !== 'production';
