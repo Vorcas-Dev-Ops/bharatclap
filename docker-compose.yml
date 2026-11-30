@@ -56,12 +56,21 @@ services:
       - DATABASE_URL=postgresql://postgres:postgres@postgres:5432/bharatclap_migration_test
       - PG_URI=postgresql://postgres:postgres@postgres:5432/bharatclap_migration_test
       - REDIS_URL=redis://redis:6379
-      - JWT_SECRET=${JWT_SECRET:-e54a5ea657fd1d25d021433b58a9c6e101d63feb4f6549cc9520bd3c2d815222}
-      - JWT_REFRESH_SECRET=${JWT_REFRESH_SECRET:-f72c3d9a184e56b02a9c41d7e8f0a3b2c1d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8}
-      - INTERNAL_SERVICE_KEY=${INTERNAL_SERVICE_KEY:-2a6c1e55ff67db6dfde863d08f7fbdf9435b5463ff868bdcf0eb3d08c5c709e2}
-      - MSG91_AUTHKEY=${MSG91_AUTHKEY:-558212AK153nZQZ6aaa6346P1}
+      - JWT_SECRET=${JWT_SECRET}
+      - JWT_REFRESH_SECRET=${JWT_REFRESH_SECRET}
+      - ADMIN_ENFORCE_2FA=${ADMIN_ENFORCE_2FA:-true}
+      - APP_NAME=${APP_NAME:-BharatClap Admin}
+      - INTERNAL_SERVICE_KEY=${INTERNAL_SERVICE_KEY}
+      - MSG91_AUTHKEY=${MSG91_AUTHKEY}
+      - OTP_PEPPER=${OTP_PEPPER}
       - MSG91_TEMPLATE_ID=${MSG91_TEMPLATE_ID:-6aaa60f6dc11c03f81012382}
       - MSG91_SENDER_ID=${MSG91_SENDER_ID:-BHRTCP}
+      # Peer URLs (Compose DNS). Without these the code defaults to 127.0.0.1,
+      # which inside a container is the container itself.
+      - BOOKING_SERVICE_URL=http://booking-service:5004
+      - PAYMENT_SERVICE_URL=http://payment-service:5005
+      - NOTIFICATION_SERVICE_URL=http://notification-service:5006
+      - BOOSTHIS_PROJECT_KEY=${BOOSTHIS_PROJECT_KEY:-}
     depends_on:
       postgres:
         condition: service_healthy
@@ -83,8 +92,15 @@ services:
       - DATABASE_URL=postgresql://postgres:postgres@postgres:5432/bharatclap_migration_test
       - PG_URI=postgresql://postgres:postgres@postgres:5432/bharatclap_migration_test
       - REDIS_URL=redis://redis:6379
-      - JWT_SECRET=${JWT_SECRET:-e54a5ea657fd1d25d021433b58a9c6e101d63feb4f6549cc9520bd3c2d815222}
-      - INTERNAL_SERVICE_KEY=${INTERNAL_SERVICE_KEY:-2a6c1e55ff67db6dfde863d08f7fbdf9435b5463ff868bdcf0eb3d08c5c709e2}
+      - JWT_SECRET=${JWT_SECRET}
+      - INTERNAL_SERVICE_KEY=${INTERNAL_SERVICE_KEY}
+      # Peer URLs (Compose DNS) -- see the note in auth-service.
+      - AUTH_SERVICE_URL=http://auth-service:5001
+      - PROVIDER_SERVICE_URL=http://provider-service:5003
+      - BOOKING_SERVICE_URL=http://booking-service:5004
+      - PAYMENT_SERVICE_URL=http://payment-service:5005
+      - NOTIFICATION_SERVICE_URL=http://notification-service:5006
+      - BOOSTHIS_PROJECT_KEY=${BOOSTHIS_PROJECT_KEY:-}
     depends_on:
       postgres:
         condition: service_healthy
@@ -106,11 +122,18 @@ services:
       - DATABASE_URL=postgresql://postgres:postgres@postgres:5432/bharatclap_migration_test
       - PG_URI=postgresql://postgres:postgres@postgres:5432/bharatclap_migration_test
       - REDIS_URL=redis://redis:6379
-      - JWT_SECRET=${JWT_SECRET:-e54a5ea657fd1d25d021433b58a9c6e101d63feb4f6549cc9520bd3c2d815222}
-      - INTERNAL_SERVICE_KEY=${INTERNAL_SERVICE_KEY:-2a6c1e55ff67db6dfde863d08f7fbdf9435b5463ff868bdcf0eb3d08c5c709e2}
-      - GOOGLE_MAPS_API_KEY=${GOOGLE_MAPS_API_KEY:-AIzaSyAmSj58A2FgZ-y6FOWadm4_AoxZfuWZJx4}
-      - RAZORPAY_KEY_ID=${RAZORPAY_KEY_ID:-rzp_test_TCwlsGgFYgQdGL}
-      - RAZORPAY_KEY_SECRET=${RAZORPAY_KEY_SECRET:-BEx2OBXwYoQI4YHuVIYh7cSB}
+      - JWT_SECRET=${JWT_SECRET}
+      - INTERNAL_SERVICE_KEY=${INTERNAL_SERVICE_KEY}
+      - GOOGLE_MAPS_API_KEY=${GOOGLE_MAPS_API_KEY}
+      - RAZORPAY_KEY_ID=${RAZORPAY_KEY_ID}
+      - RAZORPAY_KEY_SECRET=${RAZORPAY_KEY_SECRET}
+      - ENCRYPTION_KEY=${ENCRYPTION_KEY}
+      # Peer URLs (Compose DNS) -- see the note in auth-service.
+      - AUTH_SERVICE_URL=http://auth-service:5001
+      - CATALOG_SERVICE_URL=http://catalog-service:5002
+      - BOOKING_SERVICE_URL=http://booking-service:5004
+      - NOTIFICATION_SERVICE_URL=http://notification-service:5006
+      - BOOSTHIS_PROJECT_KEY=${BOOSTHIS_PROJECT_KEY:-}
     depends_on:
       postgres:
         condition: service_healthy
@@ -132,8 +155,70 @@ services:
       - DATABASE_URL=postgresql://postgres:postgres@postgres:5432/bharatclap_migration_test
       - PG_URI=postgresql://postgres:postgres@postgres:5432/bharatclap_migration_test
       - REDIS_URL=redis://redis:6379
-      - JWT_SECRET=${JWT_SECRET:-e54a5ea657fd1d25d021433b58a9c6e101d63feb4f6549cc9520bd3c2d815222}
-      - INTERNAL_SERVICE_KEY=${INTERNAL_SERVICE_KEY:-2a6c1e55ff67db6dfde863d08f7fbdf9435b5463ff868bdcf0eb3d08c5c709e2}
+      - JWT_SECRET=${JWT_SECRET}
+      - INTERNAL_SERVICE_KEY=${INTERNAL_SERVICE_KEY}
+      # Number masking telephony (production: TELEPHONY_PROVIDER=exotel with real
+      # EXOTEL_* creds, absolute WEBHOOK_BASE_URL and TELEPHONY_WEBHOOK_SECRET —
+      # the service refuses to boot in production if any of these are missing)
+      - NODE_ENV=${NODE_ENV:-development}
+      - TELEPHONY_PROVIDER=${TELEPHONY_PROVIDER:-mock}
+      - TELEPHONY_WEBHOOK_SECRET=${TELEPHONY_WEBHOOK_SECRET:-}
+      - WEBHOOK_BASE_URL=${WEBHOOK_BASE_URL:-}
+      - EXOTEL_ACCOUNT_SID=${EXOTEL_ACCOUNT_SID:-}
+      - EXOTEL_API_KEY=${EXOTEL_API_KEY:-}
+      - EXOTEL_API_TOKEN=${EXOTEL_API_TOKEN:-}
+      - EXOTEL_SUBDOMAIN=${EXOTEL_SUBDOMAIN:-api.exotel.com}
+      - EXOTEL_DEFAULT_EXOPHONE=${EXOTEL_DEFAULT_EXOPHONE:-}
+      # Peer URLs (Compose DNS) -- see the note in auth-service. PROVIDER_SERVICE_URL
+      # matters most here: booking-service calls it from the admin dashboard, the
+      # dispatch workers and the OTP/lifecycle controllers.
+      - AUTH_SERVICE_URL=http://auth-service:5001
+      - CATALOG_SERVICE_URL=http://catalog-service:5002
+      - PROVIDER_SERVICE_URL=http://provider-service:5003
+      - PAYMENT_SERVICE_URL=http://payment-service:5005
+      - NOTIFICATION_SERVICE_URL=http://notification-service:5006
+      - REFUND_SERVICE_URL=http://refund-service:5007
+      - BOOSTHIS_PROJECT_KEY=${BOOSTHIS_PROJECT_KEY:-}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - bharatclap-network
+
+  masking-service:
+    build:
+      context: .
+      dockerfile: ./masking-service/Dockerfile
+    container_name: bharatclap-masking-service
+    restart: unless-stopped
+    ports:
+      - "5009:5009"
+    environment:
+      - PORT=5009
+      - DATABASE_URL=postgresql://postgres:postgres@postgres:5432/bharatclap_migration_test
+      - PG_URI=postgresql://postgres:postgres@postgres:5432/bharatclap_migration_test
+      - REDIS_URL=redis://redis:6379
+      - JWT_SECRET=${JWT_SECRET}
+      - INTERNAL_SERVICE_KEY=${INTERNAL_SERVICE_KEY}
+      - NOTIFICATION_SERVICE_URL=http://notification-service:5006
+      - AUTH_SERVICE_URL=http://auth-service:5001
+      # Number masking telephony (production: TELEPHONY_PROVIDER=exotel with real
+      # EXOTEL_* creds, absolute WEBHOOK_BASE_URL and TELEPHONY_WEBHOOK_SECRET —
+      # the service refuses to boot in production if any of these are missing)
+      - NODE_ENV=${NODE_ENV:-development}
+      - TELEPHONY_PROVIDER=${TELEPHONY_PROVIDER:-mock}
+      - TELEPHONY_WEBHOOK_SECRET=${TELEPHONY_WEBHOOK_SECRET:-}
+      - WEBHOOK_BASE_URL=${WEBHOOK_BASE_URL:-}
+      - EXOTEL_ACCOUNT_SID=${EXOTEL_ACCOUNT_SID:-}
+      - EXOTEL_API_KEY=${EXOTEL_API_KEY:-}
+      - EXOTEL_API_TOKEN=${EXOTEL_API_TOKEN:-}
+      - EXOTEL_SUBDOMAIN=${EXOTEL_SUBDOMAIN:-api.exotel.com}
+      - EXOTEL_DEFAULT_EXOPHONE=${EXOTEL_DEFAULT_EXOPHONE:-}
+      - MASKING_GRACE_HOURS=${MASKING_GRACE_HOURS:-48}
+      - MASKING_NUMBER_COOLING_MINUTES=${MASKING_NUMBER_COOLING_MINUTES:-30}
+      - BOOSTHIS_PROJECT_KEY=${BOOSTHIS_PROJECT_KEY:-}
     depends_on:
       postgres:
         condition: service_healthy
@@ -155,11 +240,18 @@ services:
       - DATABASE_URL=postgresql://postgres:postgres@postgres:5432/bharatclap_migration_test
       - PG_URI=postgresql://postgres:postgres@postgres:5432/bharatclap_migration_test
       - REDIS_URL=redis://redis:6379
-      - JWT_SECRET=${JWT_SECRET:-e54a5ea657fd1d25d021433b58a9c6e101d63feb4f6549cc9520bd3c2d815222}
-      - INTERNAL_SERVICE_KEY=${INTERNAL_SERVICE_KEY:-2a6c1e55ff67db6dfde863d08f7fbdf9435b5463ff868bdcf0eb3d08c5c709e2}
-      - RAZORPAY_KEY_ID=${RAZORPAY_KEY_ID:-rzp_test_TCwlsGgFYgQdGL}
-      - RAZORPAY_KEY_SECRET=${RAZORPAY_KEY_SECRET:-BEx2OBXwYoQI4YHuVIYh7cSB}
-      - RAZORPAY_WEBHOOK_SECRET=${RAZORPAY_WEBHOOK_SECRET:-BEx2OBXwYoQI4YHuVIYh7cSB}
+      - JWT_SECRET=${JWT_SECRET}
+      - INTERNAL_SERVICE_KEY=${INTERNAL_SERVICE_KEY}
+      - RAZORPAY_KEY_ID=${RAZORPAY_KEY_ID}
+      - RAZORPAY_KEY_SECRET=${RAZORPAY_KEY_SECRET}
+      - RAZORPAY_WEBHOOK_SECRET=${RAZORPAY_WEBHOOK_SECRET}
+      # Peer URLs (Compose DNS) -- see the note in auth-service.
+      - AUTH_SERVICE_URL=http://auth-service:5001
+      - CATALOG_SERVICE_URL=http://catalog-service:5002
+      - PROVIDER_SERVICE_URL=http://provider-service:5003
+      - BOOKING_SERVICE_URL=http://booking-service:5004
+      - NOTIFICATION_SERVICE_URL=http://notification-service:5006
+      - BOOSTHIS_PROJECT_KEY=${BOOSTHIS_PROJECT_KEY:-}
     depends_on:
       postgres:
         condition: service_healthy
@@ -181,8 +273,14 @@ services:
       - DATABASE_URL=postgresql://postgres:postgres@postgres:5432/bharatclap_migration_test
       - PG_URI=postgresql://postgres:postgres@postgres:5432/bharatclap_migration_test
       - REDIS_URL=redis://redis:6379
-      - JWT_SECRET=${JWT_SECRET:-e54a5ea657fd1d25d021433b58a9c6e101d63feb4f6549cc9520bd3c2d815222}
-      - INTERNAL_SERVICE_KEY=${INTERNAL_SERVICE_KEY:-2a6c1e55ff67db6dfde863d08f7fbdf9435b5463ff868bdcf0eb3d08c5c709e2}
+      - JWT_SECRET=${JWT_SECRET}
+      - INTERNAL_SERVICE_KEY=${INTERNAL_SERVICE_KEY}
+      # Peer URLs (Compose DNS) -- see the note in auth-service.
+      - AUTH_SERVICE_URL=http://auth-service:5001
+      - CATALOG_SERVICE_URL=http://catalog-service:5002
+      - PROVIDER_SERVICE_URL=http://provider-service:5003
+      - BOOKING_SERVICE_URL=http://booking-service:5004
+      - BOOSTHIS_PROJECT_KEY=${BOOSTHIS_PROJECT_KEY:-}
     depends_on:
       postgres:
         condition: service_healthy
@@ -204,8 +302,16 @@ services:
       - DATABASE_URL=postgresql://postgres:postgres@postgres:5432/bharatclap_migration_test
       - PG_URI=postgresql://postgres:postgres@postgres:5432/bharatclap_migration_test
       - REDIS_URL=redis://redis:6379
-      - JWT_SECRET=${JWT_SECRET:-e54a5ea657fd1d25d021433b58a9c6e101d63feb4f6549cc9520bd3c2d815222}
-      - INTERNAL_SERVICE_KEY=${INTERNAL_SERVICE_KEY:-2a6c1e55ff67db6dfde863d08f7fbdf9435b5463ff868bdcf0eb3d08c5c709e2}
+      - JWT_SECRET=${JWT_SECRET}
+      - INTERNAL_SERVICE_KEY=${INTERNAL_SERVICE_KEY}
+      # Peer URLs (Compose DNS). PAYMENT_SERVICE_URL is the one that was broken in
+      # code (it defaulted to catalog-service) -- refund evaluation reads payment
+      # status before it creates a refund row.
+      - AUTH_SERVICE_URL=http://auth-service:5001
+      - PROVIDER_SERVICE_URL=http://provider-service:5003
+      - BOOKING_SERVICE_URL=http://booking-service:5004
+      - PAYMENT_SERVICE_URL=http://payment-service:5005
+      - BOOSTHIS_PROJECT_KEY=${BOOSTHIS_PROJECT_KEY:-}
     depends_on:
       postgres:
         condition: service_healthy
@@ -227,8 +333,17 @@ services:
       - DATABASE_URL=postgresql://postgres:postgres@postgres:5432/bharatclap_migration_test
       - PG_URI=postgresql://postgres:postgres@postgres:5432/bharatclap_migration_test
       - REDIS_URL=redis://redis:6379
-      - JWT_SECRET=${JWT_SECRET:-e54a5ea657fd1d25d021433b58a9c6e101d63feb4f6549cc9520bd3c2d815222}
-      - INTERNAL_SERVICE_KEY=${INTERNAL_SERVICE_KEY:-2a6c1e55ff67db6dfde863d08f7fbdf9435b5463ff868bdcf0eb3d08c5c709e2}
+      - JWT_SECRET=${JWT_SECRET}
+      - INTERNAL_SERVICE_KEY=${INTERNAL_SERVICE_KEY}
+      # Peer URLs (Compose DNS) -- see the note in auth-service.
+      - AUTH_SERVICE_URL=http://auth-service:5001
+      - CATALOG_SERVICE_URL=http://catalog-service:5002
+      - PROVIDER_SERVICE_URL=http://provider-service:5003
+      - BOOKING_SERVICE_URL=http://booking-service:5004
+      - PAYMENT_SERVICE_URL=http://payment-service:5005
+      - NOTIFICATION_SERVICE_URL=http://notification-service:5006
+      - REFUND_SERVICE_URL=http://refund-service:5007
+      - BOOSTHIS_PROJECT_KEY=${BOOSTHIS_PROJECT_KEY:-}
     depends_on:
       postgres:
         condition: service_healthy
@@ -258,15 +373,20 @@ services:
       - NOTIFICATION_SERVICE_URL=http://notification-service:5006
       - REFUND_SERVICE_URL=http://refund-service:5007
       - ADMIN_SERVICE_URL=http://admin-service:5008
+      # Cutover switch: set to http://masking-service:5009 to serve /api/masking
+      # from the standalone service; unset keeps booking-service as the target.
+      - MASKING_SERVICE_URL=${MASKING_SERVICE_URL:-}
+      - BOOSTHIS_PROJECT_KEY=${BOOSTHIS_PROJECT_KEY:-}
       - REDIS_URL=redis://redis:6379
       - CORS_ORIGINS=http://localhost:3000,http://127.0.0.1:3000,http://frontend:3000,https://bharatclap.in
-      - INTERNAL_SERVICE_KEY=${INTERNAL_SERVICE_KEY:-2a6c1e55ff67db6dfde863d08f7fbdf9435b5463ff868bdcf0eb3d08c5c709e2}
-      - JWT_SECRET=${JWT_SECRET:-e54a5ea657fd1d25d021433b58a9c6e101d63feb4f6549cc9520bd3c2d815222}
+      - INTERNAL_SERVICE_KEY=${INTERNAL_SERVICE_KEY}
+      - JWT_SECRET=${JWT_SECRET}
     depends_on:
       - auth-service
       - catalog-service
       - provider-service
       - booking-service
+      - masking-service
       - payment-service
       - notification-service
       - refund-service
@@ -288,12 +408,18 @@ services:
       - "3000:3000"
     environment:
       - PORT=3000
-      - NEXT_PUBLIC_BACKEND_URL=http://localhost:5000
+      # Browser-side gateway path. NEXT_PUBLIC_BACKEND_URL was removed here: no code
+      # reads it any more, and "http://localhost:5000" is a developer-machine address
+      # that would be inlined into the bundle for every visitor.
       - NEXT_PUBLIC_API_URL=/api
+      # socket.io reaches the browser through the gateway upgrade proxy, which Next
+      # rewrites cannot carry. Set this to the primary domain in production and have
+      # the edge forward /socket.io to api-gateway:5000.
+      - NEXT_PUBLIC_SOCKET_URL=${NEXT_PUBLIC_SOCKET_URL:-http://localhost:5000}
       - API_GATEWAY_INTERNAL_URL=http://api-gateway:5000
-      - NEXT_PUBLIC_RAZORPAY_KEY_ID=rzp_test_TCwlsGgFYgQdGL
-      - NEXT_PUBLIC_GOOGLE_MAPS_API_KEY=${GOOGLE_MAPS_API_KEY:-AIzaSyAmSj58A2FgZ-y6FOWadm4_AoxZfuWZJx4}
-      - JWT_SECRET=${JWT_SECRET:-e54a5ea657fd1d25d021433b58a9c6e101d63feb4f6549cc9520bd3c2d815222}
+      - NEXT_PUBLIC_RAZORPAY_KEY_ID=${NEXT_PUBLIC_RAZORPAY_KEY_ID}
+      - NEXT_PUBLIC_GOOGLE_MAPS_API_KEY=${GOOGLE_MAPS_API_KEY}
+      - JWT_SECRET=${JWT_SECRET}
     depends_on:
       - api-gateway
     networks:
