@@ -1,0 +1,11 @@
+stateDiagram-v2
+  [*] --> confirmed
+  confirmed --> on_the_way
+  on_the_way --> arrived
+  arrived --> waiting_start_otp
+  waiting_start_otp --> in_progress : start OTP ok
+  in_progress --> waiting_end_otp
+  waiting_end_otp --> service_completed : end OTP ok
+  service_completed --> completed
+  waiting_start_otp --> cancelled
+  in_progress --> cancellation_requested

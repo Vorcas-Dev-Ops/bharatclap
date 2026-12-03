@@ -1,0 +1,38 @@
+flowchart LR
+  subgraph Clients
+    CA[Customer App<br/>Flutter]
+    SA[Provider App<br/>Flutter]
+    WP[Web Portal<br/>Next.js]
+    AP[Admin Panel<br/>Next.js]
+  end
+  GW[API Gateway<br/>:5000]
+  subgraph Services
+    AUTH[auth :5001]
+    CAT[catalog :5002]
+    PROV[provider :5003]
+    BOOK[booking :5004]
+    PAY[payment :5005]
+    NOTIF[notification :5006]
+    REF[refund :5007]
+    ADMIN[admin :5008]
+    MASK[masking :5009]
+  end
+  DB[(PostgreSQL<br/>shared, per-domain schemas)]
+  RD[(Redis)]
+  RZP[Razorpay /<br/>RazorpayX]
+  M91[MSG91 SMS]
+  GMAP[Google Maps]
+  FCM[Firebase push]
+  CLD[Cloudinary]
+  CA --> GW
+  SA --> GW
+  WP --> GW
+  AP --> GW
+  GW --> AUTH & CAT & PROV & BOOK & PAY & NOTIF & REF & ADMIN & MASK
+  AUTH & CAT & PROV & BOOK & PAY & NOTIF & REF & ADMIN --> DB
+  BOOK & PROV & ADMIN --> RD
+  PAY & PROV & REF --> RZP
+  AUTH --> M91
+  BOOK --> GMAP
+  NOTIF --> FCM
+  PROV --> CLD

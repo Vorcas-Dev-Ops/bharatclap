@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>masking-service — Call Redirect (Number Masking) Plan &amp; Architecture</title>
+<style>
+  @page { size: A4; margin: 18mm 15mm; }
+  body { font-family: "Segoe UI", Arial, sans-serif; color: #1a2233; font-size: 10.5pt; line-height: 1.5; margin: 0; }
+  h1 { font-size: 17pt; color: #0f2a4d; border-bottom: 3px solid #0f2a4d; padding-bottom: 6px; margin: 0 0 4px; }
+  h2 { font-size: 13pt; color: #0f2a4d; margin-top: 22px; border-left: 4px solid #d97706; padding-left: 8px; page-break-after: avoid; }
+  h3 { font-size: 11pt; color: #14406e; margin-bottom: 4px; page-break-after: avoid; }
+  .meta { color: #5b6b7f; font-size: 9pt; margin-bottom: 14px; }
+  table { border-collapse: collapse; width: 100%; margin: 8px 0 14px; font-size: 9.5pt; page-break-inside: auto; }
+  th { background: #0f2a4d; color: #fff; text-align: left; padding: 5px 8px; }
+  td { border: 1px solid #c9d4e0; padding: 4px 8px; vertical-align: top; }
+  tr:nth-child(even) td { background: #f3f6fa; }
+  code, .mono { font-family: Consolas, monospace; font-size: 9pt; background: #eef2f7; padding: 1px 4px; border-radius: 3px; }
+  pre { background: #0f1b2d; color: #d7e3f4; padding: 10px 12px; border-radius: 6px; font-family: Consolas, monospace; font-size: 8.5pt; line-height: 1.45; overflow-x: hidden; white-space: pre; page-break-inside: avoid; }
+  .badge { display: inline-block; background: #d97706; color: #fff; border-radius: 4px; padding: 1px 8px; font-size: 8.5pt; margin-right: 6px; }
+  .ok { color: #15803d; font-weight: 600; }
+  .warn { color: #b45309; font-weight: 600; }
+  ul { margin: 4px 0 10px; padding-left: 20px; }
+  li { margin-bottom: 3px; }
+  .pagebreak { page-break-before: always; }
+  .foot { margin-top: 24px; color: #5b6b7f; font-size: 8.5pt; border-top: 1px solid #c9d4e0; padding-top: 6px; }
+</style>
+</head>
+<body>
+
+<h1>masking-service — Call Redirect (Number Masking)</h1>
+<div class="meta">BharatClap · System design &amp; implementation plan · Port 5009 · Telephony vendor: Exotel (adapter pattern) · Status: scaffolded &amp; smoke-tested (Nov 2026)</div>
+
+<h2>1. Goal — how Swiggy / Amazon style call redirect works</h2>
+<p>Neither party ever sees the other's real number. Both legs of every call show the <b>company virtual number</b> (Exotel ExoPhone). Two mechanisms:</p>
+<ul>
+<li><b>Click-to-call (primary):</b> app taps “Call” → backend calls the vendor <span class="mono">Calls/connect</span> API → the vendor bridges customer ⇄ provider and sets Caller-ID = virtual number on both legs.</li>
+<li><b>Dial-in (fallback):</b> someone dials the virtual number from a normal dialer → the vendor asks our webhook “who should this ring?” → we resolve virtual-number + caller-ID → session → destination, answering in &lt; 10 ms from the Redis route cache (PostgreSQL fallback).</li>
+</ul>
+<p>Session lifecycle mirrors the booking: <span class="mono">pending → active → grace (48 h) → closed / cancelled</span>. A released virtual number goes through a 30-minute cooling window before re-allocation so a past number can never bridge unrelated users. India-specific constraints: TRAI/DND rules favour customer-initiated click-to-call; numbers are rented with KYC (₹50–500/number/month + ₹0.5–1.5/min).</p>
+
+<h2>2. Architecture</h2>
+<pre>
+ Customer App ─┐                        ┌──► Exotel Voice API (Calls/connect, CDR callback)
+ Provider App ─┤  HTTPS                 │
+               ▼                        │
+         api-gateway :5000 ── /api/masking ──► masking-service :5009 ──► PostgreSQL (masking schema)
+               ▲        (env cutover:          webhooks + app + admin │
+               │         booking ⇄ masking)    Redis route cache ◄────┘──► Redis (guards, rate limits, locks)
+               │                                │
+               └── notification-service ◄───────┘ missed-call push (internal key)
+</pre>
+<ul>
+<li><b>Vendor boundary:</b> everything telephony-specific sits behind the <span class="mono">TelephonyProvider</span> interface; <span class="mono">TELEPHONY_PROVIDER=mock|exotel</span> selects the driver. <span class="mono">mock</span> refuses to load in production/staging.</li>
+<li><b>Shared database:</b> uses the existing <span class="mono">masking</span> schema (migrations 045/046) — same tables booking-service's module writes today, so both sides are interoperable during cutover.</li>
+<li><b>Session lifecycle:</b> booking-service opens/cancels sessions through internal endpoints (x-internal-service-key); the in-service scheduler reconciles anything missed (terminal bookings, expiry, grace, retention purge).</li>
+</ul>
+
+<h2>3. Data model (schema <span class="mono">masking</span>)</h2>
+<table>
+<tr><th>Table</th><th>Purpose</th><th>Key guards</th></tr>
+<tr><td><span class="mono">virtual_numbers</span></td><td>Pool of rented ExoPhones</td><td><span class="mono">released_at</span> cooling stamp; status active/retired/quarantined; allocation uses FOR UPDATE SKIP LOCKED + least-loaded pick</td></tr>
+<tr><td><span class="mono">call_sessions</span></td><td>booking_id ⇄ customer_phone ⇄ provider_phone ⇄ virtual number</td><td>partial unique index prevents one phone clashing across live sessions; TOCTOU race returns the winner's session (idempotent open)</td></tr>
+<tr><td><span class="mono">call_logs</span></td><td>CDR records (who called whom, duration, recording)</td><td>idempotent upsert on <span class="mono">vendor_call_id</span>; raw_payload stored only with phone fields stripped</td></tr>
+</table>
+
+<h2>4. API inventory</h2>
+<h3>4.1 Mobile app (via gateway /api/masking, Bearer JWT)</h3>
+<table>
+<tr><th>Method / path</th><th>Behaviour</th></tr>
+<tr><td><span class="mono">GET /bookings/:id/masking</span></td><td><span class="mono">{ available, sessionId, status, virtualNumber, validUntil }</span> — never returns the other party's real number; all denial reasons look identical</td></tr>
+<tr><td><span class="mono">POST /bookings/:id/call</span></td><td>Click-to-call bridge via vendor; rate limited 6/hr/user (slot refunded when the vendor call fails); party check derived from booking.user_id/provider_id</td></tr>
+</table>
+
+<h3>4.2 Telephony vendor webhooks (public, fail-closed auth via x-webhook-secret)</h3>
+<table>
+<tr><th>Method / path</th><th>Behaviour</th></tr>
+<tr><td><span class="mono">POST /webhooks/telephony/incoming</span></td><td>Dial-in router: Redis cache hit answers &lt; 10 ms, PostgreSQL fallback otherwise; 30 s session-guard enforces blocked/expired; unauthenticated 401, misconfigured secret 503, malformed numbers 400, storage failure 500 (vendor retries)</td></tr>
+<tr><td><span class="mono">POST /webhooks/telephony/call-status</span></td><td>CDR upsert (idempotent), drops stale guards, fires async missed-call push for no-answer/busy</td></tr>
+</table>
+
+<h3>4.3 Admin (roles: admin, super_admin, operations_admin, support_admin)</h3>
+<ul>
+<li><span class="mono">GET /admin/masking/sessions</span> · <span class="mono">GET /admin/masking/calls?session_id=</span> (numbers masked, raw_payload never exposed)</li>
+<li><span class="mono">POST /admin/masking/sessions/:id/block</span> — instant block; invalidates route + guard caches</li>
+<li><span class="mono">GET/POST /admin/masking/numbers</span>, <span class="mono">POST /admin/masking/numbers/:id/status</span> — pool management</li>
+</ul>
+
+<h3>4.4 Internal (never proxied by the gateway)</h3>
+<ul>
+<li><span class="mono">POST /internal/masking/sessions</span> { booking_id } — open session (idempotent) — for booking-service assign hooks</li>
+<li><span class="mono">POST /internal/masking/sessions/cancel</span> { booking_id } — cancel on unassign/cancel/reject/expiry</li>
+</ul>
+
+<h3>4.5 EXTERNAL APIs required</h3>
+<table>
+<tr><th>External API</th><th>Endpoint / contract</th><th>Used for</th></tr>
+<tr><td><b>Exotel — Call bridging</b></td><td><span class="mono">POST https://{subdomain}/v1/Accounts/{SID}/Calls/connect.json</span> (HTTP Basic: API key + token); params From, To, CallerId=ExoPhone, StatusCallback, StatusCallbackEvents[0]=terminal, CustomField=session id</td><td>Click-to-call bridge with masked caller-ID on both legs</td></tr>
+<tr><td><b>Exotel — Number pool</b></td><td><span class="mono">GET/POST /v1/Accounts/{SID}/PhoneNumbers</span></td><td>Rent/verify ExoPhones (manual today; <span class="mono">syncNumbers()</span> hook reserved in the provider interface)</td></tr>
+<tr><td><b>Exotel → us (webhooks)</b></td><td>ExoPhone incoming applet URL → <span class="mono">/api/masking/webhooks/telephony/incoming</span>; StatusCallback → <span class="mono">/api/masking/webhooks/telephony/call-status</span>; secret echoed via <span class="mono">x-webhook-secret</span> header</td><td>Dial-in routing decision + terminal CDR events</td></tr>
+<tr><td>Vendor alternatives (drop-in adapters)</td><td>Twilio Calls.json + TwiML, Plivo, Route&nbsp;Mobile / Tata TGTS (TRAI CLI masking), Mosambi.ai / Prostobyte (marketplace masking APIs)</td><td>Switch via <span class="mono">TELEPHONY_PROVIDER</span> — no controller changes</td></tr>
+<tr><td>Internal-network APIs (not internet)</td><td>notification-service <span class="mono">POST /api/notifications/internal/send</span>; auth-service <span class="mono">GET /api/users/me</span>; PostgreSQL; Redis</td><td>Missed-call push, token validation, storage, caching</td></tr>
+<tr><td>Not required</td><td>No client-side telephony SDK in the Flutter apps; no payment APIs in this flow</td><td>Apps only talk to our backend</td></tr>
+</table>
+<p><b>Vendor account prerequisites:</b> Exotel account + KYC for +91 virtual numbers, masking-safe number pool, DND fallback handling, webhook secret configured on the dashboard, and a public HTTPS base (<span class="mono">WEBHOOK_BASE_URL=https://api.bharatclap.in</span>).</p>
+
+<div class="pagebreak"></div>
+<h2>5. Privacy &amp; security invariants (enforced in code)</h2>
+<ul>
+<li>Real numbers never leave the backend: not in app responses, push payloads, or logs (masked as <span class="mono">+91••••••••••</span> everywhere).</li>
+<li>Webhook auth fails <b>closed</b>: production/staging reject (503) when <span class="mono">TELEPHONY_WEBHOOK_SECRET</span> is unset; comparison uses <span class="mono">crypto.timingSafeEqual</span>; secret never in query strings for new configurations.</li>
+<li>Only booking participants can trigger calls; unknown booking, non-party and mismatch all get one identical 403/404 contract.</li>
+<li>Vendor webhook bodies are stored with phone keys stripped (<span class="mono">sanitizeRawPayload</span>); CDR purge at 180 d, payload strip at 30 d.</li>
+<li>Number cooling (30 min) + caller-clash partial unique index prevent cross-session bleed.</li>
+<li>Redis outage degrades safely: route lookup falls to PostgreSQL, rate limiter fails open with a warning (never hangs the webhook), scheduler skips a tick under lock contention.</li>
+</ul>
+
+<h2>6. What was scaffolded (this delivery)</h2>
+<pre>
+masking-service/
+├── package.json · tsconfig.json · Dockerfile · .env(.example)
+└── src/
+    ├── server.ts / app.ts            boot, health /ready, CORS, helmet, correlation
+    ├── config/    db.ts · redis.ts   shared PG (masking schema), non-blocking Redis
+    ├── types/     masking.types.ts   CallSession · VirtualNumber · CallLog · Route · SessionGuard
+    ├── providers/ telephony.provider.ts · exotel.provider.ts · mock.provider.ts
+    ├── repositories/ masking.repository.ts   pool allocation (SKIP LOCKED), sessions, CDR upsert, route lookup
+    ├── services/  masking.service.ts · masking.cache.ts · masking.scheduler.ts
+    ├── controllers/ masking.controller.ts · internal.controller.ts
+    ├── routes/    masking.routes.ts · internal.routes.ts
+    ├── middleware/ authMiddleware.ts · validate.ts
+    └── utils/     masking.validators.ts (E.164, maskPhone, zod) · webhookSecret.ts (fail-closed + PII strip)
+</pre>
+<ul>
+<li><b>Gateway:</b> <span class="mono">/api/masking</span> now targets <span class="mono">MASKING_SERVICE_URL || BOOKING_SERVICE</span> — env-based kill-switch cutover, zero behaviour change until the env is set.</li>
+<li><b>docker-compose:</b> new <span class="mono">masking-service</span> block (5009) + gateway env plumbing.</li>
+<li><b>Verified:</b> <span class="mono">tsc --noEmit</span> clean for masking-service and api-gateway; live boot (Redis + PostgreSQL + mock provider); dial-in webhook returned the reject contract for an unknown caller; CDR webhook stored <span class="mono">smoke_1/completed/42s</span>; internal endpoints answered 401 without/with a wrong service key.</li>
+</ul>
+
+<h2>7. Productionization checklist (remaining work)</h2>
+<table>
+<tr><th>#</th><th>Step</th><th>Detail</th></tr>
+<tr><td>1</td><td>Vendor onboarding</td><td>Exotel account + KYC; rent N ExoPhones ≈ concurrent live sessions ÷ 3; set applet + status-callback URLs to the public gateway</td></tr>
+<tr><td>2</td><td>Seed pool &amp; flip driver</td><td><span class="mono">POST /api/masking/admin/masking/numbers</span> per rented ExoPhone; set <span class="mono">TELEPHONY_PROVIDER=exotel</span> + <span class="mono">TELEPHONY_WEBHOOK_SECRET</span> + <span class="mono">WEBHOOK_BASE_URL</span></td></tr>
+<tr><td>3</td><td>booking-service delegation</td><td>Point lifecycle hooks at <span class="mono">/internal/masking/sessions*</span> (HTTP) instead of the in-process module; then delete the booking module and set <span class="mono">MASKING_SERVICE_URL</span> on the gateway</td></tr>
+<tr><td>4</td><td>App UI</td><td>Call button + states (no number yet / active / grace / expired) in customer &amp; provider apps; missed-call notification already emitted by the CDR path</td></tr>
+<tr><td>5</td><td>Ops</td><td>Number-pool health dashboard, quarantine flow for spam-flagged numbers, alert when Redis is down (dial-in degrades to DB), E2E test suite mirroring booking-service's masking tests</td></tr>
+</table>
+
+<div class="foot">Generated for the BharatClap workspace · reference implementation: booking-service/src/modules/masking · existing design doc: docs/number-masking.md</div>
+</body>
+</html>

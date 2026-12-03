@@ -1,0 +1,9 @@
+flowchart LR
+  C[Service completed] --> SO[Settlement outbox]
+  SO --> PH[pending_hold]
+  PH -- hold ends (3 days) --> RFP[ready_for_payout]
+  RFP --> G{Bank verified?}
+  G -- no --> HOLD[Held + notify provider once]
+  G -- yes --> PR[processing]
+  PR --> PAY[paid]
+  PR --> FAIL[failed -> retry up to 3]

@@ -1,0 +1,11 @@
+flowchart TD
+  A[Browse category/service] --> B[Add to cart]
+  B --> C[Pick date + time slot]
+  C --> D{Within served area?}
+  D -- no --> E[Serviceability blocks booking]
+  D -- yes --> F{Payment method}
+  F -- online --> G[Pay via Razorpay; Captured required before confirm]
+  F -- COD --> H[No pay now; collected after service]
+  G --> I[Booking created / scheduled]
+  H --> I
+  I --> J[Dispatch finds a provider - see 4.5]

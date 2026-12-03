@@ -1,0 +1,6 @@
+flowchart LR
+  C[Customer/Provider apps + Web] --> GW[Gateway :5000]
+  GW --> S[auth·catalog·provider·booking·payment·notification·refund·admin·masking]
+  S --> DB[(Postgres, shared)]
+  S --> R[(Redis)]
+  S --> TP[Razorpay / RazorpayX · MSG91 · Maps · FCM]

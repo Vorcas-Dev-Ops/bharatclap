@@ -1,0 +1,27 @@
+flowchart TD
+    A[Booking created at checkout] --> B{Redis + BullMQ available?}
+    B -- yes --> C[queued: booking-dispatch-queue]
+    B -- no --> D[direct async call]
+    C --> E[processDispatchBatch]
+    D --> E
+    E --> F[status = provider_searching<br/>search deadline = DISPATCH_TIMEOUT_MINUTES 30m]
+    F --> G[POST provider-service /internal/dispatch-batch]
+    G --> H{Tier 1: online, available,<br/>verified, kit OK, â‰¤30 km}
+    H -- candidates found --> J[filter wallet/lead-fee, filter schedule conflicts<br/>pick CLOSEST = available0]
+    H -- none --> I2{Tier 2: same but busy/offline-availability allowed<br/>still requires is_online + live GPS}
+    I2 -- found --> J
+    I2 -- none --> I3{Tier 3: any verified active provider<br/>for this subservice, LIMIT 50, no GPS}
+    I3 -- found --> J
+    I3 -- none --> K[no provider_id returned<br/>stays provider_searching]
+    J --> L[create job_request pending<br/>expires_at = tier1Timeout 90s, capped at search deadline<br/>hold lead fee in wallet, socket + push to provider<br/>booking-service writes provider_id back]
+    L --> M{provider action}
+    M -- accept --> N[atomic assign in booking-service<br/>status accepted, competing offers expired,<br/>provider busy, lead fee deducted]
+    M -- reject --> O[offer rejected, hold released,<br/>provider excluded from retries]
+    M -- no response --> P[reassignment cron every 10s<br/>offer expired, hold released]
+    P --> Q{booking still provider_searching<br/>AND provider_id IS NULL?}
+    Q -- yes --> G2[POST /internal/dispatch again<br/>already-offered providers excluded] --> G
+    Q -- no --> R[waiting for search deadline]
+    K --> R
+    R --> S[timeout worker / getMyBookings auto-transition:<br/>unassigned_timeout if any offer existed,<br/>no_availability if none â†’ refund evaluation]
+    N --> T{job started within grace?}
+    T -- no, past grace 60m --> U[expire, unassign, refund lead fee,<br/>redispatch if attempts â‰¤ MAX_REDISPATCH_ATTEMPTS 3<br/>else unassigned_timeout + refund evaluation]
