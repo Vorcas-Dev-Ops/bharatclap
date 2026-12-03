@@ -7,10 +7,24 @@ build/
 coverage/
 .env
 .env.*
+# The template is documentation, not a secret: it must be tracked so the new
+# variables (pool budget, circuit breaker, retry backoff) reach every
+# developer and CI.
+!.env.example
 .env.local
 .env.development.local
 .env.test.local
 .env.production.local
+
+# Rotation input: holds live vendor credentials between dashboard re-issue
+# and the repo-side swap. Never commit it.
+rotation.json
+rotation-*.json
+!rotation-values.example.json
+
+# Pre-rotation backups written by scripts/rotate-secrets.js keep the OLD
+# secret values, so they must never reach the repository.
+*.bak-*
 *.log
 npm-debug.log*
 yarn-debug.log*
@@ -197,3 +211,48 @@ check_*.mjs
 postgis-bundle.zip
 *.zip
 postgis-extracted/
+
+# ========================
+# CI Gate Scripts That MUST Stay Tracked
+# ========================
+# The blanket `*.mjs` / `check_*.mjs` rules above exist to keep ad-hoc scratch
+# scripts out of the repository. The files below are the opposite: they ARE the
+# gates. A gate script that is gitignored cannot run in a fresh checkout, so
+# the workflow would fail with "module not found" -- and the tempting fix is
+# to delete the failing gate step. That is exactly the wrong move: it removes
+# the gate instead of shipping it.
+#
+# These negations come last on purpose. In .gitignore the LAST matching rule
+# wins, so they have to sit after both `*.mjs` and `check_*.mjs`.
+#
+#   frontend/middleware.test.mjs        -> `npm test` (frontend)
+#   frontend/lib/csv.test.mjs           -> `npm test` (frontend)
+#   frontend/scripts/csv.test.mjs       -> `npm test` (frontend)
+#   frontend/scripts/check-client-urls.mjs -> `npm run lint:urls` + `postbuild`
+#   frontend/scripts/check-lint-baseline.mjs -> `npm run lint:baseline` (the ratchet)
+#
+# `frontend/scripts/lint-baseline.json` is the ratchet's budget and is not
+# matched by any ignore rule, but it must be committed alongside the script.
+!frontend/eslint.config.mjs
+!frontend/postcss.config.mjs
+!frontend/middleware.test.mjs
+!frontend/lib/csv.test.mjs
+!frontend/scripts/check-client-urls.mjs
+!frontend/scripts/check-lint-baseline.mjs
+!frontend/scripts/csv.test.mjs
+
+# ========================
+# Local Tooling, Backups and Vendored Runtimes
+# ========================
+# These are not project source. They are machine-local copies that would
+# otherwise be swept into a commit by a blanket `git add -A`:
+#
+#   _codemod_backup_frontend/  -> a full pre-codemod copy of frontend/ (6 GB);
+#                                 the live copy lives in frontend/
+#   .qoder/                     -> IDE-agent skills installed for one machine
+#   lib/boosthis-*/             -> a third-party runtime dropped in by a tool;
+#                                 it ships its own LICENSE/NOTICE and is not
+#                                 imported by any service in this repository
+_codemod_backup_frontend/
+.qoder/
+lib/boosthis-*/

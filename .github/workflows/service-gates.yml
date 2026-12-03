@@ -1,0 +1,166 @@
+name: service gates
+
+# The frontend has its own gates (frontend-gates.yml). This workflow covers the
+# backend: the shared library has to compile, every service has to compile
+# against it, and every service has to pass its suite. The suites that cover
+# the money paths and the service-to-service clients have always run; the four
+# services that used to be compile-only (catalog, notification, masking and the
+# gateway itself) now have unit suites too, so nothing ships untested.
+#
+# The shared library is built INSIDE each service job on purpose. npm links a
+# `file:` dependency as a symlink, so the dist/ this job produces is exactly
+# the one the service compiles and tests against — a stale shared build cannot
+# pass here.
+
+on:
+  push:
+    paths:
+      - 'shared/**'
+      - '*/src/**'
+      - '*/tests/**'
+      - '*/package.json'
+      - '*/package-lock.json'
+      - '*/tsconfig*.json'
+      - '*/jest.config.js'
+      - '*/scripts/**'
+      - 'migrations/**'
+      - '.github/workflows/service-gates.yml'
+  pull_request:
+    paths:
+      - 'shared/**'
+      - '*/src/**'
+      - '*/tests/**'
+      - '*/package.json'
+      - '*/package-lock.json'
+      - '*/tsconfig*.json'
+      - '*/jest.config.js'
+      - '*/scripts/**'
+      - 'migrations/**'
+      - '.github/workflows/service-gates.yml'
+  workflow_dispatch:
+
+jobs:
+  services:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - service: auth-service
+            test: npm test
+          - service: catalog-service
+            test: npm test
+          - service: provider-service
+            test: npm test
+          - service: booking-service
+            test: npm test
+          - service: payment-service
+            test: npm test
+          - service: notification-service
+            test: npm test
+          - service: refund-service
+            test: npm test
+          - service: admin-service
+            test: npm test
+          - service: masking-service
+            test: npm test
+          - service: api-gateway
+            test: npm test
+    defaults:
+      run:
+        working-directory: ${{ matrix.service }}
+    env:
+      # The shared barrel refuses to load without these three: it reads them
+      # in its config module. Nothing in CI signs a real token with them.
+      JWT_SECRET: ci_only_jwt_secret_value_not_used_for_real_traffic
+      JWT_REFRESH_SECRET: ci_only_jwt_refresh_secret_value_not_used_for_real_traffic
+      INTERNAL_SERVICE_KEY: ci_only_internal_service_key_value_not_used_for_real_traffic
+      NODE_ENV: test
+      # The auth-service suites are integration suites: they boot the real
+      # Express app against a real PostgreSQL and Redis. These point at the
+      # service containers below. The other services' suites are unit tests
+      # with mocked repositories and never open a connection, so these three
+      # variables are inert for them.
+      DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/bharatclap_migration_test
+      PG_URI: postgresql://postgres:postgres@127.0.0.1:5432/bharatclap_migration_test
+      REDIS_URL: redis://127.0.0.1:6379
+    services:
+      # The same PostGIS image docker-compose.yml runs, so the migration chain
+      # (postgis, citext, btree_gist, pg_stat_statements) applies unchanged.
+      postgres:
+        image: postgis/postgis:16-3.4-alpine
+        env:
+          POSTGRES_DB: bharatclap_migration_test
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d bharatclap_migration_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+      redis:
+        image: redis:alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: |
+            ${{ matrix.service }}/package-lock.json
+            shared/package-lock.json
+
+      - name: install shared
+        working-directory: shared
+        run: npm ci
+
+      - name: build shared
+        working-directory: shared
+        run: npm run build
+
+      - name: install
+        run: npm ci
+
+      # The service compiles against shared/dist, so this is also the check
+      # that the shared build is not stale.
+      - name: typecheck
+        run: npx tsc --noEmit
+
+      # The auth-service suites need a migrated database. The migration runner
+      # lives at the repository root, so the root dependencies (pg) are
+      # installed there first.
+      - name: install root tooling
+        if: matrix.service == 'auth-service'
+        working-directory: ${{ github.workspace }}
+        run: npm ci
+
+      - name: apply migrations
+        if: matrix.service == 'auth-service'
+        working-directory: ${{ github.workspace }}
+        env:
+          # npx installs tsx on demand; without this it would wait for a
+          # confirmation that a CI runner can never give.
+          npm_config_yes: 'true'
+        run: npm run docker:migrate
+
+      # Migration 035 moved the administrators from auth.users to auth.admins
+      # and no migration seeds one, so a freshly migrated database has no
+      # administrator at all. The suites need exactly one fixture row.
+      - name: seed the admin fixture
+        if: matrix.service == 'auth-service'
+        run: npm run test:seed-admin
+
+      # No continue-on-error here: a failing suite has to fail the job.
+      - name: test
+        if: ${{ matrix.test != '' }}
+        run: ${{ matrix.test }}

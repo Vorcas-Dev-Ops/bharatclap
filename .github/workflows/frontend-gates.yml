@@ -1,0 +1,70 @@
+name: frontend gates
+
+# These steps are what actually gate a change:
+#   - the client URL gate (no loopback URL and no per-service URL in browser code)
+#   - the typecheck (a clean compile)
+#   - the unit test suites
+#   - the ratcheting ESLint baseline (the backlog may only shrink)
+#   - the production build, which also runs the bundle URL gate
+#
+# next.config.ts no longer sets typescript.ignoreBuildErrors, so a type error
+# fails the build as well.
+
+on:
+  push:
+    paths:
+      - 'frontend/**'
+      - '.github/workflows/frontend-gates.yml'
+  pull_request:
+    paths:
+      - 'frontend/**'
+      - '.github/workflows/frontend-gates.yml'
+  workflow_dispatch:
+
+jobs:
+  gates:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    env:
+      NEXT_TELEMETRY_DISABLED: '1'
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: install
+        run: npm ci
+
+      # Hard gate: no loopback URL and no per-service NEXT_PUBLIC_*_SERVICE_URL may
+      # appear in code the browser loads.
+      - name: client URL gate (sources)
+        run: npm run lint:urls
+
+      # Hard gate: clean compile.
+      - name: typecheck
+        run: npm run typecheck
+
+      # Hard gate: the node test runner suites (middleware + CSV export). The
+      # CSV suite is the one that proves a spreadsheet formula in an exported
+      # cell is neutralised, so a regression there must not reach a release.
+      - name: unit tests
+        run: npm test
+
+      # Hard gate: the ESLint backlog may only shrink. The baseline lives in
+      # frontend/scripts/lint-baseline.json and is lowered -- never raised --
+      # in the same commit that fixes the findings.
+      - name: eslint baseline
+        run: npm run lint:baseline
+
+      # `npm run build` runs postbuild -> scripts/check-client-urls.mjs --dist, which
+      # fails the build when a loopback request target is baked into .next/static or
+      # .next/server. NEXT_PUBLIC_API_URL is left unset on purpose: the build must not
+      # need a host, because the browser calls the same-origin /api path.
+      - name: production build + bundle gate
+        run: npm run build
