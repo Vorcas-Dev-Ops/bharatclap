@@ -164,7 +164,7 @@ export class CouponRepository {
               COALESCE((SELECT array_agg(category_id::text) FROM catalog.coupon_allowed_categories WHERE coupon_id = c.id), '{}') AS allowed_categories,
               COALESCE((SELECT array_agg(membership_id::text) FROM catalog.coupon_allowed_memberships WHERE coupon_id = c.id), '{}') AS allowed_memberships
        FROM catalog.coupons c
-       WHERE (c.id::text = $1 OR c.legacy_mongo_id = $1) AND c.deleted_at IS NULL
+       WHERE (c.id = public.try_uuid($1) OR c.legacy_mongo_id = $1) AND c.deleted_at IS NULL
        LIMIT 1`,
       [id]
     );
@@ -282,7 +282,7 @@ export class CouponRepository {
     const res = await this.pool.query(
       `UPDATE catalog.coupons
        SET ${setClauses.join(', ')}
-       WHERE (id::text = $1 OR legacy_mongo_id = $1) AND deleted_at IS NULL
+       WHERE (id = public.try_uuid($1) OR legacy_mongo_id = $1) AND deleted_at IS NULL
        RETURNING *`,
       values
     );
@@ -299,7 +299,7 @@ export class CouponRepository {
              ELSE status
            END,
            updated_at = NOW()
-       WHERE (id::text = $1 OR legacy_mongo_id = $1) AND deleted_at IS NULL
+       WHERE (id = public.try_uuid($1) OR legacy_mongo_id = $1) AND deleted_at IS NULL
        RETURNING *`,
       [id, discountNum]
     );
@@ -310,7 +310,7 @@ export class CouponRepository {
     const res = await this.pool.query(
       `UPDATE catalog.coupons
        SET deleted_at = NOW(), status = 'inactive', updated_at = NOW()
-       WHERE (id::text = $1 OR legacy_mongo_id = $1) AND deleted_at IS NULL`,
+       WHERE (id = public.try_uuid($1) OR legacy_mongo_id = $1) AND deleted_at IS NULL`,
       [id]
     );
     return (res.rowCount ?? 0) > 0;

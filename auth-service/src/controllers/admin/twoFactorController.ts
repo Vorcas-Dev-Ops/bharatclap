@@ -4,9 +4,14 @@ import speakeasy from 'speakeasy';
 import * as QRCode from 'qrcode';
 import { AdminRepository } from '../../repositories/adminRepository';
 import { AdminLogRepository } from '../../repositories/adminLogRepository';
-import { issueSession } from '../../services/sessionService';
+import { issueAdminSessionResponse } from '../../services/adminSession';
 import crypto from 'crypto';
 import bcrypt from 'bcryptjs';
+
+/** How long a scanned-but-unconfirmed secret stays usable. */
+const PENDING_SECRET_TTL_MS = 30 * 60 * 1000;
+
+const pendingExpiry = () => new Date(Date.now() + PENDING_SECRET_TTL_MS);
 
 /** Generate 8 random recovery codes (10-char alphanumeric) */
 function generateRecoveryCodes(): string[] {
@@ -63,8 +68,12 @@ export const setup2FA = async (req: Request, res: Response): Promise<void> => {
 
     const qrCodeDataUrl = await QRCode.toDataURL(secret.otpauth_url!);
 
-    // Store base32 secret temporarily in auth.admins (not yet confirmed until verified)
-    await AdminRepository.update(admin.id, { totp_secret: secret.base32 });
+    // Stage the base32 secret. It is promoted to the live secret only after the
+    // admin proves possession, so an abandoned setup can never lock the account out.
+    await AdminRepository.update(admin.id, {
+      pending_totp_secret: secret.base32,
+      pending_totp_expires_at: pendingExpiry(),
+    });
 
     res.json({
       secret: secret.base32,
@@ -91,14 +100,47 @@ export const verifySetup2FA = async (req: Request, res: Response): Promise<void>
     }
 
     const admin = await AdminRepository.findById(payload.id);
-    if (!admin || !admin.totp_secret) {
+    if (!admin) {
       res.status(400).json({ message: 'Setup not initiated' });
+      return;
+    }
+
+    // Prefer the staged secret; fall back to a secret staged by an older build
+    // that wrote straight to totp_secret.
+    const pendingExpired = Boolean(
+      admin.pending_totp_expires_at && new Date(admin.pending_totp_expires_at).getTime() < Date.now()
+    );
+    const stagedSecret = admin.pending_totp_secret || null;
+
+    // A staged secret that has expired is the one the admin actually scanned,
+    // so the code they are now typing belongs to it. Falling back to the
+    // previous live secret here can only ever answer "Invalid code" — the
+    // admin is entering a perfectly good code and gets blamed for it, five
+    // times over, until the account locks. Report the real cause instead and
+    // clear the stale staging slot.
+    if (stagedSecret && pendingExpired) {
+      await AdminRepository.update(admin.id, {
+        pending_totp_secret: null,
+        pending_totp_expires_at: null,
+      });
+      res.status(400).json({ message: 'Setup session expired. Please generate a new QR code.' });
+      return;
+    }
+
+    const candidateSecret = stagedSecret || admin.totp_secret;
+
+    if (!candidateSecret) {
+      res.status(400).json({
+        message: pendingExpired
+          ? 'Setup session expired. Please generate a new QR code.'
+          : 'Setup not initiated',
+      });
       return;
     }
 
     const cleanCode = String(code || '').trim().replace(/\s+/g, '');
     const isValid = speakeasy.totp.verify({
-      secret: admin.totp_secret,
+      secret: candidateSecret,
       encoding: 'base32',
       token: cleanCode,
       window: 2, // Allow +/- 2 time steps (60s) for clock skew tolerance
@@ -113,23 +155,27 @@ export const verifySetup2FA = async (req: Request, res: Response): Promise<void>
     const plainCodes = generateRecoveryCodes();
     const hashedCodes = await Promise.all(plainCodes.map(c => bcrypt.hash(c, 10)));
 
-    // Activate 2FA in auth.admins
+    // Activate 2FA in auth.admins and discard the staging slot
     await AdminRepository.update(admin.id, {
+      totp_secret: candidateSecret,
+      pending_totp_secret: null,
+      pending_totp_expires_at: null,
       two_factor_recovery: hashedCodes,
       failed_otp_attempts: 0,
+      otp_locked_until: null,
       last_login: new Date(),
     });
 
     await AdminLogRepository.createLog({
       adminId: admin.id,
       adminName: admin.name,
-      action: 'ADMIN_2FA_ENABLED',
+      action: stagedSecret ? 'ADMIN_2FA_CHANGED' : 'ADMIN_2FA_ENABLED',
       targetId: admin.id,
       details: { email: admin.email, recoveryCodesGenerated: 8 },
     });
 
     // Issue full tokens — also return recovery codes (shown ONCE)
-    await issueFullTokens(req, res, { ...admin, role: 'admin' }, plainCodes);
+    await issueAdminSessionResponse(req, res, { ...admin, role: 'admin' }, plainCodes);
   } catch (error: any) {
     console.error('[2FA] Verify setup error:', error.message);
     res.status(500).json({ message: 'Failed to verify 2FA setup' });
@@ -209,7 +255,7 @@ export const verify2FA = async (req: Request, res: Response): Promise<void> => {
       last_login: new Date(),
     });
 
-    await issueFullTokens(req, res, { ...admin, role: 'admin' });
+    await issueAdminSessionResponse(req, res, { ...admin, role: 'admin' });
   } catch (error: any) {
     console.error('[2FA] Verify error:', error.message);
     res.status(500).json({ message: 'Failed to verify 2FA' });
@@ -272,7 +318,7 @@ export const recover2FA = async (req: Request, res: Response): Promise<void> => 
       details: { remainingCodes: codes.length },
     });
 
-    await issueFullTokens(req, res, { ...admin, role: 'admin' });
+    await issueAdminSessionResponse(req, res, { ...admin, role: 'admin' });
   } catch (error: any) {
     console.error('[2FA] Recovery error:', error.message);
     res.status(500).json({ message: 'Failed to recover with backup code' });
@@ -314,7 +360,7 @@ export const reset2FA = async (req: Request, res: Response): Promise<void> => {
       secret: admin.totp_secret,
       encoding: 'base32',
       token: code,
-      window: 1,
+      window: 2,
     });
 
     if (!isValid) {
@@ -322,9 +368,11 @@ export const reset2FA = async (req: Request, res: Response): Promise<void> => {
       return;
     }
 
-    // Clear 2FA data
+    // Clear 2FA data, including any half-scanned staged secret
     await AdminRepository.update(admin.id, {
       totp_secret: null,
+      pending_totp_secret: null,
+      pending_totp_expires_at: null,
       two_factor_recovery: [],
       failed_otp_attempts: 0,
       otp_locked_until: null,
@@ -380,11 +428,20 @@ export const get2FAStatus = async (req: Request, res: Response): Promise<void> =
     }
 
     const isEnabled = Boolean(admin.totp_secret && admin.two_factor_recovery && admin.two_factor_recovery.length > 0);
+    const pendingExpired = Boolean(
+      admin.pending_totp_expires_at && new Date(admin.pending_totp_expires_at).getTime() < Date.now()
+    );
     res.json({
       twoFactorEnabled: isEnabled,
-      hasPendingSetup: Boolean(admin.totp_secret && (!admin.two_factor_recovery || admin.two_factor_recovery.length === 0)),
+      hasPendingSetup: Boolean(admin.pending_totp_secret && !pendingExpired) ||
+        Boolean(admin.totp_secret && (!admin.two_factor_recovery || admin.two_factor_recovery.length === 0)),
+      pendingSetupExpiresAt: admin.pending_totp_secret && !pendingExpired ? admin.pending_totp_expires_at : null,
       recoveryCodesRemaining: admin.two_factor_recovery?.length || 0,
       isLocked: Boolean(admin.otp_locked_until && new Date(admin.otp_locked_until) > new Date()),
+      adminRole: admin.admin_role,
+      // Handover rotates this credential in place, so it requires a confirmed
+      // 2FA secret: the outgoing owner must prove possession with a live code.
+      canHandover: isEnabled,
     });
   } catch (error: any) {
     console.error('[2FA] Status error:', error.message);
@@ -423,7 +480,10 @@ export const initiateSetup2FA = async (req: Request, res: Response): Promise<voi
 
     const qrCodeDataUrl = await QRCode.toDataURL(secret.otpauth_url!);
 
-    await AdminRepository.update(admin.id, { totp_secret: secret.base32 });
+    await AdminRepository.update(admin.id, {
+      pending_totp_secret: secret.base32,
+      pending_totp_expires_at: pendingExpiry(),
+    });
 
     const secretKey = process.env.JWT_SECRET;
     if (!secretKey) {
@@ -516,9 +576,12 @@ export const change2FA = async (req: Request, res: Response): Promise<void> => {
 
     const qrCodeDataUrl = await QRCode.toDataURL(newSecret.otpauth_url!);
 
-    // Store new secret temporarily until confirmed with the new authenticator code
+    // Store the new secret in the staging slot. The live totp_secret keeps
+    // working until the new device is confirmed, so closing this dialog can no
+    // longer lock the admin out.
     await AdminRepository.update(admin.id, {
-      totp_secret: newSecret.base32,
+      pending_totp_secret: newSecret.base32,
+      pending_totp_expires_at: pendingExpiry(),
       failed_otp_attempts: 0,
       otp_locked_until: null,
     });
@@ -554,43 +617,3 @@ export const change2FA = async (req: Request, res: Response): Promise<void> => {
     res.status(500).json({ message: 'Failed to change 2FA details' });
   }
 };
-
-/** Issue full access + refresh tokens and set cookie via issueSession */
-async function issueFullTokens(req: Request, res: Response, user: any, recoveryCodes?: string[]) {
-  const tokenBody = await issueSession(req, res, user, { subject_type: 'admin' });
-  const effectiveAdminRole = user.admin_role || 'super_admin';
-  const token = tokenBody.token || tokenBody.accessToken;
-
-  const response: any = {
-    _id: user.id,
-    id: user.id,
-    name: user.name,
-    email: user.email,
-    phone: user.phone,
-    role: user.role,
-    admin_role: effectiveAdminRole,
-    permissions: user.permissions || [],
-    token,
-    accessToken: token,
-    user: {
-      id: user.id,
-      name: user.name,
-      email: user.email,
-      phone: user.phone,
-      role: user.role,
-      admin_role: effectiveAdminRole,
-      permissions: user.permissions || [],
-      token,
-      accessToken: token,
-      ...tokenBody,
-    },
-    ...tokenBody,
-  };
-
-  if (recoveryCodes) {
-    response.recoveryCodes = recoveryCodes;
-    response.recoveryCodesWarning = 'Save these codes securely. They will NOT be shown again.';
-  }
-
-  res.json(response);
-}

@@ -1,5 +1,5 @@
 import { getDb } from '../config/db';
-import { removeLiveLocationFromRedis, emitProviderOffline } from '../services/socketService';
+import { emitProviderOffline } from '../services/socketService';
 import { LOCATION_CONFIG } from '../config/locationConfig';
 
 export const startLocationCleanupCron = () => {
@@ -31,10 +31,11 @@ export const startLocationCleanupCron = () => {
           [staleProviderIds]
         );
 
-        // 2. Remove from Redis live cache & notify admin map in real-time
+        // 2. Notify the admin map in real-time that the marker is gone.
+        //    There is no Redis location cache any more: the authoritative
+        //    position lives in `provider.providers.live_location`.
         for (const providerId of staleProviderIds) {
           const idStr = String(providerId);
-          await removeLiveLocationFromRedis(idStr).catch(() => {});
           emitProviderOffline(idStr, now, 'heartbeat_timeout');
         }
       }

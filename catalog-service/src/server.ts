@@ -3,8 +3,15 @@ import dotenv from 'dotenv';
 import app from './app';
 import { connectDB, getDb } from './config/db';
 import { setupLifecycle } from './utils/lifecycle';
+import { validateEnv } from '@bharatclap/shared';
 
 dotenv.config();
+
+// Fail fast on an invalid environment: an unknown NODE_ENV, a container that
+// does not state one, or a missing production secret must abort the boot
+// instead of silently running with development behaviour.
+validateEnv({ serviceName: 'catalog-service' });
+
 connectDB().catch((err) => {
   console.error('[CATALOG-SERVICE] Initial DB connection failed:', err.message);
 });

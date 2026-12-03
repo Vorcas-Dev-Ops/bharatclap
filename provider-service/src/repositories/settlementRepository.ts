@@ -86,8 +86,8 @@ export class SettlementRepository {
          gst_on_commission, tds_amount, tcs_amount, net_payable_amount,
          cod_due_amount, status
        ) VALUES (
-         (SELECT id FROM provider.providers WHERE id::text = $1 OR legacy_mongo_id = $1 LIMIT 1),
-         (SELECT id FROM booking.bookings WHERE id::text = $2 OR legacy_mongo_id = $2 OR booking_id = $2 LIMIT 1),
+         (SELECT id FROM provider.providers WHERE id = public.try_uuid($1) OR legacy_mongo_id = $1 LIMIT 1),
+         (SELECT id FROM booking.bookings WHERE id = public.try_uuid($2) OR legacy_mongo_id = $2 OR booking_id = $2 LIMIT 1),
          $3, $4, $5, $6, $7, $8, $9, $10, COALESCE($11, 0), COALESCE($12, 0), $13, COALESCE($14, 0), COALESCE($15, 'pending_hold')
        )
        RETURNING *`,
@@ -116,7 +116,7 @@ export class SettlementRepository {
     const q = client || this.pool;
     const res = await q.query(
       `SELECT * FROM provider.provider_settlements
-       WHERE (id::text = $1 OR legacy_mongo_id = $1)
+       WHERE (id = public.try_uuid($1) OR legacy_mongo_id = $1)
        LIMIT 1`,
       [id]
     );
@@ -140,7 +140,7 @@ export class SettlementRepository {
     limit: number = 20,
     offset: number = 0
   ): Promise<{ settlements: SettlementEntity[]; total: number }> {
-    const conditions = [`(provider_id::text = $1 OR legacy_mongo_id = $1)`];
+    const conditions = [`(provider_id = public.try_uuid($1) OR legacy_mongo_id = $1)`];
     const values: any[] = [providerId];
 
     if (status) {
@@ -204,7 +204,7 @@ export class SettlementRepository {
     const res = await q.query(
       `UPDATE provider.provider_settlements
        SET ${setClauses.join(', ')}
-       WHERE (id::text = $1 OR legacy_mongo_id = $1)
+       WHERE (id = public.try_uuid($1) OR legacy_mongo_id = $1)
        RETURNING *`,
       values
     );
@@ -228,7 +228,7 @@ export class SettlementRepository {
          COALESCE(SUM(tcs_amount), 0)::float AS total_tcs,
          COALESCE(SUM(CASE WHEN status = 'ready_for_payout' THEN net_payable_amount ELSE 0 END), 0)::float AS pending_payout
        FROM provider.provider_settlements
-       WHERE (provider_id::text = $1 OR legacy_mongo_id = $1)`,
+       WHERE (provider_id = public.try_uuid($1) OR legacy_mongo_id = $1)`,
       [providerId]
     );
     const row = res.rows[0] || {};

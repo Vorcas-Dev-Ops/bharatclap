@@ -55,7 +55,7 @@ export const addProviderService = async (
       `SELECT ps.id, COALESCE(array_agg(pss.subservice_id::text) FILTER (WHERE pss.subservice_id IS NOT NULL), '{}') AS subservice_ids
        FROM provider.provider_services ps
        LEFT JOIN provider.provider_service_subservices pss ON pss.provider_service_id = ps.id
-       WHERE (ps.provider_id::text = $1 OR ps.provider_id IN (SELECT id FROM provider.providers WHERE legacy_mongo_id = $1))
+       WHERE (ps.provider_id = public.try_uuid($1) OR ps.provider_id IN (SELECT id FROM provider.providers WHERE legacy_mongo_id = $1))
          AND ps.is_active = TRUE
        GROUP BY ps.id`,
       [provider_id]
@@ -131,7 +131,7 @@ export const addProviderService = async (
       `INSERT INTO provider.provider_services (
          provider_id, price, discount_percentage, currency, is_active
        ) VALUES (
-         (SELECT id FROM provider.providers WHERE id::text = $1 OR legacy_mongo_id = $1 LIMIT 1),
+         (SELECT id FROM provider.providers WHERE id = public.try_uuid($1) OR legacy_mongo_id = $1 LIMIT 1),
          $2, $3, 'INR', TRUE
        ) RETURNING *`,
       [provider_id, finalPrice, discountPerc]
@@ -146,7 +146,7 @@ export const addProviderService = async (
           `INSERT INTO provider.provider_service_subservices (
              provider_service_id, subservice_id
            ) VALUES (
-             $1, (SELECT id FROM catalog.subservices WHERE id::text = $2 OR legacy_mongo_id = $2 LIMIT 1)
+             $1, (SELECT id FROM catalog.subservices WHERE id = public.try_uuid($2) OR legacy_mongo_id = $2 LIMIT 1)
            ) ON CONFLICT DO NOTHING`,
           [newService.id, subId]
         );
@@ -160,7 +160,7 @@ export const addProviderService = async (
           `INSERT INTO provider.provider_service_locations (
              provider_service_id, location_id, is_active
            ) VALUES (
-             $1, (SELECT id FROM auth.locations WHERE id::text = $2 OR legacy_mongo_id = $2 LIMIT 1), TRUE
+             $1, (SELECT id FROM auth.locations WHERE id = public.try_uuid($2) OR legacy_mongo_id = $2 LIMIT 1), TRUE
            ) ON CONFLICT DO NOTHING`,
           [newService.id, locId]
         );
@@ -290,7 +290,7 @@ export const getProviderServices = async (
          FROM provider.provider_services ps
          LEFT JOIN provider.provider_service_subservices pss ON pss.provider_service_id = ps.id
          LEFT JOIN provider.provider_service_locations psl ON psl.provider_service_id = ps.id
-         WHERE (ps.provider_id::text = $1 OR ps.provider_id IN (SELECT id FROM provider.providers WHERE legacy_mongo_id = $1))
+         WHERE (ps.provider_id = public.try_uuid($1) OR ps.provider_id IN (SELECT id FROM provider.providers WHERE legacy_mongo_id = $1))
            ${activeFilter}
          GROUP BY ps.id
          ORDER BY ps.created_at DESC
@@ -299,7 +299,7 @@ export const getProviderServices = async (
       ),
       pool.query(
         `SELECT COUNT(*) FROM provider.provider_services ps
-         WHERE (ps.provider_id::text = $1 OR ps.provider_id IN (SELECT id FROM provider.providers WHERE legacy_mongo_id = $1))
+         WHERE (ps.provider_id = public.try_uuid($1) OR ps.provider_id IN (SELECT id FROM provider.providers WHERE legacy_mongo_id = $1))
            ${activeFilter}`,
         [providerId]
       )
@@ -387,7 +387,7 @@ export const updateProviderService = async (
 
     const pool = getDb();
     const serviceRes = await pool.query(
-      `SELECT * FROM provider.provider_services WHERE id::text = $1 OR legacy_mongo_id = $1 LIMIT 1`,
+      `SELECT * FROM provider.provider_services WHERE id = public.try_uuid($1) OR legacy_mongo_id = $1 LIMIT 1`,
       [req.params.id]
     );
 
@@ -416,7 +416,7 @@ export const updateProviderService = async (
           `INSERT INTO provider.provider_service_subservices (
              provider_service_id, subservice_id
            ) VALUES (
-             $1, (SELECT id FROM catalog.subservices WHERE id::text = $2 OR legacy_mongo_id = $2 LIMIT 1)
+             $1, (SELECT id FROM catalog.subservices WHERE id = public.try_uuid($2) OR legacy_mongo_id = $2 LIMIT 1)
            ) ON CONFLICT DO NOTHING`,
           [current.id, subId]
         );
@@ -447,7 +447,7 @@ export const deleteProviderService = async (
     const result = await pool.query(
       `UPDATE provider.provider_services
        SET is_active = FALSE, updated_at = NOW()
-       WHERE id::text = $1 OR legacy_mongo_id = $1`,
+       WHERE id = public.try_uuid($1) OR legacy_mongo_id = $1`,
       [req.params.id]
     );
 
@@ -488,7 +488,7 @@ export const updateServiceLocationStatus = async (
     const pool = getDb();
     const servicesRes = await pool.query(
       `SELECT id FROM provider.provider_services
-       WHERE (provider_id::text = $1 OR provider_id IN (SELECT id FROM provider.providers WHERE legacy_mongo_id = $1))
+       WHERE (provider_id = public.try_uuid($1) OR provider_id IN (SELECT id FROM provider.providers WHERE legacy_mongo_id = $1))
          AND is_active = TRUE`,
       [provider_id]
     );
@@ -506,7 +506,7 @@ export const updateServiceLocationStatus = async (
            provider_service_id, location_id, schedules, capacity, is_active, updated_at
          ) VALUES (
            $1,
-           (SELECT id FROM auth.locations WHERE id::text = $2 OR legacy_mongo_id = $2 LIMIT 1),
+           (SELECT id FROM auth.locations WHERE id = public.try_uuid($2) OR legacy_mongo_id = $2 LIMIT 1),
            $3, $4, $5, NOW()
          )
          ON CONFLICT (provider_service_id, location_id) DO UPDATE SET
@@ -522,9 +522,9 @@ export const updateServiceLocationStatus = async (
         `INSERT INTO provider.location_audit_logs (
            provider_id, action, old_value, new_value, performed_by
          ) VALUES (
-           (SELECT id FROM provider.providers WHERE id::text = $1 OR legacy_mongo_id = $1 LIMIT 1),
+           (SELECT id FROM provider.providers WHERE id = public.try_uuid($1) OR legacy_mongo_id = $1 LIMIT 1),
            $2, $3, $4,
-           (SELECT id FROM auth.users WHERE id::text = $5 OR legacy_mongo_id = $5 LIMIT 1)
+           (SELECT id FROM auth.users WHERE id = public.try_uuid($5) OR legacy_mongo_id = $5 LIMIT 1)
          )`,
         [
           provider_id,
@@ -666,7 +666,7 @@ export const reviewLocationChangeRequest = async (req: AuthRequest, res: Respons
 
     const pool = getDb();
     const reqRes = await pool.query(
-      `SELECT * FROM provider.location_change_requests WHERE id::text = $1 LIMIT 1`,
+      `SELECT * FROM provider.location_change_requests WHERE id = public.try_uuid($1) LIMIT 1`,
       [id]
     );
 
@@ -685,7 +685,7 @@ export const reviewLocationChangeRequest = async (req: AuthRequest, res: Respons
     const updateRes = await pool.query(
       `UPDATE provider.location_change_requests
        SET status = $1,
-           reviewed_by = (SELECT id FROM auth.users WHERE id::text = $2 OR legacy_mongo_id = $2 LIMIT 1),
+           reviewed_by = (SELECT id FROM auth.users WHERE id = public.try_uuid($2) OR legacy_mongo_id = $2 LIMIT 1),
            updated_at = NOW()
        WHERE id = $3
        RETURNING *`,
@@ -708,7 +708,7 @@ export const reviewLocationChangeRequest = async (req: AuthRequest, res: Respons
             `INSERT INTO provider.provider_service_locations (
                provider_service_id, location_id, is_active
              ) VALUES (
-               $1, (SELECT id FROM auth.locations WHERE id::text = $2 OR legacy_mongo_id = $2 LIMIT 1), TRUE
+               $1, (SELECT id FROM auth.locations WHERE id = public.try_uuid($2) OR legacy_mongo_id = $2 LIMIT 1), TRUE
              ) ON CONFLICT DO NOTHING`,
             [s.id, newLocId]
           );
@@ -720,7 +720,7 @@ export const reviewLocationChangeRequest = async (req: AuthRequest, res: Respons
              provider_id, action, old_value, new_value, performed_by
            ) VALUES (
              $1, 'RELOCATION_APPROVED', $2, $3,
-             (SELECT id FROM auth.users WHERE id::text = $4 OR legacy_mongo_id = $4 LIMIT 1)
+             (SELECT id FROM auth.users WHERE id = public.try_uuid($4) OR legacy_mongo_id = $4 LIMIT 1)
            )`,
           [
             request.provider_id,

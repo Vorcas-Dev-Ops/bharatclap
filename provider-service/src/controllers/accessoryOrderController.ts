@@ -140,7 +140,7 @@ export const verifyAccessoryPayment = async (req: AuthRequest, res: Response): P
     await pool.query(
       `UPDATE provider.accessory_orders
        SET status = 'paid', updated_at = NOW()
-       WHERE id::text = $1 OR legacy_mongo_id = $1`,
+       WHERE id = public.try_uuid($1) OR legacy_mongo_id = $1`,
       [dbOrderId]
     );
 

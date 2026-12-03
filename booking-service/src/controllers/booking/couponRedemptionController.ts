@@ -27,7 +27,7 @@ export const checkCouponUsageInternal = async (req: Request, res: Response): Pro
       const db = getDb();
       const resCount = await db.query(
         `SELECT COUNT(*)::int AS cnt FROM booking.bookings
-         WHERE (user_id::text = $1 OR user_id = (SELECT id FROM auth.users WHERE id::text = $1 OR legacy_mongo_id = $1 LIMIT 1))
+         WHERE (user_id = public.try_uuid($1) OR user_id = (SELECT id FROM auth.users WHERE id = public.try_uuid($1) OR legacy_mongo_id = $1 LIMIT 1))
            AND status != 'cancelled'
            AND deleted_at IS NULL`,
         [String(userId)]

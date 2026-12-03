@@ -1,5 +1,6 @@
 import { Request, Response } from 'express';
 import { DashboardService } from '../services/dashboard.service';
+import { sendInternalServerError } from '../utils/errorResponse';
 
 export class DashboardController {
   static async getDashboardMetrics(req: Request, res: Response): Promise<void> {
@@ -13,13 +14,7 @@ export class DashboardController {
         data
       });
     } catch (err: any) {
-      res.status(500).json({
-        success: false,
-        message: err?.message || 'Failed to load Dashboard metrics',
-        errorCode: 'DASHBOARD_ERROR',
-        correlationId: (req as any).correlationId || `corr_${Date.now()}`,
-        timestamp: new Date().toISOString(),
-      });
+      sendInternalServerError(req, res, 'Failed to load Dashboard metrics', err, 'DASHBOARD_ERROR');
     }
   }
 }

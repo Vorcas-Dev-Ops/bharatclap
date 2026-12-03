@@ -1,6 +1,7 @@
 import axios from 'axios';
 import http from 'http';
 import https from 'https';
+import { getInternalServiceKey, installCircuitBreaker } from '@bharatclap/shared';
 
 // ponytail: keep-alive agents reuse TCP connections across inter-service calls
 const keepAliveAgent = new http.Agent({ keepAlive: true, maxSockets: 50 });
@@ -12,12 +13,14 @@ const internalClient = axios.create({
   httpsAgent: keepAliveHttpsAgent,
 });
 
+// A dead peer must not burn the caller's whole timeout budget on every
+// request. After repeated failures the breaker opens and the call fails fast.
+installCircuitBreaker(internalClient, { serviceName: 'payment-service' });
+
 const AUTH_SERVICE_URL = process.env.AUTH_SERVICE_URL || 'http://127.0.0.1:5001';
 const CATALOG_SERVICE_URL = process.env.CATALOG_SERVICE_URL || 'http://127.0.0.1:5002';
 const BOOKING_SERVICE_URL = process.env.BOOKING_SERVICE_URL || 'http://127.0.0.1:5004';
 const NOTIFICATION_SERVICE_URL = process.env.NOTIFICATION_SERVICE_URL || 'http://127.0.0.1:5006';
-
-import { getInternalServiceKey } from '@bharatclap/shared';
 
 /**
  * Returns the x-internal-service-key header for service-to-service calls.
@@ -49,6 +52,24 @@ export const getUserById = async (id: string, token: string) => {
     return data;
   } catch (error) {
     console.error(`[INTERNAL API] getUserById ${id} failed:`, error);
+    return null;
+  }
+};
+
+/**
+ * Authoritative auth state for a principal: role, admin_role, status,
+ * token_version, isDeleted, permissions. Used by `protect` so that a logout,
+ * a block or a role change takes effect immediately instead of at token
+ * expiry. Requires the internal service key — no user token is trusted here.
+ */
+export const getUserAuthState = async (id: string) => {
+  try {
+    const { data } = await internalClient.get(`${AUTH_SERVICE_URL}/api/users/internal/${id}`, {
+      headers: internalHeaders(),
+    });
+    return data;
+  } catch (error) {
+    console.error(`[INTERNAL API] getUserAuthState ${id} failed:`, error);
     return null;
   }
 };
@@ -193,5 +214,46 @@ export const getProvidersBatch = async (ids: string[]) => {
   } catch (error) {
     console.error('[INTERNAL API] getProvidersBatch failed:', error);
     return [];
+  }
+};
+
+/**
+ * Resolve a partner's *verified* collection VPA.
+ * Returns null when the partner has none (provider-service answers 409) — the
+ * caller must refuse to build a payable QR in that case. There is deliberately
+ * no fallback handle: a QR must never point at an address nobody owns.
+ */
+export const resolveCollectionVpa = async (
+  providerId: string
+): Promise<{ provider_id: string; vpa: string; vpa_id: string } | null> => {
+  try {
+    const { data } = await internalClient.post(
+      `${PROVIDER_SERVICE_URL}/api/providers/internal/collection-vpa/resolve`,
+      { provider_id: providerId },
+      { headers: internalHeaders() }
+    );
+    return data && data.vpa ? data : null;
+  } catch (error: any) {
+    const status = error?.response?.status;
+    if (status === 409 || status === 404) return null;
+    console.error('[INTERNAL API] resolveCollectionVpa failed:', error?.message || error);
+    return null;
+  }
+};
+
+/**
+ * Ask provider-service to re-evaluate a partner's COD enforcement state after
+ * their dues change. Dues clearing must lift a dispatch suspension immediately,
+ * not at the next cron sweep. Best-effort: the sweep is the safety net.
+ */
+export const reevaluateProviderCodState = async (providerId: string): Promise<void> => {
+  try {
+    await internalClient.post(
+      `${PROVIDER_SERVICE_URL}/api/providers/internal/cod/reevaluate`,
+      { provider_id: providerId },
+      { headers: internalHeaders() }
+    );
+  } catch (error: any) {
+    console.error('[INTERNAL API] reevaluateProviderCodState failed:', error?.message || error);
   }
 };

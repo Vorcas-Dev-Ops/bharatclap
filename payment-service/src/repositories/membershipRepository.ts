@@ -54,7 +54,7 @@ export class MembershipRepository {
   static async getActiveMembership(userId: string): Promise<UserMembershipEntity | null> {
     const res = await this.pool.query(
       `SELECT * FROM payment.user_memberships
-       WHERE (user_id::text = $1 OR user_id IN (SELECT id FROM auth.users WHERE legacy_mongo_id = $1))
+       WHERE (user_id = public.try_uuid($1) OR user_id IN (SELECT id FROM auth.users WHERE legacy_mongo_id = $1))
          AND status = 'active'
          AND end_date > NOW()
        ORDER BY created_at DESC
@@ -74,7 +74,7 @@ export class MembershipRepository {
     let idx = 1;
 
     if (params.membershipId) {
-      conditions.push(`membership_id::text = $${idx}`);
+      conditions.push(`membership_id = public.try_uuid($${idx})`);
       values.push(params.membershipId);
       idx++;
     }
@@ -130,7 +130,7 @@ export class MembershipRepository {
     await this.pool.query(
       `UPDATE payment.user_memberships
        SET status = 'expired', updated_at = NOW()
-       WHERE (user_id::text = $1 OR user_id IN (SELECT id FROM auth.users WHERE legacy_mongo_id = $1))
+       WHERE (user_id = public.try_uuid($1) OR user_id IN (SELECT id FROM auth.users WHERE legacy_mongo_id = $1))
          AND status = 'active'`,
       [data.userId]
     );
@@ -145,11 +145,11 @@ export class MembershipRepository {
          status
        ) VALUES (
          COALESCE(
-           (SELECT id FROM auth.users WHERE id::text = $1 OR legacy_mongo_id = $1 LIMIT 1),
+           (SELECT id FROM auth.users WHERE id = public.try_uuid($1) OR legacy_mongo_id = $1 LIMIT 1),
            '00000000-0000-0000-0000-000000000000'::uuid
          ),
          COALESCE(
-           (SELECT id FROM catalog.membership_plans WHERE id::text = $2 OR legacy_mongo_id = $2 LIMIT 1),
+           (SELECT id FROM catalog.membership_plans WHERE id = public.try_uuid($2) OR legacy_mongo_id = $2 LIMIT 1),
            $2::uuid
          ),
          NOW(),
@@ -169,8 +169,8 @@ export class MembershipRepository {
   }): Promise<UserMembershipEntity> {
     const existing = await this.pool.query(
       `SELECT * FROM payment.user_memberships
-       WHERE (user_id::text = $1 OR user_id IN (SELECT id FROM auth.users WHERE legacy_mongo_id = $1))
-         AND (membership_id::text = $2 OR membership_id IN (SELECT id FROM catalog.membership_plans WHERE legacy_mongo_id = $2))
+       WHERE (user_id = public.try_uuid($1) OR user_id IN (SELECT id FROM auth.users WHERE legacy_mongo_id = $1))
+         AND (membership_id = public.try_uuid($2) OR membership_id IN (SELECT id FROM catalog.membership_plans WHERE legacy_mongo_id = $2))
          AND status = 'active'
        ORDER BY created_at DESC
        LIMIT 1`,

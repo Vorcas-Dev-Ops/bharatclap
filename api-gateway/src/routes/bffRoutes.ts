@@ -2,6 +2,7 @@ import { Router, Request, Response } from 'express';
 import axios from 'axios';
 import http from 'http';
 import https from 'https';
+import { installCircuitBreaker } from '@bharatclap/shared';
 
 // ponytail: keep-alive for BFF → backend service calls
 const keepAliveAgent = new http.Agent({ keepAlive: true, maxSockets: 200 });
@@ -12,6 +13,11 @@ const internalClient = axios.create({
   httpAgent: keepAliveAgent,
   httpsAgent: keepAliveHttpsAgent,
 });
+
+// A dead backend must not hold every gateway request for the full timeout.
+// After repeated failures the breaker opens and the call fails fast, so the
+// per-call fallbacks below can answer immediately.
+installCircuitBreaker(internalClient, { serviceName: 'api-gateway' });
 
 const CATALOG_SERVICE = process.env.CATALOG_SERVICE_URL || 'http://127.0.0.1:5002';
 const PROVIDER_SERVICE = process.env.PROVIDER_SERVICE_URL || 'http://127.0.0.1:5003';

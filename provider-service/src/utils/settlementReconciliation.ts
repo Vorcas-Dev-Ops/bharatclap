@@ -82,6 +82,16 @@ export const reconcileMissingSettlements = async () => {
     let failed = 0;
 
     for (const booking of missing) {
+      // Fail closed: an unmapped payment method must never be reconciled into a
+      // settlement, because the type decides whether the partner gets paid now.
+      if (!booking.payment_type) {
+        failed++;
+        console.warn(
+          `[SETTLEMENT-RECONCILIATION] Skipping ${booking.booking_display_id}: unmapped payment_method='${booking.payment_method}'`
+        );
+        continue;
+      }
+
       try {
         await axios.post(
           `${SELF_URL}/api/providers/internal/settlements/create`,

@@ -1,0 +1,13 @@
+{
+  "_howto": "Copy this file to rotation.json (git-ignored), paste the NEW values you fetched from each vendor dashboard, then run: node scripts/rotate-secrets.js --values rotation.json. Every declaration of the credential is rewritten together: the repo-root .env that docker-compose interpolates, each service .env, the frontend .env, and the Flutter apps' .env plus android/local.properties. Use --dry-run first to preview. Keys starting with _ are ignored.",
+
+  "_dashboard": "MSG91_AUTHKEY = MSG91 dashboard > Account > API keys. GOOGLE_MAPS_API_KEY = Google Cloud console > APIs & Services > Credentials. RAZORPAY_KEY_ID + RAZORPAY_KEY_SECRET = Razorpay dashboard > Settings > API keys (a pair - rotating one without the other breaks checkout). RAZORPAY_WEBHOOK_SECRET = Razorpay dashboard > Settings > Webhooks (must equal the dashboard value, or webhook signature checks fail).",
+
+  "MSG91_AUTHKEY": "",
+  "GOOGLE_MAPS_API_KEY": "",
+  "RAZORPAY_KEY_ID": "",
+  "RAZORPAY_KEY_SECRET": "",
+  "RAZORPAY_WEBHOOK_SECRET": "",
+
+  "_also_available": "GOOGLE_CLIENT_ID, RAZORPAY_PAYOUT_WEBHOOK_SECRET, TWILIO_AUTH_TOKEN, TWILIO_ACCOUNT_SID, EXOTEL_API_KEY, EXOTEL_API_TOKEN, EXOTEL_ACCOUNT_SID, TELEPHONY_WEBHOOK_SECRET, CLOUDINARY_API_KEY, CLOUDINARY_API_SECRET, FIREBASE_SERVICE_ACCOUNT_JSON, RESEND_API_KEY, RECAPTCHA_SECRET_KEY, TURNSTILE_SECRET_KEY, FACE_VERIFICATION_VENDOR_API_KEY, SMTP_PASSWORD"
+}

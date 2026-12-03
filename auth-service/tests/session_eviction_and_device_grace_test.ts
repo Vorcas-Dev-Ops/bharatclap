@@ -13,6 +13,21 @@ import * as sessionHelper from '../src/utils/sessionHelper';
 
 const sha256 = (val: string) => crypto.createHash('sha256').update(val).digest('hex');
 
+/**
+ * The fixture admin is the live super_admin account, and this suite drives the
+ * real login and 2FA endpoints against it. Those endpoints rewrite the 2FA
+ * columns, so the pre-run values have to be captured and put back afterwards.
+ */
+interface TwoFactorSnapshot {
+  totp_secret: string | null;
+  two_factor_recovery: string[] | null;
+  pending_totp_secret: string | null;
+  pending_totp_expires_at: Date | null;
+  failed_otp_attempts: number | null;
+  otp_locked_until: Date | null;
+  status: string;
+}
+
 async function runSessionEvictionAndGraceTests() {
   console.log('================================================================');
   console.log('  BHARATCLAP: COMPREHENSIVE REFRESH, EVICTION & CONSTRAINTS TEST');
@@ -26,6 +41,19 @@ async function runSessionEvictionAndGraceTests() {
   const JWT_SECRET = process.env.JWT_SECRET || 'secret';
   const JWT_REFRESH_SECRET = process.env.JWT_REFRESH_SECRET || JWT_SECRET;
   let adminAccessToken = '';
+  // Captured in TEST 5 so the fixture admin's own password can be restored.
+  let originalAdminHash: string | undefined;
+  // Captured up front so the fixture admin's 2FA enrolment can be restored.
+  // TEST 5 promotes a freshly generated TOTP secret and TEST 7 writes a literal
+  // test string over it; without this snapshot a test run leaves the account
+  // holding a credential no authenticator app can ever match, which locks the
+  // admin out until the secret is reset by hand.
+  let originalTwoFactorState: TwoFactorSnapshot | null = null;
+  // Sessions this run creates for the fixture admin are revoked on the way out.
+  const testStartedAt = new Date();
+  // Hoisted above the try block so the cleanup in `finally` can still reach the
+  // admin row even when the suite fails before the fixture is loaded.
+  let adminEntityId: string | undefined;
 
   try {
     // -------------------------------------------------------------------------
@@ -36,6 +64,15 @@ async function runSessionEvictionAndGraceTests() {
     const adminEntity = await AdminRepository.findById('c167bc46-666d-4888-a220-8ce5f33efc2a');
     assert.ok(adminEntity, 'auth.admins must contain migrated admin row c167bc46-666d-4888-a220-8ce5f33efc2a');
     assert.strictEqual(adminEntity.email, 'admin@bharatclap.com');
+    adminEntityId = adminEntity.id;
+
+    const twoFactorSnapshot = await pool.query(
+      `SELECT totp_secret, two_factor_recovery, pending_totp_secret, pending_totp_expires_at,
+              failed_otp_attempts, otp_locked_until, status
+         FROM auth.admins WHERE id = $1`,
+      [adminEntity.id]
+    );
+    originalTwoFactorState = twoFactorSnapshot.rows[0];
 
     const sampleUserRes = await pool.query(`SELECT id FROM auth.users WHERE deleted_at IS NULL LIMIT 1`);
     assert.ok(sampleUserRes.rows[0]?.id, 'Must have at least one user in auth.users');
@@ -313,11 +350,21 @@ async function runSessionEvictionAndGraceTests() {
       [adminEntity.id]
     );
 
+    // scripts/seedAdmin.js no longer carries a default password, so the fixture
+    // sets its own known password rather than relying on a documented default.
+    // The previous hash is restored in the outer finally block.
+    originalAdminHash = adminEntity.password_hash;
+    const fixtureAdminPassword = `Test-Admin-${Date.now()}`;
+    await pool.query(
+      `UPDATE auth.admins SET password_hash = $2 WHERE id = $1`,
+      [adminEntity.id, await bcrypt.hash(fixtureAdminPassword, 10)]
+    );
+
     // Step 1: Real adminLogin via HTTP POST /api/users/admin/login
     const loginRes = await fetch(`${baseUrl}/api/users/admin/login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email: 'admin@bharatclap.com', password: 'admin123' })
+      body: JSON.stringify({ email: 'admin@bharatclap.com', password: fixtureAdminPassword })
     });
     assert.strictEqual(loginRes.status, 200, `TEST 5 FAILED: adminLogin returned ${loginRes.status}`);
     const loginData: any = await loginRes.json();
@@ -617,6 +664,72 @@ async function runSessionEvictionAndGraceTests() {
     console.log('================================================================\n');
 
   } finally {
+    // Put the fixture admin's real password back; this suite must not leave the
+    // account holding a throwaway credential.
+    if (originalAdminHash && adminEntityId) {
+      await pool.query(
+        `UPDATE auth.admins SET password_hash = $2 WHERE id = $1`,
+        [adminEntityId, originalAdminHash]
+      ).catch(() => undefined);
+    }
+
+    // Put the real 2FA enrolment back. The login flow above promotes a
+    // generated TOTP secret and TEST 7 writes a literal test string over it —
+    // either way the admin's authenticator app is left holding a code the
+    // server can never verify.
+    if (originalTwoFactorState && adminEntityId) {
+      await pool.query(
+        `UPDATE auth.admins
+            SET totp_secret = $2,
+                two_factor_recovery = $3,
+                pending_totp_secret = $4,
+                pending_totp_expires_at = $5,
+                failed_otp_attempts = $6,
+                otp_locked_until = $7,
+                status = $8
+          WHERE id = $1`,
+        [
+          adminEntityId,
+          originalTwoFactorState.totp_secret,
+          originalTwoFactorState.two_factor_recovery,
+          originalTwoFactorState.pending_totp_secret,
+          originalTwoFactorState.pending_totp_expires_at,
+          originalTwoFactorState.failed_otp_attempts,
+          originalTwoFactorState.otp_locked_until,
+          originalTwoFactorState.status,
+        ]
+      ).catch(() => undefined);
+
+      const restored = await pool.query(
+        `SELECT totp_secret, two_factor_recovery, pending_totp_secret,
+                failed_otp_attempts, otp_locked_until, status
+           FROM auth.admins WHERE id = $1`,
+        [adminEntityId]
+      ).catch(() => null);
+      const now = restored?.rows?.[0];
+      if (
+        now &&
+        (now.totp_secret !== originalTwoFactorState.totp_secret ||
+          now.failed_otp_attempts !== originalTwoFactorState.failed_otp_attempts)
+      ) {
+        console.error(
+          "✖ TEST CLEANUP FAILED: the fixture admin's 2FA state was NOT restored. " +
+            'Re-run scripts/break-glass-unlock.js <admin-email> --reset-2fa before using this account.'
+        );
+      }
+    }
+
+    // Revoke the sessions this run created for the fixture admin, so a test
+    // never leaves live refresh credentials behind on a real account.
+    if (adminEntityId) {
+      await pool.query(
+        `UPDATE auth.refresh_tokens
+            SET revoked = TRUE, revoked_reason = COALESCE(revoked_reason, 'TEST_CLEANUP')
+          WHERE admin_id = $1 AND revoked = FALSE AND created_at >= $2`,
+        [adminEntityId, testStartedAt]
+      ).catch(() => undefined);
+    }
+
     server.close();
   }
 }

@@ -1,6 +1,7 @@
 import { Request, Response } from 'express';
 import axios from 'axios';
 import { AppConfig } from '../config/app.config';
+import { sendInternalServerError } from '../utils/errorResponse';
 
 // ponytail: all services that have /internal/logs mounted
 const SERVICE_URLS = [
@@ -53,7 +54,7 @@ export class LogsController {
       const result = await fetchLogsFromServices({ ...req.query, category: 'system' });
       res.json({ success: true, ...result });
     } catch (err: any) {
-      res.status(500).json({ success: false, message: err?.message || 'Failed to fetch system logs' });
+      sendInternalServerError(req, res, 'Failed to fetch system logs', err, 'LOGS_FETCH_ERROR');
     }
   }
 
@@ -62,7 +63,7 @@ export class LogsController {
       const result = await fetchLogsFromServices({ ...req.query, category: 'provider' });
       res.json({ success: true, ...result });
     } catch (err: any) {
-      res.status(500).json({ success: false, message: err?.message || 'Failed to fetch provider error logs' });
+      sendInternalServerError(req, res, 'Failed to fetch provider error logs', err, 'LOGS_FETCH_ERROR');
     }
   }
 
@@ -71,7 +72,7 @@ export class LogsController {
       const result = await fetchLogsFromServices({ ...req.query, category: 'user' });
       res.json({ success: true, ...result });
     } catch (err: any) {
-      res.status(500).json({ success: false, message: err?.message || 'Failed to fetch user error logs' });
+      sendInternalServerError(req, res, 'Failed to fetch user error logs', err, 'LOGS_FETCH_ERROR');
     }
   }
 }

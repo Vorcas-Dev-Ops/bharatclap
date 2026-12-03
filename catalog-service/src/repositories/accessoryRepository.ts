@@ -73,7 +73,7 @@ export class AccessoryRepository {
 
     if (options.category) {
       values.push(options.category);
-      conditions.push(`(a.category_id::text = $${values.length} OR c.legacy_mongo_id = $${values.length})`);
+      conditions.push(`(a.category_id = public.try_uuid($${values.length}) OR c.legacy_mongo_id = $${values.length})`);
     }
 
     if (options.status) {
@@ -121,7 +121,7 @@ export class AccessoryRepository {
       `SELECT a.*, c.name AS category_name
        FROM catalog.accessories a
        LEFT JOIN catalog.categories c ON c.id = a.category_id
-       WHERE a.id::text = $1 OR a.legacy_mongo_id = $1
+       WHERE a.id = public.try_uuid($1) OR a.legacy_mongo_id = $1
        LIMIT 1`,
       [id]
     );
@@ -133,7 +133,7 @@ export class AccessoryRepository {
       `SELECT a.*, c.name AS category_name
        FROM catalog.accessories a
        LEFT JOIN catalog.categories c ON c.id = a.category_id
-       WHERE a.category_id::text = $1 OR c.legacy_mongo_id = $1
+       WHERE a.category_id = public.try_uuid($1) OR c.legacy_mongo_id = $1
        ORDER BY a.created_at DESC`,
       [categoryId]
     );
@@ -155,7 +155,7 @@ export class AccessoryRepository {
       `INSERT INTO catalog.accessories (name, description, price, category_id, image, status)
        VALUES (
          $1, $2, $3,
-         (SELECT id FROM catalog.categories WHERE id::text = $4 OR legacy_mongo_id = $4 LIMIT 1),
+         (SELECT id FROM catalog.categories WHERE id = public.try_uuid($4) OR legacy_mongo_id = $4 LIMIT 1),
          $5, $6
        ) RETURNING *`,
       [
@@ -194,11 +194,11 @@ export class AccessoryRepository {
     if (updates.category !== undefined || updates.categoryId !== undefined) {
       const catVal = updates.category ?? updates.categoryId;
       values.push(catVal);
-      setClauses.push(`category_id = (SELECT id FROM catalog.categories WHERE id::text = $${values.length} OR legacy_mongo_id = $${values.length} LIMIT 1)`);
+      setClauses.push(`category_id = (SELECT id FROM catalog.categories WHERE id = public.try_uuid($${values.length}) OR legacy_mongo_id = $${values.length} LIMIT 1)`);
     }
 
     const res = await this.pool.query(
-      `UPDATE catalog.accessories SET ${setClauses.join(', ')} WHERE id::text = $1 OR legacy_mongo_id = $1 RETURNING *`,
+      `UPDATE catalog.accessories SET ${setClauses.join(', ')} WHERE id = public.try_uuid($1) OR legacy_mongo_id = $1 RETURNING *`,
       values
     );
     return res.rows[0] ? this.findById(res.rows[0].id) : null;
@@ -206,7 +206,7 @@ export class AccessoryRepository {
 
   static async softDelete(id: string): Promise<boolean> {
     const res = await this.pool.query(
-      `UPDATE catalog.accessories SET status = 'inactive', updated_at = NOW() WHERE id::text = $1 OR legacy_mongo_id = $1`,
+      `UPDATE catalog.accessories SET status = 'inactive', updated_at = NOW() WHERE id = public.try_uuid($1) OR legacy_mongo_id = $1`,
       [id]
     );
     return (res.rowCount ?? 0) > 0;
@@ -214,7 +214,7 @@ export class AccessoryRepository {
 
   static async delete(id: string): Promise<boolean> {
     const res = await this.pool.query(
-      `DELETE FROM catalog.accessories WHERE id::text = $1 OR legacy_mongo_id = $1`,
+      `DELETE FROM catalog.accessories WHERE id = public.try_uuid($1) OR legacy_mongo_id = $1`,
       [id]
     );
     return (res.rowCount ?? 0) > 0;

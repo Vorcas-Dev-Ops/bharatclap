@@ -1,5 +1,6 @@
 import { Request, Response } from 'express';
 import { NocService } from '../services/noc.service';
+import { sendInternalServerError } from '../utils/errorResponse';
 
 export class NocController {
   static async getNocTelemetry(req: Request, res: Response): Promise<void> {
@@ -13,13 +14,7 @@ export class NocController {
         data
       });
     } catch (err: any) {
-      res.status(500).json({
-        success: false,
-        message: err?.message || 'Failed to load NOC telemetry',
-        errorCode: 'NOC_ERROR',
-        correlationId: (req as any).correlationId || `corr_${Date.now()}`,
-        timestamp: new Date().toISOString(),
-      });
+      sendInternalServerError(req, res, 'Failed to load NOC telemetry', err, 'NOC_ERROR');
     }
   }
 }

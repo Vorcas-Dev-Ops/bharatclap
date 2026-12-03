@@ -51,8 +51,8 @@ export class CouponRedemptionRepository {
     const res = await this.pool.query(
       `SELECT COUNT(*)::int AS cnt
        FROM booking.coupon_redemptions
-       WHERE (coupon_id::text = $1 OR coupon_id = (SELECT id FROM catalog.coupons WHERE id::text = $1 OR legacy_mongo_id = $1 LIMIT 1))
-         AND (user_id::text = $2 OR user_id = (SELECT id FROM auth.users WHERE id::text = $2 OR legacy_mongo_id = $2 LIMIT 1))`,
+       WHERE (coupon_id = public.try_uuid($1) OR coupon_id = (SELECT id FROM catalog.coupons WHERE id = public.try_uuid($1) OR legacy_mongo_id = $1 LIMIT 1))
+         AND (user_id = public.try_uuid($2) OR user_id = (SELECT id FROM auth.users WHERE id = public.try_uuid($2) OR legacy_mongo_id = $2 LIMIT 1))`,
       [couponId, userId]
     );
     return res.rows[0]?.cnt || 0;
@@ -62,8 +62,8 @@ export class CouponRedemptionRepository {
     const res = await this.pool.query(
       `SELECT COUNT(*)::int AS cnt
        FROM booking.coupon_redemptions
-       WHERE coupon_id::text = $1
-          OR coupon_id = (SELECT id FROM catalog.coupons WHERE id::text = $1 OR code = $1 OR legacy_mongo_id = $1 LIMIT 1)`,
+       WHERE coupon_id = public.try_uuid($1)
+          OR coupon_id = (SELECT id FROM catalog.coupons WHERE id = public.try_uuid($1) OR code = $1 OR legacy_mongo_id = $1 LIMIT 1)`,
       [couponCodeOrId]
     );
     return res.rows[0]?.cnt || 0;
@@ -79,9 +79,9 @@ export class CouponRedemptionRepository {
     const res = await this.pool.query(
       `INSERT INTO booking.coupon_redemptions (coupon_id, user_id, booking_id, discount_amount, currency)
        VALUES (
-         COALESCE((SELECT id FROM catalog.coupons WHERE id::text = $1 OR legacy_mongo_id = $1 LIMIT 1), $1::uuid),
-         COALESCE((SELECT id FROM auth.users WHERE id::text = $2 OR legacy_mongo_id = $2 LIMIT 1), $2::uuid),
-         COALESCE((SELECT id FROM booking.bookings WHERE id::text = $3 OR legacy_mongo_id = $3 OR booking_id = $3 LIMIT 1), $3::uuid),
+         COALESCE((SELECT id FROM catalog.coupons WHERE id = public.try_uuid($1) OR legacy_mongo_id = $1 LIMIT 1), $1::uuid),
+         COALESCE((SELECT id FROM auth.users WHERE id = public.try_uuid($2) OR legacy_mongo_id = $2 LIMIT 1), $2::uuid),
+         COALESCE((SELECT id FROM booking.bookings WHERE id = public.try_uuid($3) OR legacy_mongo_id = $3 OR booking_id = $3 LIMIT 1), $3::uuid),
          $4,
          $5
        ) RETURNING *`,
@@ -94,7 +94,7 @@ export class CouponRedemptionRepository {
     const res = await this.pool.query(
       `DELETE FROM booking.coupon_redemptions
        WHERE booking_id::text = $1
-          OR booking_id = (SELECT id FROM booking.bookings WHERE id::text = $1 OR legacy_mongo_id = $1 OR booking_id = $1 LIMIT 1)`,
+          OR booking_id = (SELECT id FROM booking.bookings WHERE id = public.try_uuid($1) OR legacy_mongo_id = $1 OR booking_id = $1 LIMIT 1)`,
       [bookingId]
     );
     return (res.rowCount ?? 0) > 0;

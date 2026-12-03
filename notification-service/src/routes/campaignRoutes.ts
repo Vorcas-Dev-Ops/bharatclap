@@ -21,7 +21,8 @@ import { protect, admin } from '../middleware/authMiddleware';
 const router = express.Router();
 
 // Mobile Apps Analytics & Device Registration (Customer & Partner apps)
-router.post('/track-open', trackNotificationOpen);
+// track-open records who opened a campaign, so it must be authenticated.
+router.post('/track-open', protect, trackNotificationOpen);
 router.post('/register-token', protect, registerDeviceToken);
 
 // All campaign operations are protected & admin-accessible

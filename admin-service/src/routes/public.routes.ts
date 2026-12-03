@@ -11,7 +11,7 @@ router.get('/legal/:slug', (req: Request, res: Response) => {
   const slug = req.params.slug as string;
   const docMeta: Record<string, { docId: string; version: string; title: string }> = {
     privacy: { docId: 'DOC-PRIV-2026-V2.4', version: '2.4', title: 'Privacy Policy' },
-    terms: { docId: 'DOC-[#1D2B83]-2026-V2.4', version: '2.4', title: 'Terms & Conditions' },
+    terms: { docId: 'DOC-TERMS-2026-V2.4', version: '2.4', title: 'Terms & Conditions' },
     refunds: { docId: 'DOC-RFND-2026-V2.4', version: '2.4', title: 'Refund & Cancellation Policy' },
     cookies: { docId: 'DOC-COOK-2026-V1.2', version: '1.2', title: 'Cookie Policy' },
     community: { docId: 'DOC-COMM-2026-V2.0', version: '2.0', title: 'Community Guidelines' },

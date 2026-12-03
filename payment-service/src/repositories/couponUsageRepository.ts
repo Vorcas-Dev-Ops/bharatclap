@@ -42,7 +42,7 @@ export class CouponUsageRepository {
     const offset = (page - 1) * limit;
     const res = await this.pool.query(
       `SELECT * FROM payment.coupon_usages
-       WHERE coupon_id::text = $1 OR legacy_mongo_id = $1
+       WHERE coupon_id = public.try_uuid($1) OR legacy_mongo_id = $1
        ORDER BY created_at DESC
        LIMIT $2 OFFSET $3`,
       [couponId, limit, offset]
@@ -67,7 +67,7 @@ export class CouponUsageRepository {
          TO_CHAR(created_at, 'YYYY-MM-DD') as day,
          COUNT(*)::int as count
        FROM payment.coupon_usages
-       WHERE (coupon_id::text = $1 OR legacy_mongo_id = $1)
+       WHERE (coupon_id = public.try_uuid($1) OR legacy_mongo_id = $1)
          AND created_at >= NOW() - INTERVAL '30 days'
        GROUP BY TO_CHAR(created_at, 'YYYY-MM-DD')
        ORDER BY day ASC`,
@@ -83,7 +83,7 @@ export class CouponUsageRepository {
   static async deleteCouponUsages(couponId: string): Promise<number> {
     const res = await this.pool.query(
       `DELETE FROM payment.coupon_usages
-       WHERE coupon_id::text = $1 OR legacy_mongo_id = $1`,
+       WHERE coupon_id = public.try_uuid($1) OR legacy_mongo_id = $1`,
       [couponId]
     );
     return res.rowCount || 0;

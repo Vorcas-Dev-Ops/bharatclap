@@ -1,6 +1,11 @@
 import { Request, Response } from 'express';
-import crypto from 'crypto';
+import { resolveWebhookSecret, describeWebhookSecretFailure } from '@bharatclap/shared';
 import { getDb } from '../../config/db';
+import {
+  assertHmacSignature,
+  fetchAndValidateCapturedPayment,
+  ProviderPaymentVerificationError,
+} from '../../services/providerPaymentVerification';
 
 /**
  * Authoritative Razorpay Webhook Handler for Provider Orders
@@ -11,12 +16,17 @@ import { getDb } from '../../config/db';
  * 4. Idempotent state transitions
  */
 export const handleRazorpayProviderWebhook = async (req: Request, res: Response): Promise<void> => {
-  const webhookSecret = process.env.RAZORPAY_WEBHOOK_SECRET || process.env.RAZORPAY_KEY_SECRET;
-  if (!webhookSecret) {
-    console.error('[RAZORPAY WEBHOOK] RAZORPAY_WEBHOOK_SECRET is not configured on server');
+  const secret = resolveWebhookSecret(process.env, ['RAZORPAY_WEBHOOK_SECRET']);
+  // A '<...>' placeholder is as good as unset: the literal is committed in
+  // the repo, so a signature made with it would forge webhook events.
+  if (!secret.ok) {
+    console.error(
+      `[RAZORPAY WEBHOOK] ${describeWebhookSecretFailure(secret)} - set it to the secret from the Razorpay dashboard`
+    );
     res.status(500).json({ message: 'Webhook misconfigured' });
     return;
   }
+  const webhookSecret = secret.secret as string;
 
   const signature = req.headers['x-razorpay-signature'] as string;
   if (!signature) {
@@ -24,14 +34,15 @@ export const handleRazorpayProviderWebhook = async (req: Request, res: Response)
     return;
   }
 
-  // 1. Signature Verification
-  const rawBody = (req as any).rawBody || JSON.stringify(req.body);
-  const expectedSignature = crypto
-    .createHmac('sha256', webhookSecret)
-    .update(rawBody)
-    .digest('hex');
-
-  if (signature !== expectedSignature) {
+  // 1. Signature Verification over the untouched request body.
+  const rawBody = (req as any).rawBody;
+  if (!rawBody) {
+    res.status(400).json({ message: 'Raw webhook body is required' });
+    return;
+  }
+  try {
+    assertHmacSignature(webhookSecret, rawBody, signature);
+  } catch {
     console.warn('[RAZORPAY WEBHOOK] Invalid HMAC signature received');
     res.status(400).json({ message: 'Invalid webhook signature' });
     return;
@@ -67,19 +78,19 @@ export const handleRazorpayProviderWebhook = async (req: Request, res: Response)
       return;
     }
 
-    // 3. Process Event (payment.captured / order.paid)
-    if (event === 'payment.captured' || event === 'order.paid') {
+    // 3. Only payment.captured can fulfill a starter kit. order.paid does not
+    // prove that a specific payment was captured and is intentionally ignored.
+    if (event === 'payment.captured') {
       const payment = req.body?.payload?.payment?.entity;
-      const rzpOrderId = payment?.order_id || req.body?.payload?.order?.entity?.id;
-      const rzpPaymentId = payment?.id;
+      const rzpOrderId = String(payment?.order_id || '');
+      const rzpPaymentId = String(payment?.id || '');
 
-      if (!rzpOrderId) {
+      if (!rzpOrderId || !rzpPaymentId) {
         await client.query('COMMIT');
-        res.status(200).json({ status: 'IGNORED', message: 'No Razorpay order ID in payload' });
+        res.status(200).json({ status: 'IGNORED', message: 'Captured payment identifiers are incomplete' });
         return;
       }
 
-      // Find and Lock Order FOR UPDATE
       const orderRes = await client.query(
         `SELECT * FROM provider.provider_orders
          WHERE razorpay_order_id = $1 OR (items->'razorpay_order_id')::text = $2
@@ -94,14 +105,47 @@ export const handleRazorpayProviderWebhook = async (req: Request, res: Response)
         return;
       }
 
+      const verified = await fetchAndValidateCapturedPayment(
+        rzpOrderId,
+        rzpPaymentId,
+        {
+          id: order.id,
+          providerId: String(order.provider_id),
+          razorpayOrderId: order.razorpay_order_id,
+          amount: order.total_amount,
+          currency: order.currency,
+        }
+      );
+
+      if (order.order_type !== 'starter_kit') {
+        await client.query('COMMIT');
+        res.status(200).json({ status: 'IGNORED', message: 'Captured event retained; provider verification will apply this order type' });
+        return;
+      }
+
+      if (order.razorpay_payment_id && order.razorpay_payment_id !== verified.paymentId) {
+        await client.query('ROLLBACK');
+        res.status(409).json({ message: 'Starter kit order is already bound to another payment' });
+        return;
+      }
+
+      const paymentUse = await client.query(
+        `SELECT provider_id FROM provider.provider_orders
+         WHERE status = 'paid' AND razorpay_payment_id = $1 LIMIT 1`,
+        [verified.paymentId]
+      );
+      if (paymentUse.rows[0] && paymentUse.rows[0].provider_id !== order.provider_id) {
+        await client.query('ROLLBACK');
+        res.status(409).json({ message: 'Payment is already bound to another provider order' });
+        return;
+      }
+
       if (order.status !== 'paid') {
         await client.query(
           `UPDATE provider.provider_orders
-           SET status = 'paid',
-               razorpay_payment_id = COALESCE(razorpay_payment_id, $1),
-               updated_at = NOW()
+           SET status = 'paid', razorpay_payment_id = $1, updated_at = NOW()
            WHERE id = $2`,
-          [rzpPaymentId, order.id]
+          [verified.paymentId, order.id]
         );
       }
 
@@ -133,7 +177,7 @@ export const handleRazorpayProviderWebhook = async (req: Request, res: Response)
                  onboarding_step = GREATEST(COALESCE(onboarding_step, 0), 4),
                  updated_at = NOW()
              WHERE id = $4`,
-            [rzpPaymentId, collectionId, hubSnapshot ? JSON.stringify(hubSnapshot) : null, prov.id]
+            [verified.paymentId, collectionId, hubSnapshot ? JSON.stringify(hubSnapshot) : null, prov.id]
           );
         }
       }
@@ -143,8 +187,12 @@ export const handleRazorpayProviderWebhook = async (req: Request, res: Response)
     res.status(200).json({ status: 'SUCCESS', message: 'Webhook processed successfully' });
   } catch (e: any) {
     await client.query('ROLLBACK').catch(() => {});
+    if (e instanceof ProviderPaymentVerificationError) {
+      res.status(e.statusCode).json({ success: false, code: e.code, message: e.message });
+      return;
+    }
     console.error('[RAZORPAY WEBHOOK TRANSACTION ERROR]', e.message);
-    res.status(500).json({ message: 'Webhook processing error', error: e.message });
+    res.status(500).json({ message: 'Webhook processing error' });
   } finally {
     client.release();
   }

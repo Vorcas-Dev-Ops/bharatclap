@@ -48,7 +48,7 @@ export const runDispatchReconciliation = async () => {
 
       const resolvedBookingsSet = new Set(
         bookings
-          .filter((b: any) => b.status === 'accepted' || b.status === 'in_progress' || b.status === 'completed' || b.status === 'cancelled' || b.status === 'unassigned_timeout')
+          .filter((b: any) => b.status === 'accepted' || b.status === 'in_progress' || b.status === 'completed' || b.status === 'cancelled' || b.status === 'unassigned_timeout' || b.status === 'no_availability')
           .map((b: any) => String(b._id || b.booking_id))
       );
 

@@ -1,9 +1,13 @@
 import { Request, Response } from 'express';
 import { getDb } from '../config/db';
-import { getProvidersBatch, getCatalogBatch } from '../utils/internalApi';
+import { getProvidersBatch, getCatalogBatch, getUsersBatch } from '../utils/internalApi';
 import axios from 'axios';
 
 const AUTH_SERVICE_URL = process.env.AUTH_SERVICE_URL || 'http://127.0.0.1:5001';
+const REFUND_SERVICE_URL = process.env.REFUND_SERVICE_URL || 'http://127.0.0.1:5007';
+
+// Bookings whose financial snapshot must not contribute to report totals.
+const VOID_STATUSES = ['cancelled', 'expired', 'rejected'];
 
 export const getReportsData = async (req: Request, res: Response): Promise<void> => {
   try {
@@ -61,7 +65,7 @@ export const getReportsData = async (req: Request, res: Response): Promise<void>
         ORDER BY 1, 2
       `;
 
-    const [statusRes, trendRes, subserviceRes, providerRes, peakHoursRes, userStatsRes] = await Promise.all([
+    const [statusRes, trendRes, subserviceRes, providerRes, peakHoursRes, userStatsRes, financeRes, repeatRes, topSpenderRes, laneRes] = await Promise.all([
       // 1. Summary: count + revenue by status
       db.query(`
         SELECT status, COUNT(*)::int AS count, COALESCE(SUM(payable_amount), 0)::float AS revenue
@@ -73,9 +77,9 @@ export const getReportsData = async (req: Request, res: Response): Promise<void>
       // 2. Trend: daily (<=60 days) or monthly
       db.query(trendQuery, [startDate, endDate]),
 
-      // 3. Revenue by subservice (top 10 for category breakdown)
+      // 3. Revenue + completed-booking counts by subservice (top 10 for category breakdown)
       db.query(`
-        SELECT subservice_id, COALESCE(SUM(payable_amount), 0)::float AS revenue
+        SELECT subservice_id, COALESCE(SUM(payable_amount), 0)::float AS revenue, COUNT(*)::int AS bookings
         FROM booking.bookings
         WHERE deleted_at IS NULL AND status IN ('completed', 'service_completed') AND created_at >= $1 AND created_at <= $2 AND subservice_id IS NOT NULL
         GROUP BY subservice_id
@@ -103,7 +107,78 @@ export const getReportsData = async (req: Request, res: Response): Promise<void>
       `, [startDate, endDate]),
 
       // 6. Customer stats
-      axios.get(`${AUTH_SERVICE_URL}/api/users/stats`).catch(() => ({ data: { totalCustomers: 0 } }))
+      axios.get(`${AUTH_SERVICE_URL}/api/users/stats`).catch(() => ({ data: { totalCustomers: 0 } })),
+
+      // 7. REAL recognized-revenue lanes from the applied financial snapshots
+      //    (one latest snapshot per booking) — never a percentage heuristic.
+      db.query(`
+        WITH ranked AS (
+          SELECT DISTINCT ON (s.booking_id) s.*, b.subservice_id
+          FROM booking.booking_financial_snapshots s
+          JOIN booking.bookings b ON b.id = s.booking_id
+          WHERE b.deleted_at IS NULL
+            AND NOT (b.status = ANY($3::text[]))
+            AND b.created_at >= $1 AND b.created_at <= $2
+          ORDER BY s.booking_id, s.snapshot_version DESC
+        )
+        SELECT COALESCE(SUM(platform_fee_base), 0)::float   AS platform_fee_revenue,
+               COALESCE(SUM(commission_amount), 0)::float   AS commission_revenue,
+               COALESCE(SUM(platform_fee_gst), 0)::float    AS platform_fee_gst,
+               COALESCE(SUM(commission_gst_amount), 0)::float AS commission_gst,
+               COALESCE(SUM(service_gst_amount), 0)::float  AS service_gst,
+               COALESCE(SUM(tds_amount), 0)::float          AS tds,
+               COALESCE(SUM(tcs_amount), 0)::float          AS tcs,
+               COALESCE(SUM(provider_net_amount), 0)::float AS provider_net
+        FROM ranked
+      `, [startDate, endDate, VOID_STATUSES]),
+
+      // 8. Repeat customers: >1 COMPLETED booking inside the window.
+      db.query(`
+        WITH per_user AS (
+          SELECT user_id, COUNT(*)::int AS completed
+          FROM booking.bookings
+          WHERE deleted_at IS NULL AND status IN ('completed', 'service_completed')
+            AND created_at >= $1 AND created_at <= $2
+          GROUP BY user_id
+        )
+        SELECT COUNT(*)::int AS total_customers,
+               COUNT(*) FILTER (WHERE completed >= 2)::int AS repeat_customers
+        FROM per_user
+      `, [startDate, endDate]),
+
+      // 9. Top spender by completed payable amount inside the window.
+      db.query(`
+        SELECT user_id, COALESCE(SUM(payable_amount), 0)::float AS spent
+        FROM booking.bookings
+        WHERE deleted_at IS NULL AND status IN ('completed', 'service_completed')
+          AND created_at >= $1 AND created_at <= $2
+        GROUP BY user_id
+        ORDER BY spent DESC
+        LIMIT 1
+      `, [startDate, endDate]),
+
+      // 10. REAL recognized lanes grouped by subservice (for commission/GST
+      //     per-category exports — no percentage redistribution).
+      db.query(`
+        WITH ranked AS (
+          SELECT DISTINCT ON (s.booking_id) s.booking_id, s.commission_amount, s.platform_fee_base,
+                 s.platform_fee_gst, s.commission_gst_amount, s.service_gst_amount, b.subservice_id
+          FROM booking.booking_financial_snapshots s
+          JOIN booking.bookings b ON b.id = s.booking_id
+          WHERE b.deleted_at IS NULL
+            AND NOT (b.status = ANY($3::text[]))
+            AND b.created_at >= $1 AND b.created_at <= $2
+          ORDER BY s.booking_id, s.snapshot_version DESC
+        )
+        SELECT subservice_id,
+               COALESCE(SUM(commission_amount), 0)::float  AS commission,
+               COALESCE(SUM(platform_fee_base), 0)::float  AS platform_fee,
+               COALESCE(SUM(platform_fee_gst + commission_gst_amount + service_gst_amount), 0)::float AS gst,
+               COUNT(*)::int AS bookings
+        FROM ranked
+        WHERE subservice_id IS NOT NULL
+        GROUP BY subservice_id
+      `, [startDate, endDate, VOID_STATUSES])
     ]);
 
     const statusAgg = statusRes.rows;
@@ -149,9 +224,22 @@ export const getReportsData = async (req: Request, res: Response): Promise<void>
       }
     }
 
-    const commissionEarned = totalRevenue * 0.15;
-    const providerEarnings = totalRevenue - commissionEarned;
-    const netPlatformProfit = commissionEarned * 0.8;
+    // Recognized lanes come from the applied snapshots (query 7), NOT from a
+    // percentage of gross. When snapshots are missing for the window the lanes
+    // are zero because no financial state was applied — that is real, unlike a
+    // invented 15% cut.
+    const fin = financeRes.rows[0] || {};
+    const platformFeeRevenue = Number(fin.platform_fee_revenue || 0);
+    const commissionEarned = Number(fin.commission_revenue || 0);
+    const recognizedRevenue = platformFeeRevenue + commissionEarned;
+    const providerEarnings = Number(fin.provider_net || 0);
+    const gstLanes = {
+      platformFeeGst: Number(fin.platform_fee_gst || 0),
+      commissionGst: Number(fin.commission_gst || 0),
+      serviceGst: Number(fin.service_gst || 0),
+      tds: Number(fin.tds || 0),
+      tcs: Number(fin.tcs || 0),
+    };
     const completedPct = totalBookings > 0 ? (completedCount / totalBookings) * 100 : 0;
     const cancelledPct = totalBookings > 0 ? (cancelledCount / totalBookings) * 100 : 0;
     const pendingPct = totalBookings > 0 ? (pendingCount / totalBookings) * 100 : 0;
@@ -190,16 +278,32 @@ export const getReportsData = async (req: Request, res: Response): Promise<void>
       }
     }
 
-    // ── Revenue by category ───────────────────────────────────────────────────
-    const revByCategoryMap = new Map<string, number>();
+    // ── Revenue by category (real subservice aggregation) ────────────────────
+    const revByCategoryMap = new Map<string, { value: number; bookings: number }>();
     for (const d of subserviceAgg) {
       const name = subMap.get(String(d.subservice_id)) || 'Others';
-      revByCategoryMap.set(name, (revByCategoryMap.get(name) || 0) + d.revenue);
+      const prev = revByCategoryMap.get(name) || { value: 0, bookings: 0 };
+      revByCategoryMap.set(name, { value: prev.value + d.revenue, bookings: prev.bookings + Number(d.bookings || 0) });
     }
     const revByCategory = Array.from(revByCategoryMap.entries())
-      .map(([name, value]) => ({ name, value }))
+      .map(([name, v]) => ({ name, value: v.value, bookings: v.bookings }))
       .sort((a, b) => b.value - a.value)
       .slice(0, 5);
+
+    // ── Real commission / GST lanes per category (query 10) ──────────────────
+    const laneByCategoryMap = new Map<string, { commission: number; platformFee: number; gst: number }>();
+    for (const d of laneRes.rows) {
+      const name = subMap.get(String(d.subservice_id)) || 'Others';
+      const prev = laneByCategoryMap.get(name) || { commission: 0, platformFee: 0, gst: 0 };
+      laneByCategoryMap.set(name, {
+        commission: prev.commission + Number(d.commission || 0),
+        platformFee: prev.platformFee + Number(d.platform_fee || 0),
+        gst: prev.gst + Number(d.gst || 0),
+      });
+    }
+    const commissionByCategory = Array.from(laneByCategoryMap.entries())
+      .map(([name, v]) => ({ name, value: v.commission, platformFee: v.platformFee, gst: v.gst }))
+      .sort((a, b) => b.value - a.value);
 
     // ── Provider analytics ────────────────────────────────────────────────────
     let topEarningProvider = { name: 'N/A', amount: 0 };
@@ -227,46 +331,60 @@ export const getReportsData = async (req: Request, res: Response): Promise<void>
       bookings: peakHoursMap.get(i) || 0
     }));
 
-    // ── Customer stats ────────────────────────────────────────────────────────
-    const newCustomers = userStatsRes.data?.totalCustomers || 0;
+    // ── Customer stats (real) ────────────────────────────────────────────────
+    const totalCustomers = userStatsRes.data?.totalCustomers || 0;
+    const repeatCustomers = Number(repeatRes.rows[0]?.repeat_customers || 0);
 
-    const revenueByCity = [
-      { name: 'Mumbai', value: totalRevenue * 0.35 },
-      { name: 'Delhi', value: totalRevenue * 0.25 },
-      { name: 'Bangalore', value: totalRevenue * 0.20 },
-      { name: 'Pune', value: totalRevenue * 0.12 },
-      { name: 'Others', value: totalRevenue * 0.08 }
-    ];
+    // Top spender: real completed-spend ranking, name hydrated from auth-service
+    // (best-effort — the amount stays real even if the name lookup fails).
+    let topSpender: { name: string; amount: number } = { name: 'N/A', amount: 0 };
+    const topRow = topSpenderRes.rows[0];
+    if (topRow) {
+      let name = 'Unknown';
+      try {
+        const users = await getUsersBatch([String(topRow.user_id)]);
+        const u: any = (Array.isArray(users) ? users : [])[0] || {};
+        name = u.name || u.full_name || [u.first_name, u.last_name].filter(Boolean).join(' ') || 'Unknown';
+      } catch { /* hydration failure keeps the real amount, name unknown */ }
+      topSpender = { name, amount: Number(topRow.spent || 0) };
+    }
 
-    const refundRate = 2.35;
-    const refundTrend = revenueTrend.map(d => ({ name: d.name, amount: d.revenue * (refundRate / 100) }));
-    const refundCategories = revByCategory.map(c => ({ name: c.name, value: c.value * (refundRate / 100) }));
-    const refundReasons = [
-      { name: 'Service not as described', value: 32 },
-      { name: 'Provider Cancellation', value: 25 },
-      { name: 'Customer Change of Plan', value: 20 },
-      { name: 'Scheduling Issues', value: 13 },
-      { name: 'Others', value: 10 }
-    ];
-    const commissionByCategory = revByCategory.map(c => ({ name: c.name, value: c.value * 0.15 }));
+    // ── Refunds: real summary from refund-service. When unreachable we return
+    // refund: null and the UI shows "unavailable" — never an invented rate.
+    let refundSummary: any = null;
+    try {
+      const rr = await axios.get(
+        `${REFUND_SERVICE_URL}/api/refunds/admin/finance-summary?from=${encodeURIComponent(startDate.toISOString())}&to=${encodeURIComponent(endDate.toISOString())}`,
+        {
+          headers: req.headers.authorization ? { authorization: req.headers.authorization } : {},
+          timeout: 5000,
+        }
+      );
+      refundSummary = rr.data?.data ?? rr.data ?? null;
+    } catch {
+      refundSummary = null;
+    }
 
     res.json({
+      period: { startDate, endDate, granularity: daysCount <= 60 ? 'daily' : 'monthly' },
       revenue: {
         total: totalRevenue,
+        recognizedRevenue,
+        platformFee: platformFeeRevenue,
         commission: commissionEarned,
         providerEarnings,
-        netProfit: netPlatformProfit,
         trend: revenueTrend,
         byCategory: revByCategory,
-        byCity: revenueByCity
+        gst: gstLanes
       },
       booking: {
         total: totalBookings,
+        completed: completedCount,
         completedPct,
         cancelledPct,
         pendingPct,
         trend: bookingTrendData,
-        byCategory: revByCategory.map(c => ({ name: c.name, value: Math.floor(c.value / 1000) })),
+        byCategory: revByCategory.map(c => ({ name: c.name, value: c.bookings })),
         peakHours
       },
       provider: {
@@ -276,19 +394,21 @@ export const getReportsData = async (req: Request, res: Response): Promise<void>
         inactiveCount: inactiveProviders
       },
       customer: {
-        new: newCustomers,
-        repeat: Math.floor(totalBookings * 0.4),
-        topSpender: { name: 'N/A', amount: 0 }
+        total: totalCustomers,
+        repeat: repeatCustomers,
+        topSpender
       },
-      refund: {
-        rate: refundRate,
-        totalAmount: totalRevenue * (refundRate / 100),
-        trend: refundTrend,
-        categories: refundCategories,
-        reasons: refundReasons
-      },
+      // null ⇒ refund-service unavailable; the UI must show "unavailable",
+      // never a zeroed or estimated refund figure.
+      refund: refundSummary
+        ? {
+            completed: refundSummary.completed || null,
+            pending: refundSummary.pending || null,
+          }
+        : null,
       commission: {
         total: commissionEarned,
+        platformFeeTotal: platformFeeRevenue,
         byCategory: commissionByCategory,
         topCategories: revByCategory
       }

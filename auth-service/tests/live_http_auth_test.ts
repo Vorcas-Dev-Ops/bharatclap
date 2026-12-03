@@ -1,16 +1,21 @@
 import assert from 'assert';
 import http from 'http';
 import jwt from 'jsonwebtoken';
+import bcrypt from 'bcryptjs';
 import dotenv from 'dotenv';
 dotenv.config();
 
 import app from '../src/app';
 import { getDb } from '../src/config/db';
+import { AdminRepository } from '../src/repositories/adminRepository';
 import { UserRepository } from '../src/repositories/userRepository';
 import { RefreshTokenRepository } from '../src/repositories/refreshTokenRepository';
 import { sha256 } from '../src/services/sessionService';
 
-const JWT_SECRET = process.env.JWT_SECRET || 'e54a5ea657fd1d25d021433b58a9c6e101d63feb4f6549cc9520bd3c2d815222';
+// The suite signs and verifies with the same value, so a throwaway secret is
+// enough when no environment is present. A real signing key must never be
+// committed as a fallback here.
+const JWT_SECRET = process.env.JWT_SECRET || 'auth_service_test_only_jwt_secret_not_used_for_real_traffic';
 process.env.JWT_SECRET = JWT_SECRET;
 process.env.JWT_REFRESH_SECRET = process.env.JWT_REFRESH_SECRET || JWT_SECRET;
 
@@ -27,8 +32,10 @@ async function runLiveHttpTests() {
   console.log(`[HTTP TEST] Ephemeral test server listening on ${baseUrl}`);
 
   try {
-    const adminUser = await UserRepository.findByEmail('admin@bharatclap.com');
-    assert.ok(adminUser, 'Admin user admin@bharatclap.com must exist in test database');
+    // Administrators live in auth.admins since migration 035 cut them over from
+    // auth.users, so the customer repository no longer resolves this row.
+    const adminUser = await AdminRepository.findByEmail('admin@bharatclap.com');
+    assert.ok(adminUser, 'Admin admin@bharatclap.com must exist in auth.admins');
 
     // -------------------------------------------------------------------------
     // TEST 1: CSRF Guard over HTTP
@@ -52,17 +59,17 @@ async function runLiveHttpTests() {
     // -------------------------------------------------------------------------
     console.log('[TEST 2] Testing real Set-Cookie serialization & cookie attributes...');
     // Seed an active refresh token for admin in database
-    const tokenVersion = adminUser.token_version ?? adminUser.tokenVersion ?? 0;
+    const tokenVersion = adminUser.token_version ?? 0;
     const JWT_REFRESH_SECRET = process.env.JWT_REFRESH_SECRET || JWT_SECRET;
     const initialRefreshToken = jwt.sign(
-      { id: adminUser.id, role: adminUser.role, token_version: tokenVersion, nonce: 'init_' + Date.now() },
+      { id: adminUser.id, role: 'admin', subject_type: 'admin', token_version: tokenVersion, nonce: 'init_' + Date.now() },
       JWT_REFRESH_SECRET,
       { expiresIn: '30d' }
     );
     const initialHash = sha256(initialRefreshToken);
 
     await RefreshTokenRepository.saveToken({
-      userId: adminUser.id,
+      adminId: adminUser.id,
       tokenHash: initialHash,
       deviceInfo: 'Live HTTP Test Suite',
       ipAddress: '127.0.0.1',
@@ -154,9 +161,26 @@ async function runLiveHttpTests() {
     // TEST 4: IDOR Boundary on GET /api/users/:id
     // -------------------------------------------------------------------------
     console.log('[TEST 4] Testing profile access control (IDOR protection on GET /api/users/:id)...');
-    // Real customer from DB
+    // A real customer, so the request is AUTHENTICATED. The assertion is about
+    // the IDOR boundary -- a signed-in customer must not read an admin's
+    // profile -- not about an unknown subject, which the auth middleware
+    // answers with 401 before the controller is ever reached.
+    const idorCustomerEmail = 'live_http_idor_test_user@example.com';
+    let idorCustomer = await UserRepository.findByEmail(idorCustomerEmail);
+    if (!idorCustomer) {
+      idorCustomer = await UserRepository.create({
+        name: 'Live HTTP IDOR Test User',
+        email: idorCustomerEmail,
+        phone: null,
+        password_hash: await bcrypt.hash('TestPass123!', 10),
+        role: 'customer',
+        status: 'active',
+        is_email_verified: true,
+      });
+    }
+
     const customerToken = jwt.sign(
-      { id: '5c97f9e7-3713-421e-a8a6-6692e067858f', role: 'customer', token_version: 0 },
+      { id: idorCustomer.id, role: 'customer', token_version: idorCustomer.token_version ?? 0 },
       JWT_SECRET,
       { expiresIn: '15m' }
     );

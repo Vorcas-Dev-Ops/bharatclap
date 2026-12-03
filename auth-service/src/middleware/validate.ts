@@ -26,13 +26,13 @@ export const validate = (schema: any) => {
   };
 };
 
-const NAME_REGEX = /^[A-Za-z]+(?:[ .'-][A-Za-z]+)*\.?$/;
-const EMAIL_REGEX = /^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/;
-const PASSWORD_REGEX = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[@$!%*?&#^()_\-+=])[A-Za-z\d@$!%*?&#^()_\-+=]{8,}$/;
+export const NAME_REGEX = /^[A-Za-z]+(?:[ .'-][A-Za-z]+)*\.?$/;
+export const EMAIL_REGEX = /^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/;
+export const PASSWORD_REGEX = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[@$!%*?&#^()_\-+=])[A-Za-z\d@$!%*?&#^()_\-+=]{8,}$/;
 
-const NAME_MSG = "Please enter a valid name using only letters.";
-const EMAIL_MSG = "Please enter a valid email address.";
-const PASSWORD_MSG = "Password must be at least 8 characters long and include an uppercase letter, lowercase letter, number, and special character.";
+export const NAME_MSG = "Please enter a valid name using only letters.";
+export const EMAIL_MSG = "Please enter a valid email address.";
+export const PASSWORD_MSG = "Password must be at least 8 characters long and include an uppercase letter, lowercase letter, number, and special character.";
 
 export function validatePhoneString(phone: string, isRequired = true): { valid: boolean; message: string } {
   if (!phone || !phone.trim()) {
@@ -218,4 +218,35 @@ export const resetPasswordSchema = z.object({
     message: 'Email or Phone is required',
     path: ['email']
   })
+});
+
+/**
+ * Administrator password reset is email-only: an admin account has no verified
+ * mobile number in `auth.admins`, so the mailbox is the only second channel.
+ */
+export const adminPasswordResetRequestSchema = z.object({
+  body: z.object({
+    email: z.string().trim().regex(EMAIL_REGEX, EMAIL_MSG),
+  }),
+});
+
+export const adminPasswordResetConfirmSchema = z.object({
+  body: z.object({
+    email: z.string().trim().regex(EMAIL_REGEX, EMAIL_MSG),
+    otp: z.string().trim().regex(/^\d{6}$/, 'Enter the 6-digit code from the email.'),
+    newPassword: z.string().regex(PASSWORD_REGEX, PASSWORD_MSG),
+  }),
+});
+
+/**
+ * Self-service credential change. Both new values are optional so the same form
+ * can change the email, the password, or both — but a request with neither is
+ * rejected by the controller with a 400 rather than silently doing nothing.
+ */
+export const adminCredentialsUpdateSchema = z.object({
+  body: z.object({
+    currentPassword: z.string().min(1, 'Current password is required.'),
+    newEmail: z.string().trim().regex(EMAIL_REGEX, EMAIL_MSG).optional().or(z.literal('')),
+    newPassword: z.string().regex(PASSWORD_REGEX, PASSWORD_MSG).optional().or(z.literal('')),
+  }),
 });

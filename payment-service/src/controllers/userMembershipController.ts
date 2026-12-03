@@ -21,7 +21,8 @@ export const getActiveUserMembership = async (req: Request, res: Response): Prom
 
     res.json(activeMembership);
   } catch (error: any) {
-    res.status(500).json({ message: error.message });
+    console.error('[MEMBERSHIP_SERVICE] request failed:', error);
+    res.status(500).json({ message: 'Internal Server Error' });
   }
 };
 
@@ -42,7 +43,8 @@ export const getUserMembershipsByPlan = async (req: Request, res: Response): Pro
 
     res.json({ data: records, total, page, limit, pages: Math.ceil(total / limit) });
   } catch (error: any) {
-    res.status(500).json({ message: error.message });
+    console.error('[MEMBERSHIP_SERVICE] request failed:', error);
+    res.status(500).json({ message: 'Internal Server Error' });
   }
 };
 
@@ -54,7 +56,8 @@ export const getUserMembershipsStats = async (req: Request, res: Response): Prom
     const { activeMembers, paidMemberships } = await MembershipRepository.getMembershipStats();
     res.json({ activeMembers, paidMemberships });
   } catch (error: any) {
-    res.status(500).json({ message: error.message });
+    console.error('[MEMBERSHIP_SERVICE] request failed:', error);
+    res.status(500).json({ message: 'Internal Server Error' });
   }
 };
 
@@ -86,7 +89,8 @@ export const purchaseMembership = async (req: Request, res: Response): Promise<v
 
     res.status(201).json({ success: true, data: membership });
   } catch (error: any) {
-    res.status(500).json({ message: error.message });
+    console.error('[MEMBERSHIP_SERVICE] request failed:', error);
+    res.status(500).json({ message: 'Internal Server Error' });
   }
 };
 
@@ -118,7 +122,8 @@ export const renewMembership = async (req: Request, res: Response): Promise<void
 
     res.status(200).json({ success: true, data: membership });
   } catch (error: any) {
-    res.status(500).json({ message: error.message });
+    console.error('[MEMBERSHIP_SERVICE] request failed:', error);
+    res.status(500).json({ message: 'Internal Server Error' });
   }
 };
 
@@ -155,6 +160,7 @@ export const checkMembershipExpirations = async (req: Request, res: Response): P
       expiringSoonCount: expiringSoon.length,
     });
   } catch (error: any) {
-    res.status(500).json({ message: error.message });
+    console.error('[MEMBERSHIP_SERVICE] request failed:', error);
+    res.status(500).json({ message: 'Internal Server Error' });
   }
 };

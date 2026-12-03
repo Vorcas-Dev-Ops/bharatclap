@@ -25,7 +25,7 @@ export class PaymentCollectionAuditRepository {
         `INSERT INTO booking.payment_collection_audits (
            booking_id, action, old_status, new_status, performed_by, details, created_at
          ) VALUES (
-           COALESCE((SELECT id FROM booking.bookings WHERE id::text = $1 OR legacy_mongo_id = $1 OR booking_id = $1 LIMIT 1), $1::uuid),
+           COALESCE((SELECT id FROM booking.bookings WHERE id = public.try_uuid($1) OR legacy_mongo_id = $1 OR booking_id = $1 LIMIT 1), $1::uuid),
            $2, $3, $4, $5, $6, $7
          )`,
         [
@@ -47,7 +47,7 @@ export class PaymentCollectionAuditRepository {
     const res = await this.pool.query(
       `SELECT * FROM booking.payment_collection_audits
        WHERE booking_id::text = $1
-          OR booking_id = (SELECT id FROM booking.bookings WHERE id::text = $1 OR legacy_mongo_id = $1 OR booking_id = $1 LIMIT 1)
+          OR booking_id = (SELECT id FROM booking.bookings WHERE id = public.try_uuid($1) OR legacy_mongo_id = $1 OR booking_id = $1 LIMIT 1)
        ORDER BY created_at ASC`,
       [bookingId]
     );

@@ -16,7 +16,7 @@ export const logBookingActivity = async (
     await db.query(
       `INSERT INTO booking.booking_activities (booking_id, action, actor, details)
        VALUES (
-         (SELECT id FROM booking.bookings WHERE id::text = $1 OR legacy_mongo_id = $1 OR booking_id = $1 LIMIT 1),
+         (SELECT id FROM booking.bookings WHERE id = public.try_uuid($1) OR legacy_mongo_id = $1 OR booking_id = $1 LIMIT 1),
          $2, $3, $4
        )`,
       [String(bookingId), action, actor, JSON.stringify(detailsObj)]

@@ -34,16 +34,16 @@ export const globalErrorHandler = (
     return;
   }
 
-  // Mongoose Version Conflict Error
-  if (err?.name === 'VersionError' || err?.message?.includes('version')) {
-    sendError(res, 409, 'Document version conflict. Please retry.', ErrorCodes.VERSION_CONFLICT);
+  // PostgreSQL unique violation (replaces MongoDB E11000)
+  if (err?.code === '23505') {
+    const field = err?.constraint || String(err?.detail || '').replace(/^Key \((.*?)\).*$/, '$1') || 'resource';
+    sendError(res, 409, `Duplicate entry detected for ${field}`, ErrorCodes.DUPLICATE_REQUEST);
     return;
   }
 
-  // Mongoose Duplicate Key Error
-  if (err?.code === 11000) {
-    const field = Object.keys(err.keyValue || {})[0] || 'resource';
-    sendError(res, 409, `Duplicate entry detected for ${field}`, ErrorCodes.DUPLICATE_REQUEST);
+  // PostgreSQL serialization failure / deadlock detected — safe to retry
+  if (err?.code === '40001' || err?.code === '40P01') {
+    sendError(res, 409, 'Concurrent update conflict. Please retry.', ErrorCodes.VERSION_CONFLICT);
     return;
   }
 
@@ -56,7 +56,7 @@ export const globalErrorHandler = (
     }
   });
 
-  // Persist to system_logs collection (fire-and-forget)
+  // Persist to logs.system_logs (fire-and-forget, PostgreSQL)
   writeLog('error', inferCategory(req.originalUrl), err?.message || 'Unhandled error', {
     error_code: 'UNHANDLED_ERROR',
     stack: err?.stack,

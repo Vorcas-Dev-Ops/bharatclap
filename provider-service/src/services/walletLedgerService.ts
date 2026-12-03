@@ -1,4 +1,5 @@
 import { Money } from '@bharatclap/shared';
+import type { PoolClient } from 'pg';
 import { getDb } from '../config/db';
 import { ProviderRepository } from '../repositories/providerRepository';
 import { WalletRepository } from '../repositories/walletRepository';
@@ -51,6 +52,8 @@ export interface RecordWalletOptions {
   correlationId?: string;
   skipSocket?: boolean;
   metadata?: Record<string, any>;
+  /** Use an existing transaction for atomic multi-ledger operations. */
+  client?: PoolClient;
 }
 
 /**
@@ -76,13 +79,14 @@ export const recordWalletChangeAndAudit = async (options: RecordWalletOptions) =
     paymentId,
     correlationId,
     skipSocket,
+    client,
   } = options;
 
   // ponytail: Redis lock removed — FOR UPDATE row lock in walletRepository.recordTransaction
   // is the authoritative serialization mechanism. Redis was fail-open (Defect B).
 
   {
-    const db = getDb();
+    const db = client || getDb();
 
     // Resolve reference_type: explicit > inferred from context
     const resolvedRefType = explicitRefType
@@ -98,8 +102,11 @@ export const recordWalletChangeAndAudit = async (options: RecordWalletOptions) =
     );
 
     if (existingTxRes.rows.length > 0) {
+      if (String(existingTxRes.rows[0].provider_id) !== String(providerId)) {
+        throw new Error(`Wallet reference is already bound to another provider: ${referenceId}`);
+      }
       walletMetrics.incIdempotencyHits();
-      const existingProvider = await ProviderRepository.findById(providerId);
+      const existingProvider = await ProviderRepository.findById(providerId, client);
       return {
         success: true,
         alreadyProcessed: true,
@@ -110,27 +117,73 @@ export const recordWalletChangeAndAudit = async (options: RecordWalletOptions) =
       };
     }
 
-    const provider = await ProviderRepository.findById(providerId);
+    const provider = await ProviderRepository.findById(providerId, client);
     if (!provider) {
       throw new Error(`Provider not found for wallet update: ${providerId}`);
     }
 
     const previousBalance = provider.wallet_balance;
 
-    // 2. Perform ACID transaction with hash chaining and monotonic fencing
-    const { transaction, newBalance } = await WalletRepository.recordTransaction({
-      providerId: provider.id,
-      amount,
-      type,
-      referenceType: resolvedRefType,
-      referenceId,
-      description: `${reason}${remarks ? ': ' + remarks : ''}`,
-      action,
-      actorType,
-      actorId: actorId || (adminUser?._id ? String(adminUser._id) : undefined),
-      correlationId,
-      metadata: { remarks, adminUser, source, ...options.metadata }
-    });
+    // 2. Perform ACID transaction with hash chaining and monotonic fencing.
+    // A concurrent replay can pass the read above before either transaction
+    // inserts; the unique reference index is the final exactly-once backstop.
+    let newBalance: number;
+    if (client) {
+      await client.query('SAVEPOINT wallet_record');
+    }
+    try {
+      const recorded = await WalletRepository.recordTransaction({
+        providerId: provider.id,
+        amount,
+        type,
+        referenceType: resolvedRefType,
+        referenceId,
+        description: `${reason}${remarks ? ': ' + remarks : ''}`,
+        action,
+        actorType,
+        actorId: actorId || (adminUser?._id ? String(adminUser._id) : undefined),
+        correlationId,
+        metadata: { remarks, adminUser, source, ...options.metadata },
+        client,
+      });
+      newBalance = recorded.newBalance;
+      if (client) {
+        await client.query('RELEASE SAVEPOINT wallet_record');
+      }
+    } catch (error: any) {
+      if (error?.code !== '23505' || error?.constraint !== 'ux_wallet_tx_ref') {
+        throw error;
+      }
+    
+      if (client) {
+        await client.query('ROLLBACK TO SAVEPOINT wallet_record');
+        await client.query('RELEASE SAVEPOINT wallet_record');
+      }
+      const replayRes = await db.query(
+        `SELECT * FROM provider.wallet_transactions
+         WHERE reference_type = $1 AND reference_id = $2 AND status = 'success'
+         LIMIT 1`,
+        [resolvedRefType, referenceId]
+      );
+      const replay = replayRes.rows[0];
+      if (!replay || String(replay.provider_id) !== String(providerId)) {
+        throw error;
+      }
+    
+      walletMetrics.incIdempotencyHits();
+      return {
+        success: true,
+        alreadyProcessed: true,
+        provider: { ...provider, wallet_balance: Number(replay.balance_after) },
+        balanceAfter: Number(replay.balance_after),
+        newBalance: Number(replay.balance_after),
+        summary: getWalletSummary({
+          wallet_balance: Number(replay.balance_after),
+          reserved_balance: provider.reserved_balance,
+          credit_limit: provider.credit_limit,
+        }),
+      };
+    }
 
     const isCredit = ['recharge', 'refund', 'credit', 'initial_credit', 'release'].includes(type);
 

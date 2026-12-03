@@ -46,7 +46,10 @@ describe('Authentication & Authorization Guards', () => {
       expect(next).not.toHaveBeenCalled();
     });
 
-    it('should assign support_admin as default fallback role for unassigned admin users', () => {
+    it('should deny an admin user with no assigned sub-role (no implicit fallback role)', () => {
+      // Previously an unassigned admin was silently treated as support_admin.
+      // Authorization is now scoped by the ASSIGNED admin_role only, so an
+      // admin with no sub-role is denied outright (F2).
       const req: AuthRequest = {
         user: { _id: 'admin_2', role: 'admin' }
       } as any;
@@ -59,7 +62,6 @@ describe('Authentication & Authorization Guards', () => {
       const middleware = checkPermission('bookings', 'update');
       middleware(req, res, next);
 
-      // support_admin has view-only for bookings, update must be denied
       expect(res.status).toHaveBeenCalledWith(403);
       expect(next).not.toHaveBeenCalled();
     });

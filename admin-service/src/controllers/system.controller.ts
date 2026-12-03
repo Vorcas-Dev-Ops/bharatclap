@@ -1,5 +1,6 @@
 import { Request, Response } from 'express';
 import { SystemService } from '../services/system.service';
+import { sendInternalServerError } from '../utils/errorResponse';
 
 export class SystemController {
   static async getSystemOverview(req: Request, res: Response): Promise<void> {
@@ -13,13 +14,7 @@ export class SystemController {
         data
       });
     } catch (err: any) {
-      res.status(500).json({
-        success: false,
-        message: err?.message || 'Failed to load system overview',
-        errorCode: 'SYSTEM_ERROR',
-        correlationId: (req as any).correlationId,
-        timestamp: new Date().toISOString(),
-      });
+      sendInternalServerError(req, res, 'Failed to load system overview', err, 'SYSTEM_ERROR');
     }
   }
 }

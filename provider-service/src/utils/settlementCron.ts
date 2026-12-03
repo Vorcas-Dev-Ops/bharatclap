@@ -1,6 +1,7 @@
 import { getDb } from '../config/db';
 import { batchProcessSettlements, reconcileStuckPayouts, MAX_PAYOUT_ATTEMPTS } from '../services/batchSettlementProcessor';
 import { sendAdminNotification } from './internalApi';
+import { runCodEnforcementSweep } from './codEnforcement';
 
 export const startSettlementCron = async () => {
   const envHours = process.env.SETTLEMENT_CRON_INTERVAL_HOURS;
@@ -14,14 +15,12 @@ export const startSettlementCron = async () => {
       const now = new Date();
       const pool = getDb();
 
-      // Fetch dynamic settlement hold and COD remit thresholds from dispatch_settings
+      // Fetch dynamic settlement hold threshold from dispatch_settings
       let holdDays = 3;
-      let codRemitDays = 3;
       try {
         const cfgRes = await pool.query('SELECT settings FROM provider.dispatch_settings LIMIT 1');
         const cfg = cfgRes.rows[0]?.settings || {};
         if (typeof cfg.settlementHoldDays === 'number') holdDays = cfg.settlementHoldDays;
-        if (typeof cfg.codRemitDays === 'number') codRemitDays = cfg.codRemitDays;
       } catch (_) {}
 
       // 1. Promote 'pending_hold' settlements whose hold has ended
@@ -62,22 +61,10 @@ export const startSettlementCron = async () => {
         console.log(`[SETTLEMENT-CRON] Reconciled ${recRes.reconciledCount} / ${recRes.totalStuck} stuck payouts directly with RazorpayX.`);
       }
 
-      // 4. COD Overdue Escalation: Check for 'cod_pending' overdue settlements
-      const overdueCodRes = await pool.query(
-        `SELECT DISTINCT provider_id FROM provider.provider_settlements
-         WHERE status = 'cod_pending' AND created_at <= $1::timestamptz - ($2 || ' days')::interval`,
-        [now, codRemitDays]
-      );
-
-      if (overdueCodRes.rows.length > 0) {
-        const overdueProviderIds = overdueCodRes.rows.map(r => r.provider_id);
-        await pool.query(
-          `UPDATE provider.providers
-           SET is_dispatch_blocked_by_cod = TRUE, updated_at = NOW()
-           WHERE id = ANY($1)`,
-          [overdueProviderIds]
-        );
-        console.warn(`[SETTLEMENT-CRON] Blocked ${overdueProviderIds.length} provider(s) due to overdue COD dues.`);
+      // 4. COD Dues Enforcement: warn -> suspend (1 day overdue / >6 orders) -> re-warn -> reinstate
+      const codRes = await runCodEnforcementSweep(pool);
+      if (codRes.suspended > 0) {
+        console.warn(`[SETTLEMENT-CRON] Suspended ${codRes.suspended} provider(s) for overdue/un-deposited COD dues (evaluated ${codRes.evaluated}).`);
       }
 
       // 5. Send admin notification if any settlements were held or failed

@@ -96,7 +96,7 @@ export class RefreshTokenRepository {
 
   static async revokeAllForUser(userId: string): Promise<number> {
     const res = await this.pool.query(
-      `UPDATE auth.refresh_tokens SET revoked = TRUE, updated_at = NOW() WHERE user_id::text = $1 AND revoked = FALSE`,
+      `UPDATE auth.refresh_tokens SET revoked = TRUE, updated_at = NOW() WHERE user_id = public.try_uuid($1) AND revoked = FALSE`,
       [userId]
     );
     return res.rowCount ?? 0;
@@ -118,7 +118,7 @@ export class RefreshTokenRepository {
   static async getActiveSessions(userId: string): Promise<RefreshTokenRecord[]> {
     const res = await this.pool.query(
       `SELECT * FROM auth.refresh_tokens
-       WHERE user_id::text = $1
+       WHERE user_id = public.try_uuid($1)
          AND revoked = FALSE
          AND expires_at > NOW()
        ORDER BY updated_at DESC`,
@@ -129,7 +129,7 @@ export class RefreshTokenRepository {
 
   static async deleteSessionById(sessionId: string, userId: string): Promise<boolean> {
     const res = await this.pool.query(
-      `DELETE FROM auth.refresh_tokens WHERE (id::text = $1 OR legacy_mongo_id = $1) AND user_id::text = $2`,
+      `DELETE FROM auth.refresh_tokens WHERE (id = public.try_uuid($1) OR legacy_mongo_id = $1) AND user_id = public.try_uuid($2)`,
       [sessionId, userId]
     );
     return (res.rowCount ?? 0) > 0;
@@ -137,7 +137,7 @@ export class RefreshTokenRepository {
 
   static async deleteAllForUser(userId: string): Promise<number> {
     const res = await this.pool.query(
-      `DELETE FROM auth.refresh_tokens WHERE user_id::text = $1`,
+      `DELETE FROM auth.refresh_tokens WHERE user_id = public.try_uuid($1)`,
       [userId]
     );
     return res.rowCount ?? 0;

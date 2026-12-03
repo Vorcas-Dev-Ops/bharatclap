@@ -1,4 +1,4 @@
-import { SystemLog } from '../models/SystemLog';
+import { insertSystemLog } from '../db/systemLogStore';
 
 const serviceName = process.env.SERVICE_NAME || 'unknown-service';
 
@@ -15,17 +15,18 @@ interface LogOpts {
 }
 
 /**
- * Fire-and-forget log writer. Never blocks the request, never throws.
+ * Fire-and-forget log writer backed by PostgreSQL (logs.system_logs).
+ * Never blocks the request, never throws.
  */
 function writeLog(level: LogLevel, category: LogCategory, message: string, opts?: LogOpts): void {
   // ponytail: fire-and-forget — log loss on crash is acceptable, no await
-  SystemLog.create({
+  void insertSystemLog({
     level,
     category,
     service: serviceName,
     message,
     ...opts,
-  }).catch(() => {});
+  });
 }
 
 /** System-level events: service start/stop, cron, DB, internal API errors */

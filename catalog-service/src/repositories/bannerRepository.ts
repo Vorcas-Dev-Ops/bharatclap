@@ -229,7 +229,7 @@ export class BannerRepository {
   static async findById(id: string): Promise<BannerEntity | null> {
     if (!id) return null;
     const res = await this.pool.query(
-      `SELECT * FROM catalog.banners WHERE id::text = $1 OR legacy_mongo_id = $1 LIMIT 1`,
+      `SELECT * FROM catalog.banners WHERE id = public.try_uuid($1) OR legacy_mongo_id = $1 LIMIT 1`,
       [id]
     );
     return res.rows[0] ? mapBannerRow(res.rows[0]) : null;
@@ -349,7 +349,7 @@ export class BannerRepository {
     }
 
     const res = await this.pool.query(
-      `UPDATE catalog.banners SET ${setClauses.join(', ')} WHERE id::text = $1 OR legacy_mongo_id = $1 RETURNING *`,
+      `UPDATE catalog.banners SET ${setClauses.join(', ')} WHERE id = public.try_uuid($1) OR legacy_mongo_id = $1 RETURNING *`,
       values
     );
     return res.rows[0] ? mapBannerRow(res.rows[0]) : null;
@@ -362,7 +362,7 @@ export class BannerRepository {
       await client.query('BEGIN');
       for (const item of items) {
         await client.query(
-          `UPDATE catalog.banners SET position = $1, updated_at = NOW() WHERE id::text = $2`,
+          `UPDATE catalog.banners SET position = $1, updated_at = NOW() WHERE id = public.try_uuid($2)`,
           [item.position, String(item.id)]
         );
       }
@@ -378,7 +378,7 @@ export class BannerRepository {
 
   static async softDelete(id: string): Promise<boolean> {
     const res = await this.pool.query(
-      `UPDATE catalog.banners SET status = 'inactive', updated_at = NOW() WHERE id::text = $1 OR legacy_mongo_id = $1`,
+      `UPDATE catalog.banners SET status = 'inactive', updated_at = NOW() WHERE id = public.try_uuid($1) OR legacy_mongo_id = $1`,
       [id]
     );
     return (res.rowCount ?? 0) > 0;
@@ -386,7 +386,7 @@ export class BannerRepository {
 
   static async delete(id: string): Promise<boolean> {
     const res = await this.pool.query(
-      `DELETE FROM catalog.banners WHERE id::text = $1 OR legacy_mongo_id = $1`,
+      `DELETE FROM catalog.banners WHERE id = public.try_uuid($1) OR legacy_mongo_id = $1`,
       [id]
     );
     return (res.rowCount ?? 0) > 0;

@@ -2,7 +2,7 @@ import { Request, Response, NextFunction } from 'express';
 import crypto from 'crypto';
 import axios from 'axios';
 import { getDb } from '../config/db';
-import { sendSuccess, sendError, ErrorCodes, logger, config, getInternalServiceKey } from '@bharatclap/shared';
+import { sendSuccess, sendError, ErrorCodes, logger, getInternalServiceKey, postRefundIssued, resolveWebhookSecret, describeWebhookSecretFailure } from '@bharatclap/shared';
 
 const paymentServiceUrl = process.env.PAYMENT_SERVICE_URL || 'http://127.0.0.1:5005';
 const bookingServiceUrl = process.env.BOOKING_SERVICE_URL || 'http://127.0.0.1:5004';
@@ -11,14 +11,20 @@ const internalKey = getInternalServiceKey();
 
 export const handleRazorpayRefundWebhook = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
-    const webhookSecret = process.env.RAZORPAY_WEBHOOK_SECRET || config.razorpay.webhookSecret;
+    // One shared resolver: a missing secret and a '<...>' placeholder both fail
+    // closed. A committed placeholder would let anybody forge a refund webhook.
+    const secret = resolveWebhookSecret(process.env, ['RAZORPAY_WEBHOOK_SECRET']);
     const signature = req.headers['x-razorpay-signature'] as string;
 
-    if (!webhookSecret) {
-      logger.error('RAZORPAY_WEBHOOK_SECRET is not configured on refund service');
+    if (!secret.ok) {
+      logger.error(
+        `RAZORPAY_WEBHOOK_SECRET is unusable on refund service: ${describeWebhookSecretFailure(secret)}`,
+        { action: 'WEBHOOK_MISCONFIGURED' }
+      );
       sendError(res, 500, 'Webhook processing misconfigured', ErrorCodes.INTERNAL_ERROR);
       return;
     }
+    const webhookSecret = secret.secret as string;
 
     if (!signature) {
       logger.warn('Refund webhook received without signature header', { action: 'WEBHOOK_SIGNATURE_MISSING' });
@@ -102,6 +108,28 @@ export const handleRazorpayRefundWebhook = async (req: Request, res: Response, n
                 event
               ]
             );
+
+            // Accounting: money left the platform back to the customer. Guarded
+            // by a savepoint so a ledger problem can never lose the refund
+            // state transition; the entry is idempotent on the refund id.
+            await client.query('SAVEPOINT refund_journal');
+            try {
+              await postRefundIssued({
+                client,
+                refundId: String(refund.id),
+                bookingId: refund.booking_id ? String(refund.booking_id) : null,
+                amount: Number(refund.refund_amount) || 0,
+                sourceService: 'refund-service',
+              });
+              await client.query('RELEASE SAVEPOINT refund_journal');
+            } catch (journalErr: any) {
+              await client.query('ROLLBACK TO SAVEPOINT refund_journal');
+              logger.error('Failed posting refund journal entry', journalErr, {
+                service: 'refund-service',
+                action: 'REFUND_JOURNAL_FAILED',
+                metadata: { refundId: refund.id },
+              });
+            }
           }
 
           await client.query('COMMIT');

@@ -9,6 +9,8 @@ export interface LifecycleOptions {
   socketIO?: any;
   queues?: any[];
   intervals?: (NodeJS.Timeout | null)[];
+  /** Arbitrary stop hooks (e.g. workers that own timeouts beyond their interval handle) */
+  extraStops?: (Array<(() => void) | undefined | null>);
   maxRetries?: number;
 }
 
@@ -24,6 +26,7 @@ export function setupLifecycle(options: LifecycleOptions) {
     socketIO,
     queues = [],
     intervals = [],
+    extraStops = [],
     maxRetries = 5,
   } = options;
 
@@ -69,6 +72,9 @@ export function setupLifecycle(options: LifecycleOptions) {
       console.log(`[${serviceName}] Shutdown initiated (signal: ${signal})`);
 
       intervals.forEach((timer) => timer && clearInterval(timer));
+      extraStops.forEach((stop) => {
+        try { if (typeof stop === 'function') stop(); } catch {}
+      });
 
       if (typeof (server as any).closeIdleConnections === 'function') {
         (server as any).closeIdleConnections();

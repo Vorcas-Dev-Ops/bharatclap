@@ -39,14 +39,28 @@ app.use((req, res, next) => {
   res.json = function (body) {
     if (res.statusCode === 500) {
       console.error('[500 ERROR INTERCEPTOR]', body);
-      return originalJson.call(this, { message: 'Internal Server Error' });
+      // Never leak internal error details to clients in production.
+      // Outside production, surface the real message so failures are diagnosable
+      // instead of every 500 collapsing to a useless "Internal Server Error".
+      if (process.env.NODE_ENV === 'production') {
+        return originalJson.call(this, { message: 'Internal Server Error' });
+      }
+      return originalJson.call(this, { message: (body as any)?.message || 'Internal Server Error' });
     }
     return originalJson.call(this, body);
   };
   next();
 });
 
-app.use(express.json({ limit: "50mb" }));
+app.use(express.json({
+  limit: "50mb",
+  // Razorpay webhook signatures are HMACs over the RAW request body.
+  // Re-serializing req.body (key order/whitespace drift) breaks verification,
+  // so stash the untouched buffer for the webhook controllers.
+  verify: (req: any, _res, buf: Buffer) => {
+    if (buf && buf.length) req.rawBody = buf.toString("utf8");
+  },
+}));
 app.use(express.urlencoded({ limit: "50mb", extended: true }));
 app.use(cookieParser());
 

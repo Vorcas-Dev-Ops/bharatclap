@@ -1,8 +1,9 @@
 import express from 'express';
-import { processPayment, getPaymentByBooking, getAllPayments, getMyPayments, createRazorpayOrder, verifyRazorpayPayment, linkBookingToPayment, getPaymentForVerification, handleRazorpayWebhook, retryPaymentLinkAdmin, createCollectionLink, getAuthoritativeRevenueMetrics } from '../controllers/paymentController';
+import { processPayment, getPaymentByBooking, getAllPayments, getMyPayments, createRazorpayOrder, verifyRazorpayPayment, linkBookingToPayment, getPaymentForVerification, getPaymentByBookingInternal, handleRazorpayWebhook, retryPaymentLinkAdmin, createCollectionLink, getAuthoritativeRevenueMetrics, getPaymentStats } from '../controllers/paymentController';
 import { runDailyReconciliation, runMonthlyClosing, getCodOverview, getFinanceExceptions } from '../controllers/financeReconciliationController';
+import { getFinanceCollections, getFinanceCaptureState } from '../controllers/financeCollectionsController';
 import { protect, admin, checkPermission, internalAuth } from '../middleware/authMiddleware';
-import { validate, createRazorpayOrderSchema, verifyRazorpayPaymentSchema, processPaymentSchema } from '../middleware/validate';
+import { validate, createRazorpayOrderSchema, verifyRazorpayPaymentSchema } from '../middleware/validate';
 
 import {
   generateBookingQr,
@@ -12,6 +13,7 @@ import {
   initiateCashFallback,
   customerConfirmCash,
   providerConfirmCash,
+  getActiveCollection,
   getProviderPendingRemittances,
   submitCashRemittance,
   getProviderCollectionHistory,
@@ -34,19 +36,29 @@ import {
 const router = express.Router();
 
 // Authoritative Revenue Metrics Route
-router.get('/admin/revenue-metrics', protect, admin, getAuthoritativeRevenueMetrics);
+router.get('/admin/revenue-metrics', protect, admin, checkPermission('payments', 'view'), getAuthoritativeRevenueMetrics);
+
+// Finance & Revenue read surface (Phase 1): date-scoped captured collections +
+// gateway-fee expense, gated by its own granular finance read key.
+router.get('/admin/finance-collections', protect, admin, checkPermission('finance', 'revenue_view'), getFinanceCollections);
+// Per-booking capture state, batched — merged by the admin BFF (never a
+// booking-service join to payment.*).
+router.get('/admin/finance-capture-state', protect, admin, checkPermission('finance', 'transactions_view'), getFinanceCaptureState);
+
+// Aggregate dashboard stats (whole dataset)
+router.get('/admin/stats', protect, admin, checkPermission('payments', 'view'), getPaymentStats);
 
 // Dynamic Amount-Specific Razorpay UPI QR Routes
 router.post('/razorpay-qr/create', protect, createRazorpayBookingQr);
 router.get('/razorpay-qr/status/:bookingId', protect, getRazorpayQrStatus);
 router.post('/razorpay-qr/webhook', handleRazorpayQrWebhook);
-router.get('/admin/payments/razorpay-qr/reconciliation', protect, admin, getAdminQrReconciliation);
+router.get('/admin/payments/razorpay-qr/reconciliation', protect, admin, checkPermission('payments', 'view'), getAdminQrReconciliation);
 
 // Provider Collection & UPI QR Routes
 router.post('/provider-collection/qr', protect, generateBookingQr);
 router.post('/provider-collection/customer-confirm', protect, customerConfirmUpi);
 router.post('/provider-collection/provider-confirm', protect, providerConfirmUpi);
-router.post('/provider-collection/verify', protect, admin, verifyCollection);
+router.post('/provider-collection/verify', protect, admin, checkPermission('payments', 'update'), verifyCollection);
 
 // Emergency Cash Fallback Routes
 router.post('/provider-collection/cash', protect, initiateCashFallback);
@@ -54,14 +66,17 @@ router.post('/provider-collection/cash/customer-confirm', protect, customerConfi
 router.post('/provider-collection/cash/provider-confirm', protect, providerConfirmCash);
 router.get('/provider-collection/cash/pending-remittance', protect, getProviderPendingRemittances);
 router.post('/provider-collection/cash/remit', protect, submitCashRemittance);
+// The dual-confirmation flow is unreachable unless a party can discover the
+// collection that is still waiting on them.
+router.get('/provider-collection/active', protect, getActiveCollection);
 router.get('/provider-collection/history', protect, getProviderCollectionHistory);
 router.post('/provider-collection/dispute', protect, raisePaymentDispute);
 
 // Admin Collection & Finance Dashboard Routes
-router.get('/admin/provider-collections', protect, admin, getAdminProviderCollections);
-router.get('/admin/dashboard-metrics', protect, admin, getAdminCollectionMetrics);
-router.post('/admin/cash-remittance/reconcile', protect, admin, reconcileCashRemittance);
-router.post('/admin/disputes/:id/resolve', protect, admin, resolvePaymentDispute);
+router.get('/admin/provider-collections', protect, admin, checkPermission('payments', 'view'), getAdminProviderCollections);
+router.get('/admin/dashboard-metrics', protect, admin, checkPermission('payments', 'view'), getAdminCollectionMetrics);
+router.post('/admin/cash-remittance/reconcile', protect, admin, checkPermission('payments', 'update'), reconcileCashRemittance);
+router.post('/admin/disputes/:id/resolve', protect, admin, checkPermission('payments', 'update'), resolvePaymentDispute);
 
 router.get('/my', protect, getMyPayments);
 
@@ -71,22 +86,27 @@ router.post('/verify', protect, validate(verifyRazorpayPaymentSchema), verifyRaz
 router.post('/webhook', handleRazorpayWebhook);
 
 // Reconciliation & Finance Dashboard routes
-router.get('/reconciliation/daily', protect, admin, runDailyReconciliation);
-router.post('/reconciliation/monthly-closing', protect, admin, runMonthlyClosing);
-router.get('/cod/overview', protect, admin, getCodOverview);
-router.get('/exceptions', protect, admin, getFinanceExceptions);
+router.get('/reconciliation/daily', protect, admin, checkPermission('payments', 'view'), runDailyReconciliation);
+router.post('/reconciliation/monthly-closing', protect, admin, checkPermission('payments', 'update'), runMonthlyClosing);
+router.get('/cod/overview', protect, admin, checkPermission('payments', 'view'), getCodOverview);
+router.get('/exceptions', protect, admin, checkPermission('payments', 'view'), getFinanceExceptions);
 
 // Admin routes
-router.post('/:id/retry-link', protect, admin, retryPaymentLinkAdmin);
+router.post('/:id/retry-link', protect, admin, checkPermission('payments', 'update'), retryPaymentLinkAdmin);
 
 // Internal routes
 router.post('/internal/link', internalAuth, linkBookingToPayment);
 router.get('/internal/verify/:id', internalAuth, getPaymentForVerification);
+// refund-service evaluates refunds from a booking id; the /:bookingId read below
+// needs a user JWT, so internal callers use this one.
+router.get('/internal/by-booking/:bookingId', internalAuth, getPaymentByBookingInternal);
 router.post('/create-collection-link', internalAuth, createCollectionLink);
 
 router.route('/')
   .get(protect, admin, checkPermission('payments', 'view'), getAllPayments)
-  .post(protect, admin, validate(processPaymentSchema), processPayment);
+  // Direct capture is retired: the controller answers 410 instead of creating a
+  // Captured row from a client-supplied amount.
+  .post(protect, admin, checkPermission('payments', 'update'), processPayment);
 
 router.get('/:bookingId', protect, getPaymentByBooking);
 
@@ -115,7 +135,8 @@ router.post('/internal/refund-sync', internalAuth, async (req: any, res: any) =>
     );
     res.json({ success: true });
   } catch (err: any) {
-    res.status(500).json({ success: false, message: err.message });
+    console.error('[PAYMENT_SERVICE] refund-sync failed:', err);
+    res.status(500).json({ success: false, message: 'Refund sync failed' });
   }
 });
 

@@ -3,7 +3,7 @@ import path from 'path';
 import sharp from 'sharp';
 import crypto from 'crypto';
 
-export type ResourceType = 'categories' | 'services' | 'sub-services' | 'banners';
+export type ResourceType = 'categories' | 'services' | 'sub-services' | 'banners' | 'service-content';
 
 import { getDb } from '../config/db';
 
@@ -47,6 +47,14 @@ const PRESETS: Record<ResourceType, OptimizationPreset> = {
     height: 600,
     fit: 'inside',
     quality: 85,
+  },
+  // Illustrations inside the admin-authored "How it works" steps: small, square
+  // enough to sit beside a sentence in the customer sheet.
+  'service-content': {
+    width: 480,
+    height: 320,
+    fit: 'inside',
+    quality: 82,
   },
 };
 
@@ -224,6 +232,8 @@ export async function cleanOrphanedImages(gracePeriodHours: number = 24): Promis
         SELECT image AS image_path FROM catalog.subservices WHERE image IS NOT NULL
         UNION
         SELECT image AS image_path FROM catalog.banners WHERE image IS NOT NULL
+        UNION
+        SELECT image AS image_path FROM catalog.service_steps WHERE image IS NOT NULL
       ) sub WHERE image_path IS NOT NULL AND image_path != ''
     `);
 
@@ -235,7 +245,7 @@ export async function cleanOrphanedImages(gracePeriodHours: number = 24): Promis
       referencedSet.add(p.replace(/^\/+/, ''));
     }
 
-    const folders: ResourceType[] = ['categories', 'services', 'sub-services', 'banners'];
+    const folders: ResourceType[] = ['categories', 'services', 'sub-services', 'banners', 'service-content'];
     const cutoffTime = Date.now() - (gracePeriodHours * 60 * 60 * 1000);
 
     for (const folder of folders) {

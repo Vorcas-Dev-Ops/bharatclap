@@ -26,6 +26,32 @@ export const processVerificationAction = async (req: AuthRequest, res: Response)
       return;
     }
 
+    // Guard: do not approve KYC for a suspended/blocked/deleted partner. Doing so
+    // creates a contradictory kyc_status='verified' + status='suspended' state.
+    // Admin must lift the suspension/block first.
+    if (action_type === 'approved') {
+      if (provider.deleted_at) {
+        res.status(400).json({ message: 'Cannot approve a deleted provider account.' });
+        return;
+      }
+      if (provider.status === 'suspended' || provider.status === 'blocked') {
+        res.status(400).json({ message: `Provider must be un-${provider.status === 'suspended' ? 'suspended' : 'unblocked'} before approval.` });
+        return;
+      }
+      // Guard: an application that was never submitted cannot be approved.
+      // onboarding_status='DRAFT' means the partner registered but never sent
+      // their application for review, so there is nothing to approve — the
+      // partner must submit first. Without this guard a bulk approve silently
+      // verified partners who had not applied.
+      if (provider.onboarding_status === 'DRAFT') {
+        res.status(400).json({
+          code: 'APPLICATION_NOT_SUBMITTED',
+          message: 'This partner has not submitted their application yet. Approval is only possible for a submitted application.'
+        });
+        return;
+      }
+    }
+
     const users = await getUsersBatch([provider.user_id.toString()]);
     const providerUser = users.length ? users[0] : null;
 
@@ -42,7 +68,7 @@ export const processVerificationAction = async (req: AuthRequest, res: Response)
          provider_id, action_type, status, details, performed_by
        ) VALUES (
          $1, $2, $3, $4,
-         (SELECT id FROM auth.users WHERE id::text = $5 OR legacy_mongo_id = $5 LIMIT 1)
+         (SELECT id FROM auth.users WHERE id = public.try_uuid($5) OR legacy_mongo_id = $5 LIMIT 1)
        )`,
       [
         provider.id,
@@ -73,9 +99,18 @@ export const processVerificationAction = async (req: AuthRequest, res: Response)
 
     await pool.query(
       `UPDATE provider.providers
-       SET kyc_status = $1, is_verified = $2, onboarding_status = $3, updated_at = NOW()
-       WHERE id = $4`,
-      [newKycStatus, isVerified, newOnboardingStatus, provider.id]
+       SET kyc_status = $1, is_verified = $2, onboarding_status = $3,
+           kyc_rejection_reason = $4, updated_at = NOW()
+       WHERE id = $5`,
+      [
+        newKycStatus,
+        isVerified,
+        newOnboardingStatus,
+        action_type === 'rejected'
+          ? (custom_message || reasons?.join(', ') || 'Documents did not meet requirements')
+          : (action_type === 'approved' ? null : provider.kyc_rejection_reason),
+        provider.id
+      ]
     );
 
     // Trigger Verification Approved/Rejected notifications
@@ -131,7 +166,7 @@ export const processVerificationAction = async (req: AuthRequest, res: Response)
       emailMessage += `\nYou can upload these documents from your profile verification page.\n\nRegards,\nBharatClap Verification Team`;
     } else if (action_type === 'approved') {
       emailSubject = 'Provider Verification Approved';
-      emailMessage = `Dear ${providerUser.name},\n\nCongratulations!\n\nYour account has been successfully verified and approved.\n\nYou can now access all provider functionalities and start accepting service requests.\n\nRegards,\nBharatClapHub Team`;
+      emailMessage = `Dear ${providerUser.name},\n\nCongratulations!\n\nYour account has been successfully verified and approved.\n\nYou can now access all provider functionalities and start accepting service requests.\n\nRegards,\nBharatClap Team`;
       
       // Update referral status in pipeline on KYC approval
       await evaluateReferralStatusPipeline(provider.id);
@@ -146,6 +181,47 @@ export const processVerificationAction = async (req: AuthRequest, res: Response)
     }
 
     res.json({ message: 'Action processed successfully', status: newKycStatus });
+  } catch (error: any) {
+    res.status(500).json({ message: error.message });
+  }
+};
+
+// @desc    Get verification action history (approval timeline) for a provider
+// @route   GET /api/providers/:id/verification-actions
+// @access  Private/Admin
+export const getVerificationActions = async (req: AuthRequest, res: Response): Promise<void> => {
+  try {
+    const providerId = req.params.id as string;
+    const provider = await ProviderRepository.findById(providerId);
+    if (!provider) {
+      res.status(404).json({ message: 'Provider not found' });
+      return;
+    }
+
+    const pool = getDb();
+    const result = await pool.query(
+      `SELECT va.id, va.action_type, va.status, va.details, va.created_at,
+              u.name AS performed_by_name, u.email AS performed_by_email
+       FROM provider.verification_actions va
+       LEFT JOIN auth.users u ON u.id = va.performed_by
+       WHERE va.provider_id = $1
+       ORDER BY va.created_at DESC
+       LIMIT 50`,
+      [provider.id]
+    );
+
+    res.json({
+      data: result.rows.map((r: any) => ({
+        id: r.id,
+        action_type: r.action_type,
+        status: r.status,
+        details: r.details,
+        created_at: r.created_at,
+        performed_by: r.performed_by_name
+          ? { name: r.performed_by_name, email: r.performed_by_email }
+          : null,
+      })),
+    });
   } catch (error: any) {
     res.status(500).json({ message: error.message });
   }

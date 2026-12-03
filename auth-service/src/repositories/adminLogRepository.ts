@@ -42,7 +42,7 @@ export class AdminLogRepository {
 
     if (options.adminId) {
       values.push(options.adminId);
-      conditions.push(`admin_id::text = $${values.length}`);
+      conditions.push(`admin_id = public.try_uuid($${values.length})`);
     }
     if (options.action) {
       values.push(options.action);

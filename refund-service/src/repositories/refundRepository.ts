@@ -74,10 +74,57 @@ export class RefundRepository {
   static async findById(id: string, client?: PoolClient): Promise<RefundEntity | null> {
     const q = client || this.pool;
     const res = await q.query(
-      `SELECT * FROM payment.refunds WHERE id::text = $1 OR legacy_mongo_id = $1 LIMIT 1`,
+      `SELECT * FROM payment.refunds WHERE id = public.try_uuid($1) OR legacy_mongo_id = $1 LIMIT 1`,
       [id]
     );
     return res.rows[0] ? mapRefundRow(res.rows[0]) : null;
+  }
+
+  static async bookingBelongsToCustomer(bookingRef: string, customerId: string): Promise<boolean> {
+    const res = await this.pool.query(
+      `SELECT EXISTS (
+         SELECT 1
+         FROM booking.bookings b
+         WHERE (b.id = public.try_uuid($1) OR b.booking_id = $1 OR b.legacy_mongo_id = $1)
+           AND b.user_id = (
+             SELECT id FROM auth.users
+             WHERE id = public.try_uuid($2) OR legacy_mongo_id = $2
+             LIMIT 1
+           )
+       ) AS owned`,
+      [bookingRef, customerId]
+    );
+    return res.rows[0]?.owned === true;
+  }
+
+  static async findCustomerRefundsPage(
+    bookingRef: string,
+    customerId: string,
+    limit: number,
+    offset: number
+  ): Promise<{ refunds: any[]; total: number }> {
+    const scope = `
+      FROM payment.refunds r
+      JOIN booking.bookings b ON b.id = r.booking_id
+      WHERE (b.id = public.try_uuid($1) OR b.booking_id = $1 OR b.legacy_mongo_id = $1)
+        AND r.customer_id = (
+          SELECT id FROM auth.users
+          WHERE id = public.try_uuid($2) OR legacy_mongo_id = $2
+          LIMIT 1
+        )`;
+    const [rows, count] = await Promise.all([
+      this.pool.query(
+        `SELECT r.id, r.booking_id, b.booking_id AS booking_reference,
+                r.refund_amount, r.refund_type, r.currency, r.reason, r.status,
+                r.gateway_refund_id, r.processed_at, r.created_at, r.updated_at
+         ${scope}
+         ORDER BY r.created_at DESC, r.id DESC
+         LIMIT $3 OFFSET $4`,
+        [bookingRef, customerId, limit, offset]
+      ),
+      this.pool.query(`SELECT COUNT(*)::int AS total ${scope}`, [bookingRef, customerId]),
+    ]);
+    return { refunds: rows.rows, total: Number(count.rows[0]?.total || 0) };
   }
 
   static async findByIdempotency(bookingId: string, idempotencyKey: string): Promise<RefundEntity | null> {
@@ -119,9 +166,9 @@ export class RefundRepository {
          booking_id, customer_id, provider_id, refund_amount, refund_type,
          currency, reason, status, idempotency_key, gateway_refund_id, gateway_response
        ) VALUES (
-         (SELECT id FROM booking.bookings WHERE id::text = $1 OR legacy_mongo_id = $1 LIMIT 1),
-         (SELECT id FROM auth.users WHERE id::text = $2 OR legacy_mongo_id = $2 LIMIT 1),
-         (SELECT id FROM provider.providers WHERE id::text = $3 OR legacy_mongo_id = $3 LIMIT 1),
+         (SELECT id FROM booking.bookings WHERE id = public.try_uuid($1) OR legacy_mongo_id = $1 LIMIT 1),
+         (SELECT id FROM auth.users WHERE id = public.try_uuid($2) OR legacy_mongo_id = $2 LIMIT 1),
+         (SELECT id FROM provider.providers WHERE id = public.try_uuid($3) OR legacy_mongo_id = $3 LIMIT 1),
          $4, $5, 'INR', $6, $7, $8, $9, $10
        ) RETURNING *`,
       [
@@ -154,7 +201,7 @@ export class RefundRepository {
            gateway_response = CASE WHEN $3::jsonb IS NOT NULL THEN $3::jsonb ELSE gateway_response END,
            processed_at = COALESCE($4, processed_at),
            updated_at = NOW()
-       WHERE id::text = $5 OR legacy_mongo_id = $5
+       WHERE id = public.try_uuid($5) OR legacy_mongo_id = $5
        RETURNING *`,
       [
         normalizedStatus,

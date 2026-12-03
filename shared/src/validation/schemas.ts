@@ -2,7 +2,11 @@ import { z } from 'zod';
 import { Request, Response, NextFunction } from 'express';
 import { ValidationError } from '../errors';
 
-export const objectIdSchema = z.string().regex(/^[0-9a-fA-F]{24}$/, 'Invalid ObjectId string');
+/**
+ * Legacy Mongo ObjectId kept only so old clients can still resolve rows through
+ * the `legacy_mongo_id` fallback column. Never use as a primary key.
+ */
+export const legacyObjectIdSchema = z.string().regex(/^[0-9a-fA-F]{24}$/, 'Invalid legacy ObjectId string');
 export const phoneSchema = z.string().regex(/^(?:\+91|91)?[6-9]\d{9}$/, 'Invalid Indian mobile phone number');
 export const emailSchema = z.string().email('Invalid email address');
 export const moneySchema = z.number().nonnegative('Amount must be non-negative').multipleOf(0.01, 'Amount must have at most 2 decimal places');

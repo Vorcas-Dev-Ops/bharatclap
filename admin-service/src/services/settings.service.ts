@@ -1,131 +1,182 @@
+import { CatalogClient } from '../clients/catalog.client';
 import { CacheService } from '../cache/cache.service';
+import { Logger } from '../logger/logger';
 
-export interface LegalDocMeta {
-  documentId: string;
-  version: string;
-  effectiveDate: string;
-  lastUpdated: string;
-  status: 'Draft' | 'Published' | 'Archived';
+/**
+ * Platform settings are backed by the durable catalog.platform_settings store
+ * (via catalog-service) for the fields that store actually supports:
+ * platform_name, support_email, platform_logo, support_phone.
+ *
+ * Updates are strictly allow-listed — arbitrary client keys can no longer be
+ * mass-assigned into the settings blob. Static branding/company values come
+ * from environment configuration with packaged defaults, and the response
+ * surfaces `editableFields` + `sources` so the console shows what is real.
+ */
+
+export const EDITABLE_SETTINGS_FIELDS = ['platformName', 'supportEmail', 'platformLogo', 'supportPhone'] as const;
+type EditableField = (typeof EDITABLE_SETTINGS_FIELDS)[number];
+
+const CACHE_KEY = 'admin:cache:settings:catalog';
+const CACHE_TTL_SEC = 300;
+
+const env = (key: string, fallback: string) => (process.env[key] || fallback);
+
+function staticBrandingSettings() {
+  return {
+    companyName: env('COMPANY_NAME', 'BharatClap Technologies Private Limited'),
+    companyAddress: env('COMPANY_ADDRESS', 'BharatClap Tech Park, 4th Floor, 100ft Road, Indiranagar, Bengaluru, KA 560038'),
+    businessEmail: env('BUSINESS_EMAIL', 'business@bharatclap.in'),
+    workingHours: env('WORKING_HOURS', 'Monday – Sunday | 8:00 AM – 10:00 PM IST'),
+    gstNumber: env('COMPANY_GST_NUMBER', ''),
+    appVersion: env('APP_VERSION', '1.0.0'),
+    buildNumber: env('BUILD_NUMBER', ''),
+    emergencyContact: env('EMERGENCY_CONTACT', ''),
+    currency: 'INR',
+    socialLinks: {
+      facebook: env('SOCIAL_FACEBOOK', 'https://facebook.com/bharatclap'),
+      twitter: env('SOCIAL_TWITTER', 'https://twitter.com/bharatclap'),
+      instagram: env('SOCIAL_INSTAGRAM', 'https://instagram.com/bharatclap'),
+      linkedin: env('SOCIAL_LINKEDIN', 'https://linkedin.com/company/bharatclap'),
+      youtube: env('SOCIAL_YOUTUBE', 'https://youtube.com/c/bharatclap'),
+    },
+  };
 }
 
-export interface PublicSettings {
-  companyName: string;
-  platformName: string;
-  supportEmail: string;
-  businessEmail: string;
-  supportPhone: string;
-  companyAddress: string;
-  workingHours: string;
-  gstNumber: string;
-  appVersion: string;
-  buildNumber: string;
-  emergencyContact: string;
-  socialLinks: {
-    facebook: string;
-    twitter: string;
-    instagram: string;
-    linkedin: string;
-    youtube: string;
-  };
-  supportStatusMode: 'auto' | 'manual';
-  manualSupportStatus: 'Open' | 'Busy' | 'Closed' | 'Holiday';
-  policiesVersion: string;
-  lastUpdated: string;
-  legalDocuments: Record<string, LegalDocMeta>;
+function validateEditable(partial: Record<string, any>): string[] {
+  const errors: string[] = [];
+  if (partial.platformName != null && (typeof partial.platformName !== 'string' || !partial.platformName.trim() || partial.platformName.length > 100)) {
+    errors.push('platformName must be a non-empty string (max 100 chars)');
+  }
+  if (partial.supportEmail != null && (typeof partial.supportEmail !== 'string' || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(partial.supportEmail) || partial.supportEmail.length > 254)) {
+    errors.push('supportEmail must be a valid email address');
+  }
+  if (partial.supportPhone != null && (typeof partial.supportPhone !== 'string' || !/^\+?[0-9 \-()]{7,20}$/.test(partial.supportPhone))) {
+    errors.push('supportPhone must be a valid phone number');
+  }
+  if (partial.platformLogo != null && (typeof partial.platformLogo !== 'string' || partial.platformLogo.length > 2048)) {
+    errors.push('platformLogo must be a URL string (max 2048 chars)');
+  }
+  return errors;
 }
 
 export class SettingsService {
-  private static CACHE_KEY = 'admin:cache:settings';
-  private static TTL = 600; // 10 minutes
-
+  /** Live durable settings from catalog-service, cached, with packaged fallback */
   static async getPlatformSettings(): Promise<any> {
-    const cached: any = await CacheService.get(this.CACHE_KEY);
-    if (cached) return cached;
+    const cached: any = await CacheService.get(CACHE_KEY);
+    if (cached) return { ...cached, ...staticBrandingSettings(), sources: { live: true } };
 
-    const defaultLegalDocs: Record<string, LegalDocMeta> = {
-      privacy: { documentId: 'DOC-PRIV-2026-V2.4', version: '2.4', effectiveDate: '2026-08-08', lastUpdated: '2026-08-08', status: 'Published' },
-      terms: { documentId: 'DOC-TRMS-2026-V2.4', version: '2.4', effectiveDate: '2026-08-08', lastUpdated: '2026-08-08', status: 'Published' },
-      refunds: { documentId: 'DOC-RFND-2026-V2.4', version: '2.4', effectiveDate: '2026-08-08', lastUpdated: '2026-08-08', status: 'Published' },
-      cookies: { documentId: 'DOC-COOK-2026-V1.2', version: '1.2', effectiveDate: '2026-08-08', lastUpdated: '2026-08-08', status: 'Published' },
-      community: { documentId: 'DOC-COMM-2026-V2.0', version: '2.0', effectiveDate: '2026-08-08', lastUpdated: '2026-08-08', status: 'Published' },
-      provider: { documentId: 'DOC-PROV-2026-V2.4', version: '2.4', effectiveDate: '2026-08-08', lastUpdated: '2026-08-08', status: 'Published' },
+    const live = await CatalogClient.getPlatformSettings();
+    if (!live) {
+      Logger.warn('SETTINGS_UPSTREAM_UNAVAILABLE', { message: 'catalog-service /api/settings unreachable; serving packaged defaults' });
+      return {
+        platformName: 'BharatClap',
+        supportEmail: 'support@bharatclap.in',
+        supportPhone: '',
+        platformLogo: '',
+        ...staticBrandingSettings(),
+        sources: { live: false },
+      };
+    }
+
+    const resolved = {
+      platformName: live.platform_name,
+      supportEmail: live.support_email,
+      supportPhone: live.support_phone,
+      platformLogo: live.platform_logo,
     };
-
-    const settings = {
-      platformName: 'BharatClap',
-      companyName: 'BharatClap Technologies Private Limited',
-      supportEmail: 'support@bharatclap.in',
-      businessEmail: 'business@bharatclap.in',
-      supportPhone: '+91 80 4567 8900',
-      companyAddress: 'BharatClap Tech Park, 4th Floor, 100ft Road, Indiranagar, Bengaluru, KA 560038',
-      workingHours: 'Monday – Sunday | 8:00 AM – 10:00 PM IST',
-      gstNumber: '29ABCDE1234F1Z5',
-      appVersion: '1.0.0',
-      buildNumber: '20260808.1',
-      emergencyContact: '+91 80 4567 8900 (Option 9)',
-      currency: 'INR',
-      socialLinks: {
-        facebook: 'https://facebook.com/bharatclap',
-        twitter: 'https://twitter.com/bharatclap',
-        instagram: 'https://instagram.com/bharatclap',
-        linkedin: 'https://linkedin.com/company/bharatclap',
-        youtube: 'https://youtube.com/c/bharatclap',
-      },
-      supportStatusMode: 'auto',
-      manualSupportStatus: 'Open',
-      policiesVersion: 'v2.4',
-      lastUpdated: 'August 8, 2026',
-      legalDocuments: defaultLegalDocs,
-      razorpay: { enabled: true, mode: 'live', keyId: 'rzp_live_••••••••' },
-      msg91: { enabled: true, senderId: 'BHRTCP', dltApproved: true },
-      smtp: { enabled: true, host: 'smtp.gmail.com', port: 587, sender: 'noreply@bharatclap.in' },
-      firebase: { enabled: true, projectId: 'bharatclap-prod-fcm' },
-    };
-
-    await CacheService.set(this.CACHE_KEY, settings, this.TTL);
-    return settings;
+    await CacheService.set(CACHE_KEY, resolved, CACHE_TTL_SEC);
+    return { ...resolved, ...staticBrandingSettings(), sources: { live: true } };
   }
 
-  static async getPublicSettings(): Promise<PublicSettings> {
+  static async getPublicSettings(): Promise<any> {
     const settings: any = await this.getPlatformSettings();
     return {
-      companyName: settings.companyName || 'BharatClap Technologies Private Limited',
-      platformName: settings.platformName || 'BharatClap',
-      supportEmail: settings.supportEmail || 'support@bharatclap.in',
-      businessEmail: settings.businessEmail || 'business@bharatclap.in',
-      supportPhone: settings.supportPhone || '+91 80 4567 8900',
-      companyAddress: settings.companyAddress || 'BharatClap Tech Park, Indiranagar, Bengaluru, KA 560038',
-      workingHours: settings.workingHours || 'Monday – Sunday | 8:00 AM – 10:00 PM IST',
-      gstNumber: settings.gstNumber || '29ABCDE1234F1Z5',
-      appVersion: settings.appVersion || '1.0.0',
-      buildNumber: settings.buildNumber || '20260808.1',
-      emergencyContact: settings.emergencyContact || '+91 80 4567 8900 (Option 9)',
-      socialLinks: settings.socialLinks || {
-        facebook: 'https://facebook.com/bharatclap',
-        twitter: 'https://twitter.com/bharatclap',
-        instagram: 'https://instagram.com/bharatclap',
-        linkedin: 'https://linkedin.com/company/bharatclap',
-        youtube: 'https://youtube.com/c/bharatclap',
-      },
-      supportStatusMode: settings.supportStatusMode || 'auto',
-      manualSupportStatus: settings.manualSupportStatus || 'Open',
-      policiesVersion: settings.policiesVersion || 'v2.4',
-      lastUpdated: settings.lastUpdated || 'August 8, 2026',
-      legalDocuments: settings.legalDocuments || {
-        privacy: { documentId: 'DOC-PRIV-2026-V2.4', version: '2.4', effectiveDate: '2026-08-08', lastUpdated: '2026-08-08', status: 'Published' },
-        terms: { documentId: 'DOC-TRMS-2026-V2.4', version: '2.4', effectiveDate: '2026-08-08', lastUpdated: '2026-08-08', status: 'Published' },
-        refunds: { documentId: 'DOC-RFND-2026-V2.4', version: '2.4', effectiveDate: '2026-08-08', lastUpdated: '2026-08-08', status: 'Published' },
-        cookies: { documentId: 'DOC-COOK-2026-V1.2', version: '1.2', effectiveDate: '2026-08-08', lastUpdated: '2026-08-08', status: 'Published' },
-        community: { documentId: 'DOC-COMM-2026-V2.0', version: '2.0', effectiveDate: '2026-08-08', lastUpdated: '2026-08-08', status: 'Published' },
-        provider: { documentId: 'DOC-PROV-2026-V2.4', version: '2.4', effectiveDate: '2026-08-08', lastUpdated: '2026-08-08', status: 'Published' },
-      },
+      companyName: settings.companyName,
+      platformName: settings.platformName,
+      supportEmail: settings.supportEmail,
+      businessEmail: settings.businessEmail,
+      supportPhone: settings.supportPhone,
+      platformLogo: settings.platformLogo,
+      companyAddress: settings.companyAddress,
+      workingHours: settings.workingHours,
+      gstNumber: settings.gstNumber,
+      appVersion: settings.appVersion,
+      buildNumber: settings.buildNumber,
+      emergencyContact: settings.emergencyContact,
+      socialLinks: settings.socialLinks,
     };
   }
 
-  static async updatePlatformSettings(newSettings: any) {
-    const existing = await this.getPlatformSettings();
-    const updated = { ...existing, ...newSettings };
-    await CacheService.set(this.CACHE_KEY, updated, this.TTL);
-    return updated;
+  /**
+   * Allow-listed durable update. Returns:
+   * - { ok, data } on success
+   * - { ok:false, rejected[], validationErrors } instead of mass-assigning
+   * - { ok:false, unavailable } when the durable store could not be reached
+   */
+  static async updatePlatformSettings(body: any, authorization?: string): Promise<{ ok: boolean; status: number; data?: any; rejected?: string[]; validationErrors?: string[]; unavailable?: boolean }> {
+    const payload = body && typeof body === 'object' && !Array.isArray(body) ? body : {};
+
+    const keys = Object.keys(payload);
+    const rejected = keys.filter((k) => !(EDITABLE_SETTINGS_FIELDS as readonly string[]).includes(k));
+    const editable: Record<string, any> = {};
+    for (const k of keys) {
+      if ((EDITABLE_SETTINGS_FIELDS as readonly string[]).includes(k)) editable[k] = payload[k];
+    }
+
+    if (Object.keys(editable).length === 0) {
+      return { ok: false, status: 400, rejected, validationErrors: ['No editable settings fields supplied'] };
+    }
+
+    const validationErrors = validateEditable(editable);
+    if (validationErrors.length > 0) {
+      return { ok: false, status: 400, rejected, validationErrors };
+    }
+
+    const current = await CatalogClient.getPlatformSettings();
+    const merged: Record<string, string> = {
+      platform_name: current?.platform_name || 'BHARATCLAP',
+      support_email: current?.support_email || 'support@bharatclap.in',
+      platform_logo: current?.platform_logo || '',
+      support_phone: current?.support_phone || '',
+    };
+    if (editable.platformName != null) merged.platform_name = String(editable.platformName).trim();
+    if (editable.supportEmail != null) merged.support_email = String(editable.supportEmail).trim();
+    if (editable.platformLogo != null) merged.platform_logo = String(editable.platformLogo).trim();
+    if (editable.supportPhone != null) merged.support_phone = String(editable.supportPhone).trim();
+
+    let saved = null;
+    try {
+      saved = await CatalogClient.updatePlatformSettings(merged as any, authorization);
+    } catch (err: any) {
+      const upstream = err?.response?.status;
+      if (upstream === 401 || upstream === 403) {
+        return { ok: false, status: 502, rejected, validationErrors: ['Durable settings store rejected admin credentials'] };
+      }
+      saved = null;
+    }
+
+    if (!saved) {
+      return { ok: false, status: 503, rejected, validationErrors: ['Settings were not persisted — catalog-service unavailable'] };
+    }
+
+    const resolved = {
+      platformName: saved.platform_name,
+      supportEmail: saved.support_email,
+      supportPhone: saved.support_phone,
+      platformLogo: saved.platform_logo,
+    };
+    await CacheService.set(CACHE_KEY, resolved, CACHE_TTL_SEC);
+
+    return {
+      ok: true,
+      status: 200,
+      data: {
+        ...resolved,
+        ...staticBrandingSettings(),
+        persisted: true,
+        rejectedFields: rejected,
+        sources: { live: true },
+      },
+    };
   }
 }

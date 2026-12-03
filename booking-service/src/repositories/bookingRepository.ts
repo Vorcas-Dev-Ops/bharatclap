@@ -1,5 +1,21 @@
 import { Pool } from 'pg';
 import { getDb } from '../config/db';
+import { formatDateKey } from './slotHoldRepository';
+import {
+  BOOKING_LIFECYCLE_LABELS,
+  deriveLifecycleState,
+  type BookingLifecycleState,
+} from '../services/bookingLifecycle';
+
+export interface BookingSlotHold {
+  id: string;
+  status: 'HELD' | 'BOOKED' | 'RELEASED' | 'EXPIRED';
+  provider_id: string;
+  slot_date: string;
+  slot: string;
+  expires_at: Date;
+  released_at?: Date | null;
+}
 
 export interface BookingEntity {
   id: string;
@@ -38,6 +54,18 @@ export interface BookingEntity {
   platform_fee: number;
   platformFee: number;
   taxes: number;
+  // Duration comes from the assigned sub-service / booking estimate.
+  estimated_duration?: number | null;
+  estimatedDuration?: number | null;
+  actual_duration?: number | null;
+  actualDuration?: number | null;
+  // Provider financials are only mapped for provider-scoped responses.
+  commission_percentage?: number | null;
+  commissionPercentage?: number | null;
+  commission_amount?: number | null;
+  commissionAmount?: number | null;
+  provider_payout?: number | null;
+  providerPayout?: number | null;
   currency: string;
   otp?: string;
   start_otp?: string;
@@ -61,9 +89,41 @@ export interface BookingEntity {
   preferredGender?: string;
   instructions?: string;
   customer_note?: string;
+  order_description?: string | null;
+  orderDescription?: string | null;
+  order_description_updated_at?: Date | null;
+  orderDescriptionUpdatedAt?: Date | null;
   is_reviewed: boolean;
   isReviewed: boolean;
   version: number;
+  // Amendment / lineage fields (060/059). Populated straight from the row; the
+  // children/parent summaries are optional and attached by callers that fetch
+  // them (the base mapper never fabricates related rows).
+  parent_booking_id?: string | null;
+  parentBookingId?: string | null;
+  booking_kind?: string;
+  bookingKind?: string;
+  recurring_plan_id?: string | null;
+  recurringPlanId?: string | null;
+  planned_end_time?: Date | null;
+  plannedEndTime?: Date | null;
+  amended_at?: Date | null;
+  amendedAt?: Date | null;
+  children?: any[];
+  parent?: any;
+  // Live slot reservation (scheduled-booking saga). Null when the booking has
+  // no partner slot reserved yet, or once the reservation was released.
+  slot_hold?: BookingSlotHold | null;
+  slotHold?: BookingSlotHold | null;
+  slot_hold_status?: string | null;
+  slot_hold_expires_at?: Date | null;
+  // Lifecycle funnel state folded from status + reservation + payment attempt.
+  lifecycle_state: BookingLifecycleState;
+  lifecycleState: BookingLifecycleState;
+  lifecycle_label: string;
+  lifecycleLabel: string;
+  /** A gateway payment attempt is still open (Created / Attempted / Authorized). */
+  payment_attempt_open: boolean;
   payment_collection?: any;
   activities?: any[];
   user?: any;
@@ -77,7 +137,33 @@ export interface BookingEntity {
   updatedAt: Date;
 }
 
-export const mapBookingRow = (row: any): BookingEntity => {
+/**
+ * How many real reviews a partner needs before a rating is shown to a customer.
+ *
+ * `provider.providers.average_rating` is deliberately frozen at 4.50 until a
+ * partner has 5 real reviews (see the review write path), so the honest value
+ * is the plain average of the real ratings — and it is withheld until there
+ * are enough of them to mean anything.
+ */
+const MIN_PUBLIC_RATING_COUNT = 5;
+
+/**
+ * The rating a customer is allowed to see for the assigned partner.
+ *
+ * Returns null when there is nothing honest to show — the UI then renders no
+ * star at all instead of a made-up number.
+ */
+const publicRating = (ratingSum: unknown, ratingCount: unknown): number | null => {
+  const count = Number(ratingCount) || 0;
+  const sum = Number(ratingSum) || 0;
+  if (count < MIN_PUBLIC_RATING_COUNT || sum <= 0) return null;
+  return Math.round((sum / count) * 10) / 10;
+};
+
+export const mapBookingRowWith = (
+  row: any,
+  options: { includeProviderFinancials?: boolean } = {}
+): BookingEntity => {
   if (!row) return null as any;
   const idStr = String(row.id);
   const uIdStr = String(row.user_id);
@@ -153,14 +239,64 @@ export const mapBookingRow = (row: any): BookingEntity => {
     preferredGender: row.preferred_gender || 'ANY',
     instructions: row.instructions || undefined,
     customer_note: row.customer_note || undefined,
+    order_description: row.order_description || null,
+    orderDescription: row.order_description || null,
+    order_description_updated_at: row.order_description_updated_at ? new Date(row.order_description_updated_at) : null,
+    orderDescriptionUpdatedAt: row.order_description_updated_at ? new Date(row.order_description_updated_at) : null,
     is_reviewed: Boolean(row.is_reviewed),
     isReviewed: Boolean(row.is_reviewed),
     version: vers,
+    parent_booking_id: row.parent_booking_id ? String(row.parent_booking_id) : null,
+    parentBookingId: row.parent_booking_id ? String(row.parent_booking_id) : null,
+    booking_kind: row.booking_kind || 'standard',
+    bookingKind: row.booking_kind || 'standard',
+    recurring_plan_id: row.recurring_plan_id ? String(row.recurring_plan_id) : null,
+    recurringPlanId: row.recurring_plan_id ? String(row.recurring_plan_id) : null,
+    planned_end_time: row.planned_end_time ? new Date(row.planned_end_time) : null,
+    plannedEndTime: row.planned_end_time ? new Date(row.planned_end_time) : null,
+    amended_at: row.amended_at ? new Date(row.amended_at) : null,
+    amendedAt: row.amended_at ? new Date(row.amended_at) : null,
+    slot_hold_status: row.slot_hold_status || null,
+    slot_hold_expires_at: row.slot_hold_expires_at ? new Date(row.slot_hold_expires_at) : null,
+    payment_attempt_open: Boolean(row.payment_attempt_open),
+    // Resolved below once the reservation is attached.
+    lifecycle_state: 'PENDING',
+    lifecycleState: 'PENDING',
+    lifecycle_label: BOOKING_LIFECYCLE_LABELS.PENDING,
+    lifecycleLabel: BOOKING_LIFECYCLE_LABELS.PENDING,
     created_at: new Date(row.created_at || Date.now()),
     createdAt: new Date(row.created_at || Date.now()),
     updated_at: new Date(row.updated_at || Date.now()),
     updatedAt: new Date(row.updated_at || Date.now()),
   };
+
+  // Live slot reservation populated by the join in baseSelectQuery.
+  if (row.slot_hold_status) {
+    const hold: BookingSlotHold = {
+      id: String(row.slot_hold_id),
+      status: row.slot_hold_status,
+      provider_id: row.slot_hold_provider_id ? String(row.slot_hold_provider_id) : (provIdStr as string),
+      slot_date: formatDateKey(row.slot_hold_date),
+      slot: row.slot_hold_slot || '',
+      expires_at: new Date(row.slot_hold_expires_at),
+      released_at: row.slot_hold_released_at ? new Date(row.slot_hold_released_at) : null,
+    };
+    entity.slot_hold = hold;
+    entity.slotHold = hold;
+  }
+
+  // Fold status + reservation + open payment attempt into one funnel state.
+  const lifecycleState = deriveLifecycleState({
+    status: entity.status,
+    payment_status: entity.payment_status,
+    payment_method: (entity as any).payment_method,
+    slot_hold: entity.slot_hold || null,
+    payment_attempt_open: entity.payment_attempt_open,
+  });
+  entity.lifecycle_state = lifecycleState;
+  entity.lifecycleState = lifecycleState;
+  entity.lifecycle_label = BOOKING_LIFECYCLE_LABELS[lifecycleState] || lifecycleState;
+  entity.lifecycleLabel = entity.lifecycle_label;
 
   // Payment collection mapping
   if (row.payment_collection_status) {
@@ -196,6 +332,8 @@ export const mapBookingRow = (row: any): BookingEntity => {
       name: row.provider_name || 'Provider',
       phone: row.provider_phone || '',
       profile_picture: row.provider_profile_picture || '',
+      rating: publicRating(row.provider_rating_sum, row.provider_rating_count),
+      rating_count: Number(row.provider_rating_count) || 0,
     };
   }
 
@@ -207,6 +345,7 @@ export const mapBookingRow = (row: any): BookingEntity => {
       name: row.subservice_name,
       subservice_name: row.subservice_name,
       base_price: parseFloat(row.subservice_base_price || 0),
+      duration: row.subservice_duration != null ? Number(row.subservice_duration) : null,
       service_name: row.service_name || '',
       category_name: row.category_name || '',
     };
@@ -219,6 +358,8 @@ export const mapBookingRow = (row: any): BookingEntity => {
       id: addrIdStr,
       address_line1: row.address_line1,
       address_line2: row.address_line2,
+      house_no_building: row.house_no_building,
+      area_locality: row.area_locality,
       city: row.city,
       state: row.state,
       pincode: row.pincode,
@@ -233,8 +374,34 @@ export const mapBookingRow = (row: any): BookingEntity => {
     entity.activities = row.activities;
   }
 
+  // Real duration values (never fabricate a default duration)
+  const estDur = row.estimated_duration != null ? Number(row.estimated_duration) : null;
+  entity.estimated_duration = Number.isFinite(estDur as number) ? estDur : null;
+  entity.estimatedDuration = entity.estimated_duration;
+  const actDur = row.actual_duration != null ? Number(row.actual_duration) : null;
+  entity.actual_duration = Number.isFinite(actDur as number) ? actDur : null;
+  entity.actualDuration = entity.actual_duration;
+
+  // Provider-only: commission + net payout are stamped on the booking when the
+  // service ends, so they stay null until then. Never derive them from a
+  // hard-coded percentage on the client.
+  if (options.includeProviderFinancials) {
+    const commPct = row.commission_percentage != null ? Number(row.commission_percentage) : null;
+    const commAmt = row.commission_amount != null ? Number(row.commission_amount) : null;
+    const payout = row.provider_payout != null ? Number(row.provider_payout) : null;
+    entity.commission_percentage = Number.isFinite(commPct as number) ? commPct : null;
+    entity.commissionPercentage = entity.commission_percentage;
+    entity.commission_amount = Number.isFinite(commAmt as number) ? commAmt : null;
+    entity.commissionAmount = entity.commission_amount;
+    entity.provider_payout = Number.isFinite(payout as number) ? payout : null;
+    entity.providerPayout = entity.provider_payout;
+  }
+
   return entity;
 };
+
+/** Default mapper (no provider-only financials) for Array#map / plain row mapping. */
+export const mapBookingRow = (row: any): BookingEntity => mapBookingRowWith(row);
 
 export class BookingRepository {
   private static get pool(): Pool {
@@ -249,6 +416,9 @@ export class BookingRepository {
              u.email AS customer_email,
              p.name AS provider_name,
              p.phone AS provider_phone,
+             p.profile_image AS provider_profile_picture,
+             pp.rating_sum AS provider_rating_sum,
+             pp.rating_count AS provider_rating_count,
              ss.subservice_name,
              ss.base_price AS subservice_base_price,
              srv.service_name,
@@ -269,6 +439,18 @@ export class BookingRepository {
              pc.confirmed_by AS payment_collection_confirmed_by,
              pc.transaction_id AS payment_collection_tx_id,
              pc.expires_at AS payment_collection_expires_at,
+             sh.id AS slot_hold_id,
+             sh.status AS slot_hold_status,
+             sh.provider_id AS slot_hold_provider_id,
+             sh.slot_date AS slot_hold_date,
+             sh.slot AS slot_hold_slot,
+             sh.expires_at AS slot_hold_expires_at,
+             sh.released_at AS slot_hold_released_at,
+             EXISTS (
+               SELECT 1 FROM payment.payments pay
+               WHERE pay.booking_id = b.id
+                 AND pay.payment_status IN ('Created', 'Attempted', 'Authorized')
+             ) AS payment_attempt_open,
              COALESCE((
                SELECT json_agg(json_build_object(
                  'id', ba.id, 'action', ba.action, 'actor', ba.actor,
@@ -280,11 +462,14 @@ export class BookingRepository {
       FROM booking.bookings b
       LEFT JOIN auth.users u ON u.id = b.user_id
       LEFT JOIN auth.users p ON p.id = b.provider_id
+      LEFT JOIN provider.providers pp ON pp.user_id = b.provider_id
       LEFT JOIN catalog.subservices ss ON ss.id = b.subservice_id
       LEFT JOIN catalog.services srv ON srv.id = ss.service_id
       LEFT JOIN catalog.categories cat ON cat.id = srv.category_id
       LEFT JOIN auth.addresses addr ON addr.id = b.address_id
       LEFT JOIN booking.booking_payment_collections pc ON pc.booking_id = b.id
+      LEFT JOIN booking.slot_holds sh
+        ON sh.booking_id = b.id AND sh.status IN ('HELD', 'BOOKED')
     `;
   }
 
@@ -292,7 +477,7 @@ export class BookingRepository {
     if (!id) return null;
     const res = await this.pool.query(
       `${this.baseSelectQuery}
-       WHERE (b.id::text = $1 OR b.legacy_mongo_id = $1 OR b.booking_id = $1)
+       WHERE (b.id = public.try_uuid($1) OR b.legacy_mongo_id = $1 OR b.booking_id = $1)
          AND b.deleted_at IS NULL
        LIMIT 1`,
       [id]
@@ -327,12 +512,12 @@ export class BookingRepository {
 
     if (filters.userId) {
       values.push(filters.userId);
-      conditions.push(`(b.user_id::text = $${values.length} OR u.legacy_mongo_id = $${values.length})`);
+      conditions.push(`(b.user_id = public.try_uuid($${values.length}) OR u.legacy_mongo_id = $${values.length})`);
     }
 
     if (filters.providerId) {
       values.push(filters.providerId);
-      conditions.push(`(b.provider_id::text = $${values.length} OR p.legacy_mongo_id = $${values.length})`);
+      conditions.push(`(b.provider_id = public.try_uuid($${values.length}) OR p.legacy_mongo_id = $${values.length})`);
     }
 
     if (filters.status) {
@@ -431,10 +616,10 @@ export class BookingRepository {
          idempotency_key, version
        ) VALUES (
          $1,
-         (SELECT id FROM auth.users WHERE id::text = $2 OR legacy_mongo_id = $2 LIMIT 1),
-         (SELECT id FROM catalog.subservices WHERE id::text = $3 OR legacy_mongo_id = $3 LIMIT 1),
-         (SELECT id FROM auth.users WHERE id::text = $4 OR legacy_mongo_id = $4 LIMIT 1),
-         (SELECT id FROM auth.addresses WHERE id::text = $5 OR legacy_mongo_id = $5 LIMIT 1),
+         (SELECT id FROM auth.users WHERE id = public.try_uuid($2) OR legacy_mongo_id = $2 LIMIT 1),
+         (SELECT id FROM catalog.subservices WHERE id = public.try_uuid($3) OR legacy_mongo_id = $3 LIMIT 1),
+         (SELECT id FROM auth.users WHERE id = public.try_uuid($4) OR legacy_mongo_id = $4 LIMIT 1),
+         (SELECT id FROM auth.addresses WHERE id = public.try_uuid($5) OR legacy_mongo_id = $5 LIMIT 1),
          $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, 1
        ) RETURNING id`,
       [
@@ -532,7 +717,7 @@ export class BookingRepository {
            cancelled_at = NOW(),
            version = version + 1,
            updated_at = NOW()
-       WHERE (id::text = $1 OR legacy_mongo_id = $1 OR booking_id = $1)
+       WHERE (id = public.try_uuid($1) OR legacy_mongo_id = $1 OR booking_id = $1)
          AND version = $2
          AND status IN ('pending', 'confirmed', 'scheduled', 'provider_searching', 'assigned', 'accepted')
        RETURNING id`,
@@ -563,7 +748,7 @@ export class BookingRepository {
     expectedVersion?: number
   ): Promise<BookingEntity | null> {
     const conditions: string[] = [
-      `(id::text = $1 OR legacy_mongo_id = $1 OR booking_id = $1)`,
+      `(id = public.try_uuid($1) OR legacy_mongo_id = $1 OR booking_id = $1)`,
       `status = ANY($2)`
     ];
     const values: any[] = [bookingId, fromStatuses, toStatus];
@@ -660,7 +845,7 @@ export class BookingRepository {
     const res = await this.pool.query(
       `UPDATE booking.bookings
        SET ${setClauses.join(', ')}
-       WHERE (id::text = $1 OR legacy_mongo_id = $1 OR booking_id = $1)
+       WHERE (id = public.try_uuid($1) OR legacy_mongo_id = $1 OR booking_id = $1)
          AND deleted_at IS NULL
        RETURNING id`,
       values
@@ -679,7 +864,7 @@ export class BookingRepository {
     await this.pool.query(
       `INSERT INTO booking.booking_activities (booking_id, action, actor, details)
        VALUES (
-         (SELECT id FROM booking.bookings WHERE id::text = $1 OR legacy_mongo_id = $1 OR booking_id = $1 LIMIT 1),
+         (SELECT id FROM booking.bookings WHERE id = public.try_uuid($1) OR legacy_mongo_id = $1 OR booking_id = $1 LIMIT 1),
          $2, $3, $4
        )`,
       [bookingId, action, actor, details ? JSON.stringify(details) : null]
@@ -704,7 +889,7 @@ export class BookingRepository {
          booking_id, status, method, final_amount, collected_amount, remaining_amount,
          confirmed_by, transaction_id, expires_at
        ) VALUES (
-         (SELECT id FROM booking.bookings WHERE id::text = $1 OR legacy_mongo_id = $1 OR booking_id = $1 LIMIT 1),
+         (SELECT id FROM booking.bookings WHERE id = public.try_uuid($1) OR legacy_mongo_id = $1 OR booking_id = $1 LIMIT 1),
          $2, $3, $4, $5, $6, $7, $8, $9
        )
        ON CONFLICT (booking_id) DO UPDATE SET
@@ -741,7 +926,7 @@ export class BookingRepository {
     await this.pool.query(
       `INSERT INTO booking.payment_collection_audits (booking_id, action, actor, amount)
        VALUES (
-         (SELECT id FROM booking.bookings WHERE id::text = $1 OR legacy_mongo_id = $1 OR booking_id = $1 LIMIT 1),
+         (SELECT id FROM booking.bookings WHERE id = public.try_uuid($1) OR legacy_mongo_id = $1 OR booking_id = $1 LIMIT 1),
          $2, $3, $4
        )`,
       [data.bookingId, data.action, data.actor || 'system', data.amount || 0]

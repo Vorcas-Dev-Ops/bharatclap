@@ -67,6 +67,17 @@ export class RazorpayQrRepository {
     return res.rows[0] ? mapQrRow(res.rows[0]) : null;
   }
 
+  static async findLatestByBookingId(bookingId: string): Promise<RazorpayQrEntity | null> {
+    const res = await this.pool.query(
+      `SELECT * FROM payment.razorpay_payment_qrs
+       WHERE qr_data->>'booking_id' = $1
+       ORDER BY created_at DESC
+       LIMIT 1`,
+      [bookingId]
+    );
+    return res.rows[0] ? mapQrRow(res.rows[0]) : null;
+  }
+
   static async findByRazorpayQrId(razorpayQrId: string): Promise<RazorpayQrEntity | null> {
     const res = await this.pool.query(
       `SELECT * FROM payment.razorpay_payment_qrs
@@ -80,7 +91,7 @@ export class RazorpayQrRepository {
   static async findById(id: string): Promise<RazorpayQrEntity | null> {
     const res = await this.pool.query(
       `SELECT * FROM payment.razorpay_payment_qrs
-       WHERE id::text = $1 OR legacy_mongo_id = $1
+       WHERE id = public.try_uuid($1) OR legacy_mongo_id = $1
        LIMIT 1`,
       [id]
     );
@@ -121,7 +132,7 @@ export class RazorpayQrRepository {
          status
        ) VALUES (
          COALESCE(
-           (SELECT id FROM provider.providers WHERE id::text = $1 OR legacy_mongo_id = $1 LIMIT 1),
+           (SELECT id FROM provider.providers WHERE id = public.try_uuid($1) OR legacy_mongo_id = $1 LIMIT 1),
            '00000000-0000-0000-0000-000000000000'::uuid
          ),
          $2::jsonb,

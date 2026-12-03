@@ -50,7 +50,7 @@ export class SlotCapacityRepository {
   static async getCapacity(providerId: string, slotDate: string, slot: string): Promise<SlotCapacityEntity | null> {
     const res = await this.pool.query(
       `SELECT * FROM booking.slot_capacities
-       WHERE (provider_id::text = $1 OR legacy_mongo_id = $1)
+       WHERE (provider_id = public.try_uuid($1) OR legacy_mongo_id = $1)
          AND slot_date = $2::date
          AND slot = $3
        LIMIT 1`,
@@ -85,7 +85,7 @@ export class SlotCapacityRepository {
         `INSERT INTO booking.slot_capacities (
            provider_id, slot_date, slot, booked_count, max_capacity
          ) VALUES (
-           (SELECT id FROM auth.users WHERE id::text = $1 OR legacy_mongo_id = $1 LIMIT 1),
+           (SELECT id FROM auth.users WHERE id = public.try_uuid($1) OR legacy_mongo_id = $1 LIMIT 1),
            $2::date, $3, 1, $4
          )
          ON CONFLICT (provider_id, slot_date, slot)
@@ -115,7 +115,7 @@ export class SlotCapacityRepository {
       `UPDATE booking.slot_capacities
        SET booked_count = GREATEST(0, booked_count - 1),
            updated_at = NOW()
-       WHERE (provider_id::text = $1 OR legacy_mongo_id = $1)
+       WHERE (provider_id = public.try_uuid($1) OR legacy_mongo_id = $1)
          AND slot_date = $2::date
          AND slot = $3
        RETURNING *`,

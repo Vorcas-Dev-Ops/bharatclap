@@ -12,14 +12,13 @@
     "docker:logs": "docker compose logs -f",
     "docker:infra": "docker compose up -d postgres redis",
     "docker:migrate": "npx tsx migrations/runner.ts",
+    "typecheck:all": "powershell -ExecutionPolicy Bypass -File scripts/ci-typecheck-sweep.ps1",
     "tunnel": "e:\\vorcas\\sumanth\\bharatclapapp\\cloudflared.exe tunnel --url http://localhost:5000"
   },
   "dependencies": {
     "@types/node": "^22.0.0",
     "concurrently": "^8.2.2",
     "express": "^5.0.0",
-    "mongodb": "^7.2.0",
-    "mongoose": "^8.24.2",
     "redis": "^6.0.0"
   },
   "devDependencies": {

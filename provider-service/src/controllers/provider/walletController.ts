@@ -4,21 +4,91 @@ import { ProviderRepository } from '../../repositories/providerRepository';
 import { WalletRepository } from '../../repositories/walletRepository';
 import { getUsersBatch } from '../../utils/internalApi';
 import { recordWalletChangeAndAudit, getWalletSummary } from '../../services/walletLedgerService';
-import Razorpay from 'razorpay';
-import crypto from 'crypto';
+import { Money } from '@bharatclap/shared';
+import {
+  createRazorpayClient,
+  getRazorpayCredentials,
+  ProviderPaymentVerificationError,
+  verifyCheckoutPayment,
+} from '../../services/providerPaymentVerification';
 import { getDb } from '../../config/db';
 
-const getRazorpay = () =>
-  new Razorpay({
-    key_id: process.env.RAZORPAY_KEY_ID || '',
-    key_secret: process.env.RAZORPAY_KEY_SECRET || '',
+const respondPaymentError = (res: Response, error: any): void => {
+  if (error instanceof ProviderPaymentVerificationError) {
+    res.status(error.statusCode).json({ success: false, code: error.code, message: error.message });
+    return;
+  }
+
+  console.error('[WALLET] Payment error:', error);
+  res.status(500).json({ success: false, message: 'Payment processing failed' });
+};
+
+const respondRechargeOrder = async (
+  res: Response,
+  db: ReturnType<typeof getDb>,
+  order: any,
+  providerId: string,
+  expectedAmount: Money
+): Promise<void> => {
+  const storedAmount = Money.from(order.total_amount).round();
+  if (storedAmount.toPg() !== expectedAmount.toPg()) {
+    res.status(409).json({ success: false, message: 'Idempotency key was already used for a different recharge order' });
+    return;
+  }
+
+  if (order.status === 'paid') {
+    const credit = await db.query(
+      `SELECT balance_after FROM provider.wallet_transactions
+       WHERE provider_id = $1 AND reference_type = 'wallet_recharge'
+         AND reference_id = $2 AND status = 'success' LIMIT 1`,
+      [providerId, order.razorpay_payment_id]
+    );
+    if (!credit.rows[0]) {
+      res.status(409).json({ success: false, message: 'Recharge order is paid but its wallet credit is missing' });
+      return;
+    }
+    res.json({
+      success: true,
+      alreadyProcessed: true,
+      message: 'Recharge was already credited',
+      dbOrderId: order.id,
+      amount: storedAmount.toNumber(),
+      currency: 'INR',
+      balanceAfter: Number(credit.rows[0].balance_after),
+    });
+    return;
+  }
+
+  if (order.status !== 'pending' || !order.razorpay_order_id) {
+    res.status(409).json({ success: false, message: 'Recharge order is not payable' });
+    return;
+  }
+
+  res.json({
+    success: true,
+    rzpOrder: { id: order.razorpay_order_id, amount: Money.toPaise(storedAmount), currency: 'INR' },
+    orderId: order.razorpay_order_id,
+    dbOrderId: order.id,
+    key_id: getRazorpayCredentials().keyId,
+    amount: Money.toPaise(storedAmount),
   });
+};
 
 export const createRechargeOrder = async (req: AuthRequest, res: Response): Promise<void> => {
   try {
     const { amount } = req.body;
-    if (!amount || typeof amount !== 'number' || amount < 500) {
+    if (typeof amount !== 'number' || !Number.isFinite(amount)) {
+      res.status(400).json({ message: 'A valid recharge amount is required' });
+      return;
+    }
+
+    const rechargeAmount = Money.from(amount).round();
+    if (!rechargeAmount.gte(Money.from(500))) {
       res.status(400).json({ message: 'Minimum recharge amount is ₹500' });
+      return;
+    }
+    if (Money.toPaise(rechargeAmount) !== amount * 100) {
+      res.status(400).json({ message: 'Recharge amount cannot have fractions of a paise' });
       return;
     }
 
@@ -28,58 +98,94 @@ export const createRechargeOrder = async (req: AuthRequest, res: Response): Prom
       return;
     }
 
-    const razorpay = getRazorpay();
+    const db = getDb();
+    const rawIdempotencyKey = String(
+      req.headers['idempotency-key'] || req.headers['x-idempotency-key'] || req.body?.idempotency_key || ''
+    ).trim();
+    if (!rawIdempotencyKey || rawIdempotencyKey.length > 200) {
+      res.status(400).json({ message: 'A valid Idempotency-Key header is required' });
+      return;
+    }
+    const idempotencyKey = `wallet_recharge:${rawIdempotencyKey}`;
+
+    const existing = await db.query(
+      `SELECT * FROM provider.provider_orders
+       WHERE provider_id = $1 AND order_type = 'wallet_recharge' AND idempotency_key = $2
+       LIMIT 1`,
+      [provider.id, idempotencyKey]
+    );
+    if (existing.rows[0]) {
+      await respondRechargeOrder(res, db, existing.rows[0], provider.id, rechargeAmount);
+      return;
+    }
+
+    const credentials = getRazorpayCredentials();
+    const razorpay = createRazorpayClient(credentials);
     const rzpOrder = await razorpay.orders.create({
-      amount: amount * 100,
+      amount: Money.toPaise(rechargeAmount),
       currency: 'INR',
-      receipt: `recharge_${Date.now()}`
+      receipt: `recharge_${provider.id.slice(-12)}_${Date.now()}`,
+      notes: { provider_id: String(provider.id), purpose: 'WALLET_RECHARGE' },
     });
 
-    res.json({
+    let orderRes;
+    try {
+      orderRes = await db.query(
+        `INSERT INTO provider.provider_orders (
+           provider_id, order_type, items, total_amount, currency, status,
+           idempotency_key, razorpay_order_id
+         ) VALUES ($1, 'wallet_recharge', $2::jsonb, $3, 'INR', 'pending', $4, $5)
+         RETURNING *`,
+        [
+          provider.id,
+          JSON.stringify({ purpose: 'WALLET_RECHARGE' }),
+          rechargeAmount.toPg(),
+          idempotencyKey,
+          rzpOrder.id,
+        ]
+      );
+    } catch (error: any) {
+      if (error?.code !== '23505' || error?.constraint !== 'uq_provider_orders_idempotency') {
+        throw error;
+      }
+      const replay = await db.query(
+        `SELECT * FROM provider.provider_orders
+         WHERE provider_id = $1 AND order_type = 'wallet_recharge' AND idempotency_key = $2
+         LIMIT 1`,
+        [provider.id, idempotencyKey]
+      );
+      if (!replay.rows[0]) throw error;
+      await respondRechargeOrder(res, db, replay.rows[0], provider.id, rechargeAmount);
+      return;
+    }
+
+    res.status(201).json({
+      success: true,
       rzpOrder,
-      orderId: rzpOrder.id
+      orderId: rzpOrder.id,
+      dbOrderId: orderRes.rows[0].id,
+      key_id: credentials.keyId,
+      amount: rzpOrder.amount,
+      currency: rzpOrder.currency,
     });
   } catch (error: any) {
-    console.error('[WALLET] Create recharge order error:', error);
-    res.status(500).json({ message: error.message });
+    respondPaymentError(res, error);
   }
 };
 
 export const verifyRecharge = async (req: AuthRequest, res: Response): Promise<void> => {
-  const { razorpay_order_id, razorpay_payment_id, razorpay_signature } = req.body;
-
-  if (!razorpay_order_id || !razorpay_payment_id || !razorpay_signature) {
-    res.status(400).json({ message: 'Missing payment verification fields' });
-    return;
-  }
-
-  const secret = process.env.RAZORPAY_KEY_SECRET;
-  if (!secret) {
-    console.error('[WALLET] RAZORPAY_KEY_SECRET is not configured');
-    res.status(500).json({ message: 'Payment verification misconfigured: secret missing' });
-    return;
-  }
-
-  const expectedSignature = crypto
-    .createHmac('sha256', secret)
-    .update(`${razorpay_order_id}|${razorpay_payment_id}`)
-    .digest('hex');
-
-  const expectedBuf = Buffer.from(expectedSignature, 'utf8');
-  const submittedBuf = Buffer.from(razorpay_signature, 'utf8');
-
-  if (expectedBuf.length !== submittedBuf.length || !crypto.timingSafeEqual(expectedBuf, submittedBuf)) {
-    res.status(400).json({ message: 'Invalid payment signature' });
-    return;
-  }
+  const client = await getDb().connect();
 
   try {
-    const razorpay = getRazorpay();
-    const rzpOrder = await razorpay.orders.fetch(razorpay_order_id);
-    const verifiedAmount = (rzpOrder as any).amount_paid / 100;
+    const {
+      razorpay_order_id: orderId,
+      razorpay_payment_id: paymentId,
+      razorpay_signature: signature,
+      dbOrderId,
+    } = req.body;
 
-    if (!verifiedAmount || verifiedAmount < 500) {
-      res.status(400).json({ message: `Payment amount ₹${verifiedAmount} is below minimum ₹500 or order not fully paid` });
+    if (!orderId || !paymentId || !signature) {
+      res.status(400).json({ message: 'Missing payment verification fields' });
       return;
     }
 
@@ -89,23 +195,147 @@ export const verifyRecharge = async (req: AuthRequest, res: Response): Promise<v
       return;
     }
 
-    const result = await recordWalletChangeAndAudit({
-      providerId: provider.id,
-      amount: verifiedAmount,
-      type: 'recharge',
-      action: 'Recharge',
-      source: 'Razorpay',
-      reason: `Razorpay wallet recharge of ₹${verifiedAmount}`,
-      remarks: `Payment ID: ${razorpay_payment_id}`,
-      referenceId: razorpay_payment_id,
-      paymentId: razorpay_payment_id,
-    });
+    const db = getDb();
+    const orderRes = dbOrderId
+      ? await db.query(
+          `SELECT * FROM provider.provider_orders
+           WHERE (id = public.try_uuid($1) OR legacy_mongo_id = $1)
+             AND provider_id = $2 AND order_type = 'wallet_recharge' LIMIT 1`,
+          [String(dbOrderId), provider.id]
+        )
+      : await db.query(
+          `SELECT * FROM provider.provider_orders
+           WHERE razorpay_order_id = $1 AND provider_id = $2 AND order_type = 'wallet_recharge' LIMIT 1`,
+          [String(orderId), provider.id]
+        );
 
-    const message = result.alreadyProcessed ? 'Payment already credited' : 'Recharge credited successfully';
-    res.json({ success: true, message, balanceAfter: result.newBalance || provider.wallet_balance });
+    const storedOrder = orderRes.rows[0];
+    if (!storedOrder) {
+      res.status(404).json({ message: 'Recharge order not found or does not belong to this provider' });
+      return;
+    }
+
+    if (
+      storedOrder.status === 'paid' &&
+      storedOrder.razorpay_order_id === String(orderId) &&
+      storedOrder.razorpay_payment_id === String(paymentId)
+    ) {
+      const credit = await db.query(
+        `SELECT balance_after FROM provider.wallet_transactions
+         WHERE provider_id = $1 AND reference_type = 'wallet_recharge'
+           AND reference_id = $2 AND status = 'success' LIMIT 1`,
+        [provider.id, String(paymentId)]
+      );
+      if (!credit.rows[0]) {
+        res.status(409).json({ message: 'Recharge order is paid but its wallet credit is missing' });
+        return;
+      }
+      res.json({
+        success: true,
+        message: 'Payment already credited',
+        amount: Money.from(storedOrder.total_amount).toNumber(),
+        currency: 'INR',
+        balanceAfter: Number(credit.rows[0].balance_after),
+      });
+      return;
+    }
+
+    const verified = await verifyCheckoutPayment(
+      { orderId: String(orderId), paymentId: String(paymentId), signature: String(signature) },
+      {
+        id: storedOrder.id,
+        providerId: provider.id,
+        razorpayOrderId: storedOrder.razorpay_order_id,
+        amount: storedOrder.total_amount,
+        currency: storedOrder.currency,
+      }
+    );
+
+    await client.query('BEGIN');
+    const lockedOrderRes = await client.query(
+      `SELECT * FROM provider.provider_orders WHERE id = $1 FOR UPDATE`,
+      [storedOrder.id]
+    );
+    const lockedOrder = lockedOrderRes.rows[0];
+
+    if (!lockedOrder || lockedOrder.provider_id !== provider.id || lockedOrder.razorpay_order_id !== verified.orderId) {
+      await client.query('ROLLBACK');
+      res.status(409).json({ message: 'Recharge order changed during verification' });
+      return;
+    }
+    if (!['pending', 'paid'].includes(lockedOrder.status)) {
+      await client.query('ROLLBACK');
+      res.status(409).json({ message: 'Recharge order is not payable' });
+      return;
+    }
+    if (lockedOrder.razorpay_payment_id && lockedOrder.razorpay_payment_id !== verified.paymentId) {
+      await client.query('ROLLBACK');
+      res.status(409).json({ message: 'Recharge order is already bound to another payment' });
+      return;
+    }
+
+    const paymentUse = await client.query(
+      `SELECT id FROM provider.provider_orders
+       WHERE status = 'paid' AND razorpay_payment_id = $1 AND id <> $2 LIMIT 1`,
+      [verified.paymentId, lockedOrder.id]
+    );
+    if (paymentUse.rows.length > 0) {
+      await client.query('ROLLBACK');
+      res.status(409).json({ success: false, message: 'Payment is already bound to another provider order' });
+      return;
+    }
+
+    const existingTx = await client.query(
+      `SELECT balance_after FROM provider.wallet_transactions
+       WHERE provider_id = $1 AND reference_type = 'wallet_recharge' AND reference_id = $2
+         AND status = 'success' LIMIT 1`,
+      [provider.id, verified.paymentId]
+    );
+
+    let balanceAfter: number;
+    let alreadyProcessed = false;
+    if (existingTx.rows[0]) {
+      balanceAfter = Number(existingTx.rows[0].balance_after);
+      alreadyProcessed = true;
+    } else {
+      const result = await recordWalletChangeAndAudit({
+        providerId: provider.id,
+        amount: verified.amount.toNumber(),
+        type: 'recharge',
+        action: 'Recharge',
+        source: 'Razorpay',
+        reason: `Razorpay wallet recharge of ${verified.amount.toDisplay()}`,
+        remarks: `Payment ID: ${verified.paymentId}`,
+        referenceType: 'wallet_recharge',
+        referenceId: verified.paymentId,
+        paymentId: verified.paymentId,
+        skipSocket: true,
+        client,
+      });
+      balanceAfter = Number(result.newBalance);
+      alreadyProcessed = Boolean(result.alreadyProcessed);
+    }
+
+    await client.query(
+      `UPDATE provider.provider_orders
+       SET status = 'paid', razorpay_payment_id = $1, updated_at = NOW()
+       WHERE id = $2`,
+      [verified.paymentId, lockedOrder.id]
+    );
+    await client.query('COMMIT');
+
+    res.json({
+      success: true,
+      message: alreadyProcessed ? 'Payment already credited' : 'Recharge credited successfully',
+      amount: verified.amount.toNumber(),
+      currency: 'INR',
+      balanceAfter,
+    });
   } catch (error: any) {
-    console.error('[WALLET] Verify payment error:', error);
-    res.status(500).json({ message: error.message });
+    await client.query('ROLLBACK').catch(() => {});
+    respondPaymentError(res, error);
+  } finally {
+    client.release();
   }
 };
 

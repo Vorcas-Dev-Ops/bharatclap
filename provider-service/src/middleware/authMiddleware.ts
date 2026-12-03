@@ -2,7 +2,12 @@ import jwt from 'jsonwebtoken';
 import { Request, Response, NextFunction } from 'express';
 import { getUserById } from '../utils/internalApi';
 import { ProviderRepository } from '../repositories/providerRepository';
-import { readAccessToken, requireRole } from '@bharatclap/shared';
+import {
+  readAccessToken,
+  requireRole,
+  PERMISSION_MATRIX as CANONICAL_PERMISSION_MATRIX,
+  hasAdminPermission as hasCanonicalAdminPermission,
+} from '@bharatclap/shared';
 
 // ponytail: provider routes allow provider + admin roles.
 // Admin support staff access provider pages via the frontend.
@@ -21,57 +26,20 @@ export interface AuthRequest extends Request {
   };
 }
 
-export const PERMISSION_MATRIX: Record<string, Record<string, string[]>> = {
-  super_admin: {
-    '*': ['*']
-  },
-  operations_admin: {
-    bookings: ['view', 'update', 'cancel'],
-    providers: ['view', 'update', 'release'],
-    payments: ['view'],
-    refunds: ['view']
-  },
-  finance_admin: {
-    payments: ['view', 'update'],
-    refunds: ['view', 'approve', 'reject'],
-    payouts: ['view', 'update']
-  },
-  support_admin: {
-    bookings: ['view'],
-    providers: ['view'],
-    refunds: ['view']
-  }
-};
+export const PERMISSION_MATRIX = CANONICAL_PERMISSION_MATRIX;
 
 /**
  * Check if an admin has permission for resource:action.
- * Priority: per-admin permissions[] → PERMISSION_MATRIX fallback.
+ * The canonical role matrix is a ceiling; the per-admin permissions[] list may
+ * narrow it but can never widen it, and a missing sub-role always denies.
  */
 function hasPermission(user: AuthRequest['user'], resource: string, action: string): boolean {
   if (!user) return false;
-
-  const adminRole = (user.admin_role || '').toLowerCase();
-  const isSuperAdmin = adminRole === 'super_admin';
-
-  // Super admin with no custom permissions → full access
-  if (isSuperAdmin && (!user.permissions || user.permissions.length === 0)) {
-    return true;
-  }
-
-  // Check per-admin permissions[] if populated
-  if (user.permissions && user.permissions.length > 0) {
-    return user.permissions.some(p => {
-      const [r, a] = p.split(':');
-      return (r === '*' || r === resource) && (a === '*' || a === action);
-    });
-  }
-
-  // Fallback to PERMISSION_MATRIX
-  const matrix = PERMISSION_MATRIX[adminRole];
-  if (!matrix) return isSuperAdmin;
-  if (matrix['*']?.includes('*')) return true;
-  const resourcePerms = matrix[resource];
-  return !!resourcePerms && (resourcePerms.includes(action) || resourcePerms.includes('*'));
+  return hasCanonicalAdminPermission(
+    { admin_role: user.admin_role, permissions: user.permissions },
+    resource,
+    action
+  );
 }
 
 export const checkPermission = (resource: string, action: string) => {
@@ -102,6 +70,34 @@ export const checkPermission = (resource: string, action: string) => {
     }
 
     res.status(403).json({ message: `Forbidden: Insufficient permissions for ${action} on ${resource}` });
+  };
+};
+
+/**
+ * Guard for an action that two different roles legitimately own.
+ *
+ * The per-partner dispatch pause lives on the admin "Provider Subscription
+ * Management" screen, which finance_admin can reach, but the switch itself is
+ * an operational dispatch control that operations_admin owns as well. Rather
+ * than inventing a new permission cell (and re-seeding
+ * auth.admin_permissions for it), the endpoint accepts EITHER of the two
+ * existing cells. Every other guard still uses the single-resource
+ * checkPermission, so this stays an exception and not a new pattern.
+ */
+export const checkAnyPermission = (guards: Array<[string, string]>) => {
+  return (req: AuthRequest, res: Response, next: NextFunction): void => {
+    if (!req.user) {
+      res.status(401).json({ message: 'Not authenticated' });
+      return;
+    }
+
+    const allowed = guards.some(([resource, action]) => hasPermission(req.user, resource, action));
+    if (allowed) {
+      return next();
+    }
+
+    const required = guards.map(([resource, action]) => `${resource}:${action}`).join(' or ');
+    res.status(403).json({ message: `Forbidden: Requires one of [${required}]` });
   };
 };
 
@@ -136,7 +132,7 @@ export const protect = async (req: AuthRequest, res: Response, next: NextFunctio
         return;
       }
 
-      if (user.isDeleted || user.status === 'blocked') {
+      if (user.isDeleted || (user.status && String(user.status).toLowerCase() !== 'active')) {
         res.status(403).json({ code: 'ACCOUNT_BLOCKED', message: 'User account has been blocked or deleted. Please contact support.' });
         return;
       }
@@ -152,18 +148,29 @@ export const protect = async (req: AuthRequest, res: Response, next: NextFunctio
         _id: (user._id || user.id || decoded.id).toString(),
         role: user.role,
         subject_type: decoded.subject_type || (user.role === 'admin' ? 'admin' : undefined),
-        admin_role: user.admin_role || decoded.admin_role || 'super_admin',
+        // Live record only — never fall back to the token claim.
+        admin_role: user.admin_role || undefined,
         permissions: user.permissions || [],
         name: user.name,
         profile_image: user.profile_image
       };
 
-      // Provider-specific account status boundary
+      // Provider-specific account status boundary.
+      //
+      // The lookup has to include soft-deleted rows: findByUserId filters them
+      // out, which made the deleted_at branch below unreachable and let a
+      // deleted partner keep issuing authenticated requests until a later
+      // endpoint tried to insert a profile for it and hit ux_provider_user.
       if (req.user && req.user.role === 'provider') {
-        const provider = await ProviderRepository.findByUserId(req.user._id);
+        const provider = await ProviderRepository.findByUserIdIncludingDeleted(req.user._id);
         if (provider) {
           if (provider.deleted_at) {
             res.status(403).json({ code: 'PROVIDER_DELETED', message: 'Provider account has been deleted.' });
+            return;
+          }
+          // Match buildAccountState precedence: suspended checked before blocked
+          if (provider.status === 'suspended') {
+            res.status(403).json({ code: 'PROVIDER_SUSPENDED', message: 'Provider account is temporarily suspended. Please contact support.' });
             return;
           }
           if (provider.status === 'blocked') {
@@ -187,7 +194,13 @@ export const protect = async (req: AuthRequest, res: Response, next: NextFunctio
   };
 
 export const admin = (req: AuthRequest, res: Response, next: NextFunction): void => {
-  if (req.user && (req.user.subject_type === 'admin' || req.user.role === 'admin' || req.user.role === 'super_admin')) {
+  const user = req.user;
+  const role = (user?.role || '').toLowerCase();
+  const isAdminPrincipal = !!user && (user.subject_type === 'admin' || role === 'admin' || role === 'super_admin');
+  // The sub-role must be the ASSIGNED one from the live record. An admin
+  // principal without one has no matrix row, so it is refused here rather than
+  // being guessed at by the route-level permission gate.
+  if (isAdminPrincipal && user!.admin_role) {
     next();
   } else {
     res.status(403).json({ message: 'Not authorized as an admin' });

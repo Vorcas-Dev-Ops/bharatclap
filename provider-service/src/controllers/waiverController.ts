@@ -14,7 +14,7 @@ export const grantWaiver = async (req: Request, res: Response) => {
       `INSERT INTO provider.waivers (
          provider_id, waiver_type, amount, currency, reason
        ) VALUES (
-         (SELECT id FROM provider.providers WHERE id::text = $1 OR legacy_mongo_id = $1 LIMIT 1),
+         (SELECT id FROM provider.providers WHERE id = public.try_uuid($1) OR legacy_mongo_id = $1 LIMIT 1),
          $2, $3, 'INR', $4
        ) RETURNING *`,
       [providerId, waiverType, Number(amount) || 0, reason || null]

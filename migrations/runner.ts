@@ -97,6 +97,12 @@ const run = async () => {
   const pgUrl = process.env.DATABASE_URL || process.env.PG_URL || 'postgresql://postgres:postgres@localhost:5432/bharatclap_migration_test';
   const client = new Client({ connectionString: pgUrl });
   await client.connect();
+  // A migration may legitimately take minutes (an index build on a large
+  // table). The server wide statement_timeout that the compose `postgres`
+  // service sets would kill it mid-flight, so this session opts out. The
+  // per-session timeout the pg Pool sends in the startup packet is not
+  // involved here — the runner talks to Postgres directly.
+  await client.query('SET statement_timeout = 0');
 
   console.log(`\n═══ BharatClap Migration Runner ═══`);
   console.log(`Database: ${pgUrl.replace(/\/\/.*:.*@/, '//<credentials>@')}`);

@@ -36,6 +36,24 @@ export const getProviders = async (req: Request, res: Response): Promise<void> =
       conditions.push(`is_busy = TRUE`);
     } else if (status === 'offline') {
       conditions.push(`availability_status = 'offline'`);
+    } else if (status === 'pending') {
+      // Every new partner is kyc_status='pending' from registration, so the
+      // pending queue lists BOTH kinds of pending partner:
+      //   * submitted     — onboarding_status <> 'DRAFT': the application was
+      //     sent for review and can be approved.
+      //   * not submitted — onboarding_status = 'DRAFT': the partner registered
+      //     but never sent the application, so it CANNOT be approved.
+      // The optional `submitted` query parameter narrows the queue to one of
+      // the two. The numbers behind the tab badge and the dashboard tile come
+      // from the server (getProviderStats / admin kyc-queue-stats), never from
+      // the rows that happen to be on the current page.
+      conditions.push(`kyc_status = 'pending'`);
+      const submittedFilter = String(req.query.submitted || '').trim().toLowerCase();
+      if (submittedFilter === 'submitted' || submittedFilter === 'true') {
+        conditions.push(`onboarding_status <> 'DRAFT'`);
+      } else if (submittedFilter === 'not_submitted' || submittedFilter === 'false') {
+        conditions.push(`onboarding_status = 'DRAFT'`);
+      }
     } else if (status && status !== 'all') {
       params.push(status);
       conditions.push(`kyc_status = $${params.length}`);
@@ -157,6 +175,8 @@ export const getProviderStats = async (req: Request, res: Response): Promise<voi
       `SELECT 
          COUNT(*)::int as total,
          COUNT(*) FILTER (WHERE kyc_status = 'pending')::int as pending,
+         COUNT(*) FILTER (WHERE kyc_status = 'pending' AND onboarding_status <> 'DRAFT')::int as pending_submitted,
+         COUNT(*) FILTER (WHERE kyc_status = 'pending' AND onboarding_status = 'DRAFT')::int as pending_not_submitted,
          COUNT(*) FILTER (WHERE kyc_status = 'verified')::int as verified
        FROM provider.providers
        WHERE deleted_at IS NULL`
@@ -165,7 +185,44 @@ export const getProviderStats = async (req: Request, res: Response): Promise<voi
     res.json({
       total: Number(row.total) || 0,
       pending: Number(row.pending) || 0,
+      pendingSubmitted: Number(row.pending_submitted) || 0,
+      pendingNotSubmitted: Number(row.pending_not_submitted) || 0,
       verified: Number(row.verified) || 0
+    });
+  } catch (error: any) {
+    res.status(500).json({ message: error.message });
+  }
+};
+
+/**
+ * Authoritative counts for the pending-KYC queue (admin panel).
+ *
+ * The tab badge and the dashboard "Approve KYC" tile read THESE numbers, not a
+ * count of the rows that happen to be on the current page — a page-scoped
+ * count is what made the badge disagree with the queue it labelled.
+ */
+export const getKycQueueStatsAdmin = async (req: Request, res: Response): Promise<void> => {
+  try {
+    const db = getDb();
+    const resRow = await db.query(
+      `SELECT 
+         COUNT(*) FILTER (WHERE kyc_status = 'pending')::int as pending,
+         COUNT(*) FILTER (WHERE kyc_status = 'pending' AND onboarding_status <> 'DRAFT')::int as pending_submitted,
+         COUNT(*) FILTER (WHERE kyc_status = 'pending' AND onboarding_status = 'DRAFT')::int as pending_not_submitted,
+         COUNT(*) FILTER (WHERE kyc_status = 'pending' AND onboarding_status = 'UNDER_REVIEW')::int as pending_actionable,
+         COUNT(*) FILTER (WHERE kyc_status = 'verified')::int as verified,
+         COUNT(*) FILTER (WHERE kyc_status = 'rejected')::int as rejected
+       FROM provider.providers
+       WHERE deleted_at IS NULL`
+    );
+    const row = resRow.rows[0] || {};
+    res.json({
+      pending: Number(row.pending) || 0,
+      pendingSubmitted: Number(row.pending_submitted) || 0,
+      pendingNotSubmitted: Number(row.pending_not_submitted) || 0,
+      pendingActionable: Number(row.pending_actionable) || 0,
+      verified: Number(row.verified) || 0,
+      rejected: Number(row.rejected) || 0
     });
   } catch (error: any) {
     res.status(500).json({ message: error.message });
@@ -200,7 +257,6 @@ export const getProviderById = async (req: Request, res: Response): Promise<void
 // @access  Private/Admin
 export const createProvider = async (req: Request, res: Response): Promise<void> => {
   try {
-    const db = getDb();
     const { name, email, phone, password, profile_image, availability_status } = req.body;
 
     let user_id = req.body.user_id;
@@ -223,21 +279,25 @@ export const createProvider = async (req: Request, res: Response): Promise<void>
       return;
     }
 
-    const existing = await ProviderRepository.findByUserId(String(user_id));
-    if (existing) {
-      res.status(400).json({ message: 'Provider profile already exists for this user' });
+    // Race-safe provisioning. A plain INSERT failed with
+    // `duplicate key value violates unique constraint "ux_provider_user"` when
+    // the profile already existed (including a soft-deleted one, which still
+    // owns the unique index) or when two admins created it at the same time.
+    const { provider: provisioned, created } = await ProviderRepository.provisionForUser(
+      String(user_id),
+      { availabilityStatus: availability_status }
+    );
+
+    if (!created) {
+      res.status(400).json({
+        message: provisioned.deleted_at
+          ? 'Provider profile already exists for this user (the previous profile was deleted)'
+          : 'Provider profile already exists for this user',
+      });
       return;
     }
 
-    const insertRes = await db.query(
-      `INSERT INTO provider.providers (
-         user_id, availability_status, kyc_status, onboarding_status, is_verified
-       ) VALUES ($1, COALESCE($2, 'offline'), 'pending', 'DRAFT', FALSE)
-       RETURNING *`,
-      [user_id, availability_status]
-    );
-
-    const provider = insertRes.rows[0];
+    const provider = provisioned;
     await initializeProviderWalletOnce(provider.id, 0);
 
     const users = await getUsersBatch([String(user_id)]);
@@ -288,9 +348,13 @@ export const updateProvider = async (req: Request, res: Response): Promise<void>
       if (status === 'verified') {
         updates.push(`is_verified = TRUE`);
         updates.push(`onboarding_status = 'APPROVED'`);
+        // Approving clears any previously stored rejection reason.
+        updates.push(`kyc_rejection_reason = NULL`);
       } else if (status === 'rejected') {
         updates.push(`is_verified = FALSE`);
         updates.push(`onboarding_status = 'ACTION_REQUIRED'`);
+        values.push(kyc_rejection_reason || null);
+        updates.push(`kyc_rejection_reason = $${values.length}`);
       }
     } else if (is_verified !== undefined) {
       values.push(Boolean(is_verified));
@@ -298,7 +362,7 @@ export const updateProvider = async (req: Request, res: Response): Promise<void>
     }
 
     const updateRes = await db.query(
-      `UPDATE provider.providers SET ${updates.join(', ')} WHERE id::text = $1 RETURNING *`,
+      `UPDATE provider.providers SET ${updates.join(', ')} WHERE id = public.try_uuid($1) RETURNING *`,
       values
     );
 
@@ -351,7 +415,7 @@ export const deleteProvider = async (req: Request, res: Response): Promise<void>
        SET deleted_at = NOW(),
            status = 'blocked',
            availability_status = 'offline'
-       WHERE id::text = $1 OR legacy_mongo_id = $1`,
+       WHERE id = public.try_uuid($1) OR legacy_mongo_id = $1`,
       [req.params.id]
     );
 
@@ -363,7 +427,7 @@ export const deleteProvider = async (req: Request, res: Response): Promise<void>
     await db.query(
       `UPDATE provider.provider_services
        SET is_active = FALSE
-       WHERE provider_id::text = $1`,
+       WHERE provider_id = public.try_uuid($1)`,
       [req.params.id]
     );
 
@@ -598,7 +662,7 @@ export const updateKitPickupStatus = async (req: Request, res: Response): Promis
       `UPDATE provider.provider_orders
        SET status = COALESCE($2, status),
            updated_at = NOW()
-       WHERE id::text = $1 OR legacy_mongo_id = $1
+       WHERE id = public.try_uuid($1) OR legacy_mongo_id = $1
        RETURNING *`,
       [id, fulfillmentStatus]
     );
@@ -614,11 +678,146 @@ export const updateKitPickupStatus = async (req: Request, res: Response): Promis
   }
 };
 
+/**
+ * The admin screen "Provider Subscription Policies" edits one card per tier:
+ * { policyKey, name, description, requiresWallet, deductsLeadFee, durationDays,
+ *   gracePeriodDays, isActive }.
+ *
+ * The table stores the tier plus a `rules` jsonb bag. The translation between
+ * the two happens exactly once, here, so the screen always receives the shape
+ * it renders and the saved values always land back in the same bag.
+ */
+const SUBSCRIPTION_POLICY_DEFAULTS: Record<string, Record<string, any>> = {
+  wallet_based: {
+    name: 'Wallet-Based',
+    description:
+      'Default model. The partner pays the standard lead fee from the wallet for every job they accept, so the wallet must stay above the minimum balance.',
+    requiresWallet: true,
+    deductsLeadFee: true,
+    durationDays: 30,
+    gracePeriodDays: 7,
+  },
+  free_trial: {
+    name: 'Free Trial',
+    description:
+      'Zero-fee trial window for a new or returning partner. The wallet balance is not checked and no lead fee is deducted while the trial runs.',
+    requiresWallet: false,
+    deductsLeadFee: false,
+    durationDays: 30,
+    gracePeriodDays: 7,
+  },
+  premium: {
+    name: 'Premium',
+    description:
+      'Paid zero-fee access tier. The wallet balance is not checked and no lead fee is deducted while the subscription is active.',
+    requiresWallet: false,
+    deductsLeadFee: false,
+    durationDays: 365,
+    gracePeriodDays: 7,
+  },
+  sponsored: {
+    name: 'Sponsored',
+    description:
+      'Zero-fee access tier granted by a campaign or a partner manager. The wallet balance is not checked and no lead fee is deducted while the sponsorship runs.',
+    requiresWallet: false,
+    deductsLeadFee: false,
+    durationDays: 365,
+    gracePeriodDays: 7,
+  },
+};
+
+// The order the cards are rendered in — the billing-model cascade the
+// platform actually implements (wallet fallback → trial → paid → sponsored).
+const SUBSCRIPTION_POLICY_ORDER = ['wallet_based', 'free_trial', 'premium', 'sponsored'];
+
+const toSubscriptionPolicy = (row: any) => {
+  const rules = row?.rules && typeof row.rules === 'object' ? row.rules : {};
+  const tier = String(row?.tier || '');
+  const fallback = SUBSCRIPTION_POLICY_DEFAULTS[tier] || {};
+  const num = (value: unknown, fallbackValue: number): number => {
+    const parsed = Number(value);
+    return Number.isFinite(parsed) ? parsed : fallbackValue;
+  };
+
+  return {
+    _id: String(row?.id),
+    tier,
+    policyKey: tier,
+    name: typeof rules.name === 'string' && rules.name.trim() ? rules.name : (fallback.name || tier),
+    description: typeof rules.description === 'string' ? rules.description : (fallback.description || ''),
+    requiresWallet:
+      typeof rules.requiresWallet === 'boolean'
+        ? rules.requiresWallet
+        : fallback.requiresWallet !== false,
+    deductsLeadFee:
+      typeof rules.deductsLeadFee === 'boolean'
+        ? rules.deductsLeadFee
+        : fallback.deductsLeadFee !== false,
+    durationDays: num(rules.durationDays, fallback.durationDays ?? 30),
+    gracePeriodDays: num(rules.gracePeriodDays, fallback.gracePeriodDays ?? 7),
+    isActive: typeof rules.isActive === 'boolean' ? rules.isActive : true,
+    pricing: row?.pricing && typeof row.pricing === 'object' ? row.pricing : {},
+    updated_at: row?.updated_at || null,
+  };
+};
+
+const sortSubscriptionPolicies = (rows: any[]) => {
+  const order = (tier: string): number => {
+    const idx = SUBSCRIPTION_POLICY_ORDER.indexOf(tier);
+    return idx === -1 ? SUBSCRIPTION_POLICY_ORDER.length : idx;
+  };
+  return [...rows].sort(
+    (a, b) => order(String(a.tier)) - order(String(b.tier)) || String(a.tier).localeCompare(String(b.tier))
+  );
+};
+
+/**
+ * Seeds the default policy catalogue when the table is empty so the screen is
+ * never blank. Idempotent: it only writes when there is nothing to show.
+ */
+const seedSubscriptionPoliciesIfEmpty = async (db: ReturnType<typeof getDb>): Promise<void> => {
+  const existing = await db.query(`SELECT COUNT(*)::int as count FROM provider.subscription_policies`);
+  if (Number(existing.rows[0]?.count || 0) > 0) return;
+
+  const tiers = SUBSCRIPTION_POLICY_ORDER;
+  const values: string[] = [];
+  const params: any[] = [];
+  tiers.forEach((tier, idx) => {
+    const base = idx * 3 + 1;
+    params.push(tier);
+    values.push(`($${base}, $${base + 1}::jsonb, $${base + 2}::jsonb)`);
+  });
+  tiers.forEach((tier, idx) => {
+    const base = idx * 3 + 1;
+    const def = SUBSCRIPTION_POLICY_DEFAULTS[tier];
+    params.push(
+      JSON.stringify({
+        name: def.name,
+        description: def.description,
+        requiresWallet: def.requiresWallet,
+        deductsLeadFee: def.deductsLeadFee,
+        durationDays: def.durationDays,
+        gracePeriodDays: def.gracePeriodDays,
+        isActive: true,
+      })
+    );
+    params.push(JSON.stringify({ model: tier, currency: 'INR', leadFee: def.deductsLeadFee ? 100 : 0 }));
+  });
+
+  await db.query(
+    `INSERT INTO provider.subscription_policies (tier, rules, pricing) VALUES ${values.join(', ')}
+     ON CONFLICT (tier) DO NOTHING`,
+    params
+  );
+};
+
 export const getSubscriptionPolicies = async (req: Request, res: Response): Promise<void> => {
   try {
     const db = getDb();
-    const polRes = await db.query(`SELECT * FROM provider.subscription_policies ORDER BY created_at ASC`);
-    res.json(polRes.rows.map(p => ({ ...p, _id: p.id })));
+    await seedSubscriptionPoliciesIfEmpty(db);
+
+    const polRes = await db.query(`SELECT * FROM provider.subscription_policies`);
+    res.json(sortSubscriptionPolicies(polRes.rows).map(p => toSubscriptionPolicy(p)));
   } catch (error: any) {
     res.status(500).json({ message: error.message });
   }
@@ -627,15 +826,56 @@ export const getSubscriptionPolicies = async (req: Request, res: Response): Prom
 export const upsertSubscriptionPolicy = async (req: Request, res: Response): Promise<void> => {
   try {
     const db = getDb();
-    const { tier, rules, pricing } = req.body;
+    const body = req.body || {};
+
+    // The admin screen POSTs the whole policy card (flat, camelCase). Older
+    // callers POST { tier, rules, pricing }. Both shapes are accepted.
+    const tier = String(body.policyKey || body.tier || '').trim();
+    if (!tier) {
+      res.status(400).json({ message: 'policyKey (or tier) is required' });
+      return;
+    }
+
+    const incomingRules = body.rules && typeof body.rules === 'object' ? body.rules : {};
+    // Only the fields the caller actually sent become part of the patch, so a
+    // partial save never wipes the rest of the policy.
+    const rules: Record<string, any> = {
+      ...incomingRules,
+      ...(body.name !== undefined ? { name: String(body.name) } : {}),
+      ...(body.description !== undefined ? { description: String(body.description) } : {}),
+      ...(typeof body.requiresWallet === 'boolean' ? { requiresWallet: body.requiresWallet } : {}),
+      ...(typeof body.deductsLeadFee === 'boolean' ? { deductsLeadFee: body.deductsLeadFee } : {}),
+      ...(body.durationDays !== undefined ? { durationDays: Number(body.durationDays) } : {}),
+      ...(body.gracePeriodDays !== undefined ? { gracePeriodDays: Number(body.gracePeriodDays) } : {}),
+      ...(typeof body.isActive === 'boolean' ? { isActive: body.isActive } : {}),
+    };
+
+    const pricing = body.pricing && typeof body.pricing === 'object' ? body.pricing : {};
+
+    // One row per tier: the save UPDATES the existing policy instead of
+    // appending a duplicate (the unique index on tier makes this atomic).
     const polRes = await db.query(
       `INSERT INTO provider.subscription_policies (tier, rules, pricing)
        VALUES ($1, $2::jsonb, $3::jsonb)
+       ON CONFLICT (tier) DO UPDATE
+       SET rules = provider.subscription_policies.rules || EXCLUDED.rules,
+           pricing = provider.subscription_policies.pricing || EXCLUDED.pricing,
+           updated_at = NOW()
        RETURNING *`,
-      [tier || 'default', JSON.stringify(rules || {}), JSON.stringify(pricing || {})]
+      [tier, JSON.stringify(rules), JSON.stringify(pricing)]
     );
-    res.json({ success: true, policy: polRes.rows[0] });
+
+    res.json({ success: true, policy: toSubscriptionPolicy(polRes.rows[0]) });
   } catch (error: any) {
+    // The unique index on tier is what makes the upsert atomic. If the
+    // deployment is missing migration 091, say so instead of failing blind.
+    if (String(error?.code) === '23505' || /unique or exclusion constraint/i.test(error?.message || '')) {
+      res.status(409).json({
+        message:
+          'Subscription policies need the unique tier index. Apply migration 091_subscription_policy_upsert.sql and retry.',
+      });
+      return;
+    }
     res.status(500).json({ message: error.message });
   }
 };
@@ -644,9 +884,23 @@ export const updateProviderSubscriptionAdmin = async (req: any, res: Response): 
   try {
     const db = getDb();
     const { id } = req.params;
-    const { subscriptionType, accessMode, durationOption, customEndDate } = req.body;
+    const { subscriptionType, accessMode, durationOption, customEndDate, reason } = req.body;
 
     const isFree = subscriptionType === 'free_trial' || subscriptionType === 'free_access';
+
+    // Pre-load for 404 handling + immutable audit trail (old snapshot).
+    const oldRes = await db.query(
+      `SELECT id, subscription_type, access_mode, subscription_status, subscription_end_date
+       FROM provider.providers
+       WHERE (id = public.try_uuid($1) OR legacy_mongo_id = $1) AND deleted_at IS NULL
+       LIMIT 1`,
+      [id]
+    );
+    if (oldRes.rows.length === 0) {
+      res.status(404).json({ message: 'Provider not found' });
+      return;
+    }
+    const oldRow = oldRes.rows[0];
 
     // Calculate end date for free trial
     let endDate: string | null = null;
@@ -657,6 +911,8 @@ export const updateProviderSubscriptionAdmin = async (req: any, res: Response): 
         endDate = new Date(Date.now() + 30 * 86400000).toISOString();
       } else if (durationOption === '90_days') {
         endDate = new Date(Date.now() + 90 * 86400000).toISOString();
+      } else if (durationOption === '7_days') {
+        endDate = new Date(Date.now() + 7 * 86400000).toISOString();
       } else {
         // Default 30 days
         endDate = new Date(Date.now() + 30 * 86400000).toISOString();
@@ -671,17 +927,44 @@ export const updateProviderSubscriptionAdmin = async (req: any, res: Response): 
            subscription_start_date = CASE WHEN $4::boolean THEN NOW() ELSE subscription_start_date END,
            subscription_end_date = CASE WHEN $5::timestamptz IS NOT NULL THEN $5::timestamptz ELSE subscription_end_date END,
            updated_at = NOW()
-       WHERE id::text = $1 OR legacy_mongo_id = $1
+       WHERE id = $1
        RETURNING *`,
-      [id, subscriptionType || 'standard', accessMode || 'standard', isFree, endDate]
+      [oldRow.id, subscriptionType || 'standard', accessMode || 'standard', isFree, endDate]
     );
 
-    if (updRes.rows.length === 0) {
-      res.status(404).json({ message: 'Provider not found' });
-      return;
+    const newRow = updRes.rows[0];
+
+    // Best-effort audit trail: an admin subscription change must be reviewable
+    // in the modal history. Never fail the mutation because the log write broke.
+    try {
+      const adminId = String(req.user?.id || req.user?._id || '') || null;
+      await db.query(
+        `INSERT INTO provider.subscription_audit_logs (
+           provider_id, action, old_value, new_value, performed_by
+         ) VALUES ($1, 'admin_subscription_update', $2, $3, $4)`,
+        [
+          oldRow.id,
+          JSON.stringify({
+            subscription_type: oldRow.subscription_type,
+            access_mode: oldRow.access_mode,
+            subscription_status: oldRow.subscription_status,
+            subscription_end_date: oldRow.subscription_end_date
+          }),
+          JSON.stringify({
+            subscription_type: newRow.subscription_type,
+            access_mode: newRow.access_mode,
+            subscription_status: newRow.subscription_status,
+            subscription_end_date: newRow.subscription_end_date,
+            reason: reason ? String(reason) : null
+          }),
+          adminId
+        ]
+      );
+    } catch (auditErr: any) {
+      console.error('[SUBSCRIPTION AUDIT] admin update log failed:', auditErr?.message);
     }
 
-    res.json({ success: true, provider: updRes.rows[0] });
+    res.json({ success: true, provider: newRow });
   } catch (error: any) {
     res.status(500).json({ message: error.message });
   }
@@ -690,21 +973,40 @@ export const updateProviderSubscriptionAdmin = async (req: any, res: Response): 
 export const getSubscriptionDashboardStatsAdmin = async (req: Request, res: Response): Promise<void> => {
   try {
     const db = getDb();
+    // Plan buckets must be MUTUALLY EXCLUSIVE, otherwise one partner holding
+    // both a billing model (subscription_type) and an access tier (access_mode)
+    // is counted twice: the dashboard's stacked mix then sums to more than
+    // `total`, the percentages are meaningless, and partners on the 'standard'
+    // default fell into no bucket at all (the card rendered all zeros).
+    // Cascade: sponsored > premium > free_trial > standard/wallet catch-all.
     const statsRes = await db.query(
       `SELECT 
-         COUNT(*) FILTER (WHERE subscription_type = 'wallet_based' OR subscription_type IS NULL)::int as wallet_based,
-         COUNT(*) FILTER (WHERE subscription_type = 'free_trial')::int as free_trial,
+         COUNT(*)::int as total,
+         COUNT(*) FILTER (WHERE COALESCE(access_mode, '') NOT IN ('premium', 'sponsored')
+                            AND COALESCE(subscription_type, '') <> 'free_trial')::int as wallet_based,
+         COUNT(*) FILTER (WHERE COALESCE(access_mode, '') NOT IN ('premium', 'sponsored')
+                            AND subscription_type = 'free_trial')::int as free_trial,
          COUNT(*) FILTER (WHERE access_mode = 'premium')::int as premium,
-         COUNT(*) FILTER (WHERE access_mode = 'sponsored')::int as sponsored
+         COUNT(*) FILTER (WHERE access_mode = 'sponsored')::int as sponsored,
+         COUNT(*) FILTER (WHERE subscription_status IN ('active', 'expiring')
+                            AND subscription_end_date IS NOT NULL
+                            AND subscription_end_date > NOW()
+                            AND subscription_end_date <= NOW() + INTERVAL '7 days')::int as expiring_this_week,
+         COUNT(*) FILTER (WHERE subscription_status = 'grace_period')::int as grace_period,
+         COUNT(*) FILTER (WHERE subscription_status = 'expired')::int as expired
        FROM provider.providers
        WHERE deleted_at IS NULL`
     );
     const row = statsRes.rows[0] || {};
     res.json({
+      total: Number(row.total) || 0,
       walletBased: Number(row.wallet_based) || 0,
       freeTrial: Number(row.free_trial) || 0,
       premium: Number(row.premium) || 0,
-      sponsored: Number(row.sponsored) || 0
+      sponsored: Number(row.sponsored) || 0,
+      expiringThisWeek: Number(row.expiring_this_week) || 0,
+      gracePeriod: Number(row.grace_period) || 0,
+      expired: Number(row.expired) || 0
     });
   } catch (error: any) {
     res.status(500).json({ message: error.message });
@@ -716,13 +1018,20 @@ export const getProviderAuditLogsAdmin = async (req: Request, res: Response): Pr
     const db = getDb();
     const { providerId } = req.params;
     const logsRes = await db.query(
-      `SELECT * FROM provider.wallet_audit_logs
-       WHERE provider_id::text = $1 OR legacy_mongo_id = $1
-       ORDER BY created_at DESC
+      `SELECT sal.id, sal.provider_id, sal.action, sal.old_value, sal.new_value,
+              sal.performed_by, sal.created_at,
+              u.name AS performed_by_name, u.email AS performed_by_email
+       FROM provider.subscription_audit_logs sal
+       LEFT JOIN auth.users u ON u.id = sal.performed_by
+       WHERE sal.provider_id = public.try_uuid($1) OR sal.legacy_mongo_id = $1
+       ORDER BY sal.created_at DESC
        LIMIT 50`,
       [providerId]
     );
-    res.json(logsRes.rows);
+    res.json(logsRes.rows.map(r => ({
+      ...r,
+      performed_by: r.performed_by_name || r.performed_by_email || r.performed_by || 'system'
+    })));
   } catch (error: any) {
     res.status(500).json({ message: error.message });
   }
@@ -731,9 +1040,24 @@ export const getProviderAuditLogsAdmin = async (req: Request, res: Response): Pr
 export const getWalletCenterStatsAdmin = async (req: Request, res: Response): Promise<void> => {
   try {
     const db = getDb();
+    // Every card on "Admin Wallet & Subscription Center" is derived from the
+    // live provider rows:
+    //   low balance      → wallet credit below the ₹100 lead-fee threshold
+    //   free access      → trial / free-access billing OR a premium /
+    //                       sponsored access tier (zero-fee partners)
+    //   grace period     → subscription currently inside its 7-day soft landing
+    //   blocked COD dues → dispatch restricted until the cash is remitted
     const statsRes = await db.query(
       `SELECT 
          COUNT(*) FILTER (WHERE wallet_balance < 100)::int as low_balance,
+         COUNT(*) FILTER (
+           WHERE COALESCE(subscription_type, '') IN ('free_trial', 'free_access')
+              OR COALESCE(access_mode, '') IN ('premium', 'sponsored')
+         )::int as free_access,
+         COUNT(*) FILTER (
+           WHERE subscription_status = 'grace_period'
+              OR (grace_period_end IS NOT NULL AND grace_period_end > NOW())
+         )::int as grace_period,
          COUNT(*) FILTER (WHERE is_dispatch_blocked_by_cod = TRUE)::int as blocked_cod
        FROM provider.providers
        WHERE deleted_at IS NULL`
@@ -741,6 +1065,8 @@ export const getWalletCenterStatsAdmin = async (req: Request, res: Response): Pr
     const row = statsRes.rows[0] || {};
     res.json({
       lowBalanceCount: Number(row.low_balance) || 0,
+      freeAccessCount: Number(row.free_access) || 0,
+      gracePeriodCount: Number(row.grace_period) || 0,
       blockedCodCount: Number(row.blocked_cod) || 0
     });
   } catch (error: any) {
@@ -1006,7 +1332,7 @@ export const confirmKitCollection = async (req: AuthRequest, res: Response): Pro
        FROM provider.providers p
        WHERE (
          (p.kit_collection_id IS NOT NULL AND UPPER(TRIM(p.kit_collection_id)) = UPPER(TRIM($1))) 
-         OR p.id::text = $2
+         OR p.id = public.try_uuid($2)
        )
          AND p.deleted_at IS NULL
        FOR UPDATE`,

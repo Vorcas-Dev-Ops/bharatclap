@@ -7,16 +7,13 @@ import { OtpRepository } from '../../repositories/otpRepository';
 import { PhoneChangeRepository } from '../../repositories/phoneChangeRepository';
 import { withTransaction } from '@bharatclap/shared';
 import { getDb } from '../../config/db';
+import { hashOtp } from '../../utils/otpHash';
 
 const OTP_EXPIRY_MS = 10 * 60 * 1000; // 10 minutes
 const RESEND_COOLDOWN_MS = 60 * 1000; // 60 seconds
 const MAX_ATTEMPTS = 5;
 const MAX_DAILY_CHANGES = 2;
-const OTP_PEPPER = process.env.OTP_PEPPER || 'bharatclap_secure_otp_pepper_2026';
-
-function hashOtp(otp: string, identifier: string): string {
-  return crypto.createHmac('sha256', OTP_PEPPER).update(`${identifier}:${otp}`).digest('hex');
-}
+// hashOtp / pepper consolidated in utils/otpHash (no insecure fallback).
 
 /** IST calendar-day start for the 2/day limit */
 function startOfTodayIST(): Date {
@@ -33,14 +30,7 @@ function maskPhone(phone: string): string {
 }
 
 import { sendMsg91SmsOtp } from '../../utils/msg91';
-
-/** Send OTP via MSG91 API v5 */
-async function sendSmsOtp(phone: string, otpCode: string): Promise<void> {
-  if (process.env.NODE_ENV !== 'production') {
-    console.log(`[DEV OTP] Phone change OTP for ${phone}: ${otpCode}`);
-  }
-  await sendMsg91SmsOtp(phone, otpCode);
-}
+import { dispatchOtpDelivery } from '../../services/otpDeliveryService';
 
 // ─── POST /api/users/phone/change/request-otp ────────────────────────
 
@@ -98,7 +88,7 @@ export const requestOtp = async (req: AuthRequest, res: Response): Promise<void>
     const otpCode = crypto.randomInt(100000, 1000000).toString();
     const otpHash = hashOtp(otpCode, newPhone);
 
-    await OtpRepository.createChallenge({
+    const challenge = await OtpRepository.createChallenge({
       identifier: newPhone,
       purpose: 'PHONE_CHANGE',
       otpHash,
@@ -106,13 +96,27 @@ export const requestOtp = async (req: AuthRequest, res: Response): Promise<void>
       expiresAt: new Date(Date.now() + OTP_EXPIRY_MS),
     });
 
-    try {
-      await sendSmsOtp(newPhone, otpCode);
-    } catch (smsErr: any) {
-      console.error('[PHONE_CHANGE] SMS send failed:', smsErr?.response?.data || smsErr?.message);
+    if (process.env.NODE_ENV !== 'production') {
+      console.log(`[DEV OTP] Phone change OTP for ${newPhone}: ${otpCode}`);
     }
 
-    res.json({ success: true, message: 'OTP sent successfully', expires_in: OTP_EXPIRY_MS / 1000 });
+    // Used to swallow the send in a try/catch that only logged, so a rejected
+    // MSG91 request still produced "OTP sent successfully" for the user.
+    const delivery = await dispatchOtpDelivery({
+      challengeId: challenge.id,
+      identifier: newPhone,
+      channel: 'sms',
+      send: () => sendMsg91SmsOtp(newPhone, otpCode),
+    });
+
+    res.json({
+      success: true,
+      message: delivery === 'failed'
+        ? 'We could not deliver the OTP just now. Please try again in a moment.'
+        : 'OTP sent successfully',
+      delivery,
+      expires_in: OTP_EXPIRY_MS / 1000,
+    });
   } catch (err: any) {
     console.error('[PHONE_CHANGE] requestOtp error:', err?.message);
     res.status(500).json({ message: 'Failed to process phone change request' });
@@ -184,7 +188,7 @@ export const verifyOtp = async (req: AuthRequest, res: Response): Promise<void> 
       await withTransaction(pool, async (client) => {
         // Race guard: check if another user claimed this number concurrently
         const conflictRes = await client.query(
-          `SELECT id FROM auth.users WHERE phone = $1 AND id::text != $2 AND deleted_at IS NULL LIMIT 1`,
+          `SELECT id FROM auth.users WHERE phone = $1 AND id != public.try_uuid($2) AND deleted_at IS NULL LIMIT 1`,
           [newPhone, userId]
         );
         if (conflictRes.rows.length > 0) {
@@ -192,7 +196,7 @@ export const verifyOtp = async (req: AuthRequest, res: Response): Promise<void> 
         }
 
         await client.query(
-          `UPDATE auth.users SET phone = $1, is_phone_verified = TRUE, updated_at = NOW() WHERE id::text = $2`,
+          `UPDATE auth.users SET phone = $1, is_phone_verified = TRUE, updated_at = NOW() WHERE id = public.try_uuid($2)`,
           [newPhone, userId]
         );
 

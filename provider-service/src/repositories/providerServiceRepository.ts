@@ -25,7 +25,7 @@ export class ProviderServiceRepository {
          COALESCE(array_agg(pss.subservice_id::text) FILTER (WHERE pss.subservice_id IS NOT NULL), '{}') AS subservice_ids
        FROM provider.provider_services ps
        LEFT JOIN provider.provider_service_subservices pss ON pss.provider_service_id = ps.id
-       WHERE (ps.provider_id::text = $1 OR ps.provider_id IN (SELECT id FROM provider.providers WHERE legacy_mongo_id = $1))
+       WHERE (ps.provider_id = public.try_uuid($1) OR ps.provider_id IN (SELECT id FROM provider.providers WHERE legacy_mongo_id = $1))
        GROUP BY ps.id`,
       [providerId]
     );
@@ -54,7 +54,7 @@ export class ProviderServiceRepository {
       `INSERT INTO provider.provider_services (
          provider_id, price, discount_percentage, is_active
        ) VALUES (
-         (SELECT id FROM provider.providers WHERE id::text = $1 OR legacy_mongo_id = $1 LIMIT 1),
+         (SELECT id FROM provider.providers WHERE id = public.try_uuid($1) OR legacy_mongo_id = $1 LIMIT 1),
          COALESCE($2, 0), COALESCE($3, 0), TRUE
        )
        RETURNING *`,
@@ -68,7 +68,7 @@ export class ProviderServiceRepository {
           `INSERT INTO provider.provider_service_subservices (
              provider_service_id, subservice_id
            ) VALUES (
-             $1, (SELECT id FROM catalog.subservices WHERE id::text = $2 OR legacy_mongo_id = $2 LIMIT 1)
+             $1, (SELECT id FROM catalog.subservices WHERE id = public.try_uuid($2) OR legacy_mongo_id = $2 LIMIT 1)
            )
            ON CONFLICT DO NOTHING`,
           [psId, subId]
@@ -91,8 +91,8 @@ export class ProviderServiceRepository {
 
   static async removeService(serviceId: string, client?: PoolClient): Promise<boolean> {
     const q = client || this.pool;
-    await q.query(`DELETE FROM provider.provider_service_subservices WHERE provider_service_id::text = $1`, [serviceId]);
-    const res = await q.query(`DELETE FROM provider.provider_services WHERE id::text = $1`, [serviceId]);
+    await q.query(`DELETE FROM provider.provider_service_subservices WHERE provider_service_id = public.try_uuid($1)`, [serviceId]);
+    const res = await q.query(`DELETE FROM provider.provider_services WHERE id = public.try_uuid($1)`, [serviceId]);
     return (res.rowCount || 0) > 0;
   }
 }

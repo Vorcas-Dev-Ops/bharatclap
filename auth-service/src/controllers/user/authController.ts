@@ -311,7 +311,9 @@ export const adminLogin = async (req: Request, res: Response): Promise<void> => 
 
       // Otherwise (2FA not configured and not strictly enforced): complete login directly
       const tokenBody = await issueSession(req, res, { ...admin, role: 'admin' }, { subject_type: 'admin' });
-      const effectiveAdminRole = admin.admin_role || 'super_admin';
+      // No sub-role default (F2): reporting `super_admin` here would advertise a
+      // capability the guards will refuse anyway.
+      const effectiveAdminRole = admin.admin_role || undefined;
       const token = tokenBody.token || tokenBody.accessToken;
       res.json({
         _id: admin.id,
@@ -667,7 +669,8 @@ export const googleLogin = async (req: Request, res: Response): Promise<void> =>
       maxAge: maxAgeMs,
     });
 
-    const effectiveAdminRoleG = user.admin_role || (user.role === 'admin' ? 'super_admin' : undefined);
+    // No sub-role default (F2).
+    const effectiveAdminRoleG = (user as any).admin_role || undefined;
 
     res.json({
       _id: user.id,

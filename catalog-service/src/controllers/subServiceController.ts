@@ -1,5 +1,5 @@
 import { Request, Response } from 'express';
-import { SubServiceRepository } from '../repositories/subServiceRepository';
+import { SubServiceRepository, validatePricingConfig } from '../repositories/subServiceRepository';
 import { ServiceRepository } from '../repositories/serviceRepository';
 import { getCache, setCache } from '../config/redis';
 import { invalidateSubServiceCacheSelective } from '../utils/cacheManager';
@@ -187,7 +187,11 @@ export const createSubService = async (req: Request, res: Response): Promise<voi
       hasPackages,
       service_preparations,
       image,
-      status
+      status,
+      pricing_model_type,
+      pricing_config,
+      option_groups,
+      addons
     } = req.body;
 
     const serviceExists = await ServiceRepository.findById(service_id);
@@ -200,6 +204,14 @@ export const createSubService = async (req: Request, res: Response): Promise<voi
     if (typeof image === 'string' && image.startsWith('data:image/')) {
       const itemSlug = subservice_name?.toLowerCase().replace(/ /g, '-').replace(/[^\w-]+/g, '') || 'subservice';
       processedImage = await processAndStoreImage(image, 'sub-services', itemSlug);
+    }
+
+    const pricingType = pricing_model_type || 'fixed_package';
+    const pricingConfig = typeof pricing_config === 'string' ? JSON.parse(pricing_config || '{}') : (pricing_config || {});
+    const configErrors = validatePricingConfig(pricingType, pricingConfig);
+    if (configErrors.length > 0) {
+      res.status(400).json({ message: configErrors.join('; ') });
+      return;
     }
 
     try {
@@ -215,6 +227,10 @@ export const createSubService = async (req: Request, res: Response): Promise<voi
         service_preparations: service_preparations || [],
         image: processedImage,
         status,
+        pricing_model_type: pricingType,
+        pricing_config: pricingConfig,
+        option_groups: option_groups || [],
+        addons: addons || [],
       });
 
       // Selective Invalidation for the new subservice & parent service
@@ -269,7 +285,11 @@ export const updateSubService = async (req: Request, res: Response): Promise<voi
       hasPackages,
       service_preparations,
       image,
-      status
+      status,
+      pricing_model_type,
+      pricing_config,
+      option_groups,
+      addons
     } = req.body;
 
     let targetServiceId = existing.service_id;
@@ -292,6 +312,18 @@ export const updateSubService = async (req: Request, res: Response): Promise<voi
       isNewUpload = true;
     }
 
+    // Validate the *effective* model: a type switch without a config must not
+    // strand an invalid (or empty) configuration on the row.
+    const effectiveType = pricing_model_type ?? existing.pricing_model_type;
+    const rawConfig = pricing_config !== undefined
+      ? (typeof pricing_config === 'string' ? JSON.parse(pricing_config || '{}') : pricing_config)
+      : (effectiveType !== existing.pricing_model_type ? {} : existing.pricing_config);
+    const configErrors = validatePricingConfig(effectiveType, rawConfig || {});
+    if (configErrors.length > 0) {
+      res.status(400).json({ message: configErrors.join('; ') });
+      return;
+    }
+
     try {
       const updated = await SubServiceRepository.update(id, {
         service_id: targetServiceId,
@@ -305,6 +337,10 @@ export const updateSubService = async (req: Request, res: Response): Promise<voi
         service_preparations,
         image: processedImage,
         status,
+        pricing_model_type: pricing_model_type ?? undefined,
+        pricing_config: pricing_config !== undefined || pricing_model_type !== undefined ? rawConfig : undefined,
+        option_groups,
+        addons,
       });
 
       // Selective Invalidation for the target subservice & parent service

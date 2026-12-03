@@ -6,7 +6,21 @@ import { WalletRepository } from '../repositories/walletRepository';
 import { scheduleEngine } from '../services/schedule/ScheduleEngine';
 import { emitToUser } from '../services/socketService';
 import { getUsersBatch, sendProviderNotification, getBookingsBatch, getAddressesBatch, getCatalogBatch } from '../utils/internalApi';
-import { getDispatchConfig, calcJobRequestExpiry } from '../utils/dispatchExpiry';
+import {
+  getDispatchConfig,
+  calcJobRequestExpiry,
+  getSubscriptionEnforcementState,
+  type DispatchConfig,
+} from '../utils/dispatchExpiry';
+import {
+  passesWalletEligibility,
+  resolveAddressCoordinates,
+  DISPATCH_ADDRESS_COORDS_INVALID,
+} from '@bharatclap/shared';
+import {
+  pickBestCandidate,
+  type DispatchCandidateMetrics,
+} from '../services/dispatch/candidateRanking';
 
 /**
  * Helper to check if two bookings conflict in date and time slot.
@@ -112,7 +126,7 @@ export const filterConflictingProviders = async (
       try {
         const activeRes = await db.query(
           `SELECT booking_id FROM provider.job_requests
-           WHERE (provider_id::text = $1 OR legacy_mongo_id = $1)
+           WHERE (provider_id = public.try_uuid($1) OR legacy_mongo_id = $1)
              AND status IN ('accepted', 'pending')`,
           [pId]
         );
@@ -142,6 +156,147 @@ export const filterConflictingProviders = async (
   }
 
   return availableProviders;
+};
+
+// ─────────────────────────────────────────────────────────────────────────
+// ── The candidate filter + the shared ranking picker (D18) ─────────────────
+// ─────────────────────────────────────────────────────────────────────────
+
+/**
+ * The daily booking quota is ENFORCED when the limit is greater than zero.
+ * A limit of zero (or below) means "no daily cap"; the admin panel never
+ * offers it and the shared default is 5.
+ */
+const isQuotaEnforced = (limit: number): boolean => Number.isFinite(limit) && limit > 0;
+
+/**
+ * Drop the candidates who have reached the daily booking limit, then pick the
+ * single best candidate from what is left.
+ *
+ * This is the ADVISORY gate (C4.1). The AUTHORITATIVE gate lives in
+ * booking-service's assignment transaction (C4.2) — this filter exists so a
+ * partner at the limit is never even offered the booking.
+ *
+ * The ranking is the SHARED picker (`pickBestCandidate`), so P1 (batch), P2
+ * (single) and P3 (the admin candidate list) rank identically (D18).
+ *
+ * Exported so the end-to-end verification script can drive the REAL dispatch
+ * decision against the real database — the quota filter and the ranking are
+ * only meaningful together.
+ */
+export const selectBestCandidate = async (
+  candidates: any[],
+  config: DispatchConfig,
+  activeUserIds?: Set<string> | null
+): Promise<any | null> => {
+  if (!Array.isArray(candidates) || candidates.length === 0) return null;
+
+  const ids = candidates
+    .map((c: any) => String(c?.id ?? c?._id ?? ''))
+    .filter((id: string) => id.length > 0);
+
+  // ONE grouped query for every metric the picker needs.
+  const metrics: Map<string, DispatchCandidateMetrics> =
+    await ProviderRepository.getDispatchCandidateMetrics(ids);
+
+  // ── The daily quota (advisory) ──────────────────────────────────────────
+  const withinQuota = isQuotaEnforced(config.dailyBookingLimit)
+    ? candidates.filter((c: any) => {
+        const m = metrics.get(String(c?.id ?? c?._id ?? ''));
+        return (m?.quotaUsedToday ?? 0) < config.dailyBookingLimit;
+      })
+    : candidates;
+
+  if (withinQuota.length === 0) return null;
+
+  const best = pickBestCandidate(withinQuota, metrics, {
+    rankingEnabled: config.dispatchRankingEnabled,
+    weights: config.weights,
+    priors: {
+      ratingPriorMean: config.ratingPriorMean,
+      ratingPriorStrength: config.ratingPriorStrength,
+      acceptancePriorRate: config.acceptancePriorRate,
+      acceptancePriorStrength: config.acceptancePriorStrength,
+    },
+    activeUserIds: activeUserIds ?? null,
+    // The New Partner Boost comes from the admin settings, so P1, P2 and P3
+    // all apply the same bands.
+    newPartnerBoost: config.newPartnerBoost ?? null,
+  });
+
+  if (best) best.distance = best.distance_meters || 0;
+  return best;
+};
+
+/**
+ * The auth users whose account is active, for a candidate pool.
+ *
+ * This is the rule the dispatch path has always used — prefer a candidate
+ * whose auth user is active; if NONE of them is active, offer it to anybody.
+ * It is applied BEFORE the ranking (not after), so the two dispatch paths
+ * cannot diverge (D18).
+ */
+const resolveActiveUserIds = async (candidates: any[]): Promise<Set<string> | null> => {
+  if (!Array.isArray(candidates) || candidates.length === 0) return null;
+  const userIds = candidates.map((c: any) => String(c?.user_id)).filter(Boolean);
+  if (userIds.length === 0) return null;
+  const users = await getUsersBatch(userIds).catch(() => []);
+  if (!Array.isArray(users) || users.length === 0) return null;
+  return new Set(users.map((u: any) => String(u.id || u._id)));
+};
+
+// ── Tier 3 distance ───────────────────────────────────────────────────────
+//
+// Tier 3 used to force `distance_meters = 0` and had NO ORDER BY at all, so
+// the fallback tier picked an arbitrary row (D18). The real distance needs
+// `provider.providers.live_location` (migration 056). Where that column is
+// absent the tier still sorts deterministically by provider id.
+let liveLocationColumnPresent: boolean | null = null;
+
+const hasLiveLocationColumn = async (db: any): Promise<boolean> => {
+  if (liveLocationColumnPresent !== null) return liveLocationColumnPresent;
+  try {
+    const res = await db.query(
+      `SELECT 1
+         FROM information_schema.columns
+        WHERE table_schema = 'provider'
+          AND table_name = 'providers'
+          AND column_name = 'live_location'
+        LIMIT 1`
+    );
+    liveLocationColumnPresent = res.rows.length > 0;
+  } catch (_) {
+    liveLocationColumnPresent = false;
+  }
+  return liveLocationColumnPresent;
+};
+
+/**
+ * The Tier 3 candidate query.
+ *
+ * The distance is the REAL distance (no radius filter — Tier 3 is the
+ * fallback pool) and the ordering is deterministic:
+ *
+ *   ORDER BY distance_meters ASC, p.id ASC
+ *
+ * Exported so the end-to-end verification script can run the REAL Tier-3 query
+ * against the live schema (with the real PostGIS distance) instead of a copy
+ * of it.
+ */
+export const buildTier3Query = (withDistance: boolean): string => {
+  const distanceExpr = withDistance
+    ? `ST_Distance(p.live_location, ST_SetSRID(ST_MakePoint($2, $3), 4326)::geography)::int`
+    : `0`;
+  return `SELECT p.*, ${distanceExpr} AS distance_meters
+          FROM provider.providers p
+          WHERE p.id::text = ANY($1)
+            AND p.kyc_status = 'verified'
+            AND p.status = 'active'
+            AND p.deleted_at IS NULL
+            AND p.dispatch_paused = FALSE
+            AND (p.is_wallet_blocked = FALSE OR p.subscription_type = 'free_access')
+          ORDER BY distance_meters ASC, p.id ASC
+          LIMIT 50`;
 };
 
 // @desc    Internal API to dispatch booking to nearby providers
@@ -178,13 +333,33 @@ export const dispatchToProviders = async (req: Request, res: Response): Promise<
       return;
     }
 
-    const coords = address?.location?.coordinates || address?.coordinates?.coordinates;
-    const hasRealCoords = Array.isArray(coords) && coords.length >= 2 && !(coords[0] === 0 && coords[1] === 0);
-
-    const userLng = hasRealCoords ? Number(coords[0]) : 77.5946;
-    const userLat = hasRealCoords ? Number(coords[1]) : 12.9716;
-
     const bookingIdStr = String(booking.id || booking._id || booking.booking_id);
+
+    // ── The dispatch point ─────────────────────────────────────────────────
+    // The address payload carries the coordinates as SCALAR `latitude` /
+    // `longitude` columns — there is no GeoJSON object on it — so the
+    // coordinates are resolved by the shared resolver.
+    //
+    // A dispatch point that cannot be resolved is NEVER guessed. Dispatching
+    // from a hard-coded city centre would offer the booking to partners who
+    // are nowhere near the customer, so the request is rejected with a 422
+    // and NOTHING is dispatched.
+    const resolvedCoords = resolveAddressCoordinates(address);
+    if (!resolvedCoords.ok) {
+      console.warn(
+        `[DISPATCH] ⛔ Refusing dispatch for booking ${bookingIdStr}: ${resolvedCoords.code} — ${resolvedCoords.message}`
+      );
+      res.status(422).json({
+        error: DISPATCH_ADDRESS_COORDS_INVALID,
+        code: resolvedCoords.code,
+        message: resolvedCoords.message,
+        booking_id: bookingIdStr,
+      });
+      return;
+    }
+
+    const userLng = resolvedCoords.longitude;
+    const userLat = resolvedCoords.latitude;
 
     // Exclude already-offered providers for this booking
     const existingReqsRes = await db.query(
@@ -199,7 +374,7 @@ export const dispatchToProviders = async (req: Request, res: Response): Promise<
       `SELECT ps.id, ps.provider_id
        FROM provider.provider_services ps
        INNER JOIN provider.provider_service_subservices pss ON pss.provider_service_id = ps.id
-       WHERE (pss.subservice_id::text = $1)
+       WHERE (pss.subservice_id = public.try_uuid($1))
          AND ps.is_active = TRUE`,
       [subserviceIdStr]
     );
@@ -252,15 +427,23 @@ export const dispatchToProviders = async (req: Request, res: Response): Promise<
        WHERE category_id = (
          SELECT s.category_id FROM catalog.subservices ss 
          JOIN catalog.services s ON s.id = ss.service_id 
-         WHERE ss.id::text = $1 LIMIT 1
+         WHERE ss.id = public.try_uuid($1) LIMIT 1
        )
-       OR category_id::text = $1
+       OR category_id = public.try_uuid($1)
        OR category_id IS NULL
        ORDER BY (category_id IS NOT NULL) DESC
        LIMIT 1`,
       [subserviceIdStr]
     );
     const leadFee = feeRes.rows[0] ? Number(feeRes.rows[0].fee_amount) : 100;
+
+    // Resolve the global subscription-eligibility enforcement state ONCE per
+    // dispatch, so every tier in this request sees the same value.
+    const enforcementState = await getSubscriptionEnforcementState();
+
+    // The dispatch configuration (daily quota limit, ranking weights, the
+    // ranking kill switch) is resolved ONCE per dispatch as well.
+    const config = await getDispatchConfig();
 
     let bestProvider: any = null;
 
@@ -277,19 +460,17 @@ export const dispatchToProviders = async (req: Request, res: Response): Promise<
 
       const eligibleTier1 = candidates.filter(p => {
         if (alreadyOfferedIds.has(String(p.id))) return false;
-        if (p.is_wallet_blocked) return false;
-        const availableBalance = (p.wallet_balance - p.reserved_balance) + p.credit_limit;
-        return availableBalance >= leadFee || p.subscription_type === 'free_access';
+        // Wallet / lead-fee gate. passesWalletEligibility is the single
+        // implementation of the rule, so the subscription-eligibility pause
+        // switch applies identically in every tier of every dispatch path.
+        return passesWalletEligibility(p, leadFee, enforcementState);
       });
 
       if (eligibleTier1.length > 0) {
         const availableTier1 = await filterConflictingProviders(eligibleTier1, booking.scheduled_at, booking.booking_time);
         if (availableTier1.length > 0) {
-          const t1UserIds = availableTier1.map((c: any) => String(c.user_id));
-          const activeUsers = await getUsersBatch(t1UserIds).catch(() => []);
-          const activeSet = new Set(activeUsers.map((u: any) => String(u.id || u._id)));
-          bestProvider = availableTier1.find((c: any) => activeSet.has(String(c.user_id))) ?? availableTier1[0];
-          if (bestProvider) bestProvider.distance = bestProvider.distance_meters || 0;
+          const activeSet = await resolveActiveUserIds(availableTier1);
+          bestProvider = await selectBestCandidate(availableTier1, config, activeSet);
         }
       }
     } catch (e: any) {
@@ -310,19 +491,14 @@ export const dispatchToProviders = async (req: Request, res: Response): Promise<
 
         const eligibleTier2 = candidates.filter(p => {
           if (alreadyOfferedIds.has(String(p.id))) return false;
-          if (p.is_wallet_blocked) return false;
-          const availableBalance = (p.wallet_balance - p.reserved_balance) + p.credit_limit;
-          return availableBalance >= leadFee || p.subscription_type === 'free_access';
+          return passesWalletEligibility(p, leadFee, enforcementState);
         });
 
         if (eligibleTier2.length > 0) {
           const availableTier2 = await filterConflictingProviders(eligibleTier2, booking.scheduled_at, booking.booking_time);
           if (availableTier2.length > 0) {
-            const t2UserIds = availableTier2.map((c: any) => String(c.user_id));
-            const activeUsers = await getUsersBatch(t2UserIds).catch(() => []);
-            const activeSet = new Set(activeUsers.map((u: any) => String(u.id || u._id)));
-            bestProvider = availableTier2.find((c: any) => activeSet.has(String(c.user_id))) ?? availableTier2[0];
-            if (bestProvider) bestProvider.distance = bestProvider.distance_meters || 0;
+            const activeSet = await resolveActiveUserIds(availableTier2);
+            bestProvider = await selectBestCandidate(availableTier2, config, activeSet);
           }
         }
       } catch (e: any) {
@@ -333,26 +509,22 @@ export const dispatchToProviders = async (req: Request, res: Response): Promise<
     // ── TIER 3: Any verified provider for this subservice (fallback) ───────────
     if (!bestProvider) {
       try {
+        const withDistance = await hasLiveLocationColumn(db);
         const t3Res = await db.query(
-          `SELECT p.*, 0 as distance_meters
-           FROM provider.providers p
-           WHERE p.id::text = ANY($1)
-             AND p.kyc_status = 'verified'
-             AND p.status = 'active'
-             AND p.deleted_at IS NULL
-             AND (p.is_wallet_blocked = FALSE OR p.subscription_type = 'free_access')
-           LIMIT 50`,
-          [qualifiedIds]
+          buildTier3Query(withDistance),
+          withDistance ? [qualifiedIds, userLng, userLat] : [qualifiedIds]
         );
-        const t3Matches = t3Res.rows.map(r => ({ ...r, id: String(r.id), _id: String(r.id), distance: 0 }));
+        const t3Matches = t3Res.rows.map(r => ({ ...r, id: String(r.id), _id: String(r.id) }));
+        // The already-offered partners are excluded here too, so a partner who
+        // rejected or let the offer expire is not offered the same booking
+        // again by the fallback tier.
+        const filteredT3 = t3Matches.filter(p => !alreadyOfferedIds.has(String(p.id)));
 
-        if (t3Matches.length > 0) {
-          const availableTier3 = await filterConflictingProviders(t3Matches, booking.scheduled_at, booking.booking_time);
+        if (filteredT3.length > 0) {
+          const availableTier3 = await filterConflictingProviders(filteredT3, booking.scheduled_at, booking.booking_time);
           if (availableTier3.length > 0) {
-            const t3UserIds = availableTier3.map((c: any) => String(c.user_id));
-            const activeUsers = await getUsersBatch(t3UserIds).catch(() => []);
-            const activeSet = new Set(activeUsers.map((u: any) => String(u.id || u._id)));
-            bestProvider = availableTier3.find((c: any) => activeSet.has(String(c.user_id))) ?? availableTier3[0];
+            const activeSet = await resolveActiveUserIds(availableTier3);
+            bestProvider = await selectBestCandidate(availableTier3, config, activeSet);
           }
         }
       } catch (e: any) {
@@ -365,7 +537,6 @@ export const dispatchToProviders = async (req: Request, res: Response): Promise<
       return;
     }
 
-    const config = await getDispatchConfig();
     if (booking.provider_search_expires_at &&
         new Date(booking.provider_search_expires_at) <= new Date()) {
       res.json({ message: 'Booking search expired', provider_id: null });
@@ -475,14 +646,33 @@ export const dispatchBatchToProviders = async (req: Request, res: Response): Pro
       return;
     }
 
-    const coords = address?.location?.coordinates || address?.coordinates?.coordinates;
-    const hasRealCoords = Array.isArray(coords) && coords.length >= 2 && !(coords[0] === 0 && coords[1] === 0);
+    // ── The dispatch point ─────────────────────────────────────────────────
+    // The batch carries ONE address (the booking-service groups the batch by
+    // `address_id` before calling this endpoint), so the same resolver and the
+    // same 422 path apply to the whole batch.
+    const resolvedCoords = resolveAddressCoordinates(address);
+    if (!resolvedCoords.ok) {
+      console.warn(
+        `[DISPATCH] ⛔ Refusing batch dispatch: ${resolvedCoords.code} — ${resolvedCoords.message}`
+      );
+      res.status(422).json({
+        error: DISPATCH_ADDRESS_COORDS_INVALID,
+        code: resolvedCoords.code,
+        message: resolvedCoords.message,
+        booking_ids: (bookings as any[]).map((b) => String(b.id || b._id || b.booking_id)),
+      });
+      return;
+    }
 
-    const userLng = hasRealCoords ? Number(coords[0]) : 77.5946;
-    const userLat = hasRealCoords ? Number(coords[1]) : 12.9716;
+    const userLng = resolvedCoords.longitude;
+    const userLat = resolvedCoords.latitude;
 
     const dispatchConfig = await getDispatchConfig();
     const timeoutSec = dispatchConfig.tier1Timeout || dispatchConfig.acceptanceSec || 90;
+
+    // Resolve the global subscription-eligibility enforcement state ONCE for the
+    // whole batch, so every booking and every tier sees the same value.
+    const enforcementState = await getSubscriptionEnforcementState();
 
     const results = [];
 
@@ -508,7 +698,7 @@ export const dispatchBatchToProviders = async (req: Request, res: Response): Pro
         `SELECT ps.id, ps.provider_id
          FROM provider.provider_services ps
          INNER JOIN provider.provider_service_subservices pss ON pss.provider_service_id = ps.id
-         WHERE (pss.subservice_id::text = $1)
+         WHERE (pss.subservice_id = public.try_uuid($1))
            AND ps.is_active = TRUE`,
         [subserviceIdStr]
       );
@@ -524,9 +714,9 @@ export const dispatchBatchToProviders = async (req: Request, res: Response): Pro
          WHERE category_id = (
            SELECT s.category_id FROM catalog.subservices ss 
            JOIN catalog.services s ON s.id = ss.service_id 
-           WHERE ss.id::text = $1 LIMIT 1
+           WHERE ss.id = public.try_uuid($1) LIMIT 1
          )
-         OR category_id::text = $1
+         OR category_id = public.try_uuid($1)
          OR category_id IS NULL
          ORDER BY (category_id IS NOT NULL) DESC
          LIMIT 1`,
@@ -548,16 +738,14 @@ export const dispatchBatchToProviders = async (req: Request, res: Response): Pro
 
         const eligibleTier1 = candidates.filter(p => {
           if (alreadyOfferedIds.has(String(p.id))) return false;
-          if (p.is_wallet_blocked) return false;
-          const netBalance = (p.wallet_balance - p.reserved_balance) + p.credit_limit;
-          return netBalance >= leadFee || p.subscription_type === 'free_access';
+          return passesWalletEligibility(p, leadFee, enforcementState);
         });
 
         if (eligibleTier1.length > 0) {
           const available = await filterConflictingProviders(eligibleTier1, booking.scheduled_at, booking.booking_time);
           if (available.length > 0) {
-            bestProvider = available[0];
-            bestProvider.distance = bestProvider.distance_meters || 0;
+            const activeSet = await resolveActiveUserIds(available);
+            bestProvider = await selectBestCandidate(available, dispatchConfig, activeSet);
           }
         }
       } catch (e: any) {
@@ -577,16 +765,14 @@ export const dispatchBatchToProviders = async (req: Request, res: Response): Pro
 
           const eligibleTier2 = candidates.filter(p => {
             if (alreadyOfferedIds.has(String(p.id))) return false;
-            if (p.is_wallet_blocked) return false;
-            const netBalance = (p.wallet_balance - p.reserved_balance) + p.credit_limit;
-            return netBalance >= leadFee || p.subscription_type === 'free_access';
+            return passesWalletEligibility(p, leadFee, enforcementState);
           });
 
           if (eligibleTier2.length > 0) {
             const available = await filterConflictingProviders(eligibleTier2, booking.scheduled_at, booking.booking_time);
             if (available.length > 0) {
-              bestProvider = available[0];
-              bestProvider.distance = bestProvider.distance_meters || 0;
+              const activeSet = await resolveActiveUserIds(available);
+              bestProvider = await selectBestCandidate(available, dispatchConfig, activeSet);
             }
           }
         } catch (e: any) {
@@ -597,24 +783,19 @@ export const dispatchBatchToProviders = async (req: Request, res: Response): Pro
       // ── TIER 3: Any verified provider for this subservice (fallback) ───────────
       if (!bestProvider && qualifiedIds.length > 0) {
         try {
+          const withDistance = await hasLiveLocationColumn(db);
           const t3Res = await db.query(
-            `SELECT p.*, 0 as distance_meters
-             FROM provider.providers p
-             WHERE p.id::text = ANY($1)
-               AND p.kyc_status = 'verified'
-               AND p.status = 'active'
-               AND p.deleted_at IS NULL
-               AND (p.is_wallet_blocked = FALSE OR p.subscription_type = 'free_access')
-             LIMIT 50`,
-            [qualifiedIds]
+            buildTier3Query(withDistance),
+            withDistance ? [qualifiedIds, userLng, userLat] : [qualifiedIds]
           );
-          const t3Matches = t3Res.rows.map(r => ({ ...r, id: String(r.id), _id: String(r.id), distance: 0 }));
+          const t3Matches = t3Res.rows.map(r => ({ ...r, id: String(r.id), _id: String(r.id) }));
           const filteredT3 = t3Matches.filter(p => !alreadyOfferedIds.has(String(p.id)));
 
           if (filteredT3.length > 0) {
             const available = await filterConflictingProviders(filteredT3, booking.scheduled_at, booking.booking_time);
             if (available.length > 0) {
-              bestProvider = available[0];
+              const activeSet = await resolveActiveUserIds(available);
+              bestProvider = await selectBestCandidate(available, dispatchConfig, activeSet);
             }
           }
         } catch (e: any) {
@@ -719,7 +900,8 @@ export const validateMultiSchedule = async (req: Request, res: Response): Promis
          WHERE id::text = ANY($1)
            AND kyc_status = 'verified'
            AND status = 'active'
-           AND deleted_at IS NULL`,
+           AND deleted_at IS NULL
+           AND dispatch_paused = FALSE`,
         [capableProviderIds]
       );
       candidateProviders = cRes.rows;
@@ -729,6 +911,7 @@ export const validateMultiSchedule = async (req: Request, res: Response): Promis
          WHERE kyc_status = 'verified'
            AND status = 'active'
            AND deleted_at IS NULL
+           AND dispatch_paused = FALSE
          LIMIT 20`
       );
       candidateProviders = cRes.rows;

@@ -1,6 +1,7 @@
 import axios from 'axios';
 import http from 'http';
 import https from 'https';
+import { equalJitterDelayMs, getInternalServiceKey, installCircuitBreaker, sleep } from '@bharatclap/shared';
 
 // ponytail: keep-alive agents reuse TCP connections across inter-service calls (~10-50ms saved per call)
 const keepAliveAgent = new http.Agent({ keepAlive: true, maxSockets: 50 });
@@ -12,13 +13,15 @@ const internalAxios = axios.create({
   httpsAgent: keepAliveHttpsAgent,
 });
 
+// A dead peer must not burn the caller's whole timeout budget on every
+// request. After repeated failures the breaker opens and the call fails fast.
+installCircuitBreaker(internalAxios, { serviceName: 'booking-service' });
+
 const AUTH_SERVICE_URL = process.env.AUTH_SERVICE_URL || 'http://127.0.0.1:5001';
 const CATALOG_SERVICE_URL = process.env.CATALOG_SERVICE_URL || 'http://127.0.0.1:5002';
 const PROVIDER_SERVICE_URL = process.env.PROVIDER_SERVICE_URL || 'http://127.0.0.1:5003';
 const PAYMENT_SERVICE_URL = process.env.PAYMENT_SERVICE_URL || 'http://127.0.0.1:5005';
 const NOTIFICATION_SERVICE_URL = process.env.NOTIFICATION_SERVICE_URL || 'http://127.0.0.1:5006';
-
-import { getInternalServiceKey } from '@bharatclap/shared';
 
 /**
  * Returns the x-internal-service-key header for service-to-service calls.
@@ -44,12 +47,22 @@ export interface InternalAddress {
   city?: string;
   pincode?: string;
   coordinates?: any;
+  /**
+   * The address coordinates as SCALAR columns.
+   *
+   * `auth.addresses` stores the position in `latitude` / `longitude`; there
+   * is NO GeoJSON object on the payload. The shared resolver
+   * (`resolveAddressCoordinates`) reads these first.
+   */
+  latitude?: number | string | null;
+  longitude?: number | string | null;
 }
 
 export interface InternalProvider {
   _id: string;
   user_id: string | any;
   distance?: number;
+  status?: string;
 }
 
 export interface InternalCategory {
@@ -66,8 +79,14 @@ export interface InternalService {
 
 export interface InternalSubService {
   _id: string;
+  id?: string;
   subservice_name?: string;
   service_id?: string | any;
+  // 064 pricing-model fields (present on /api/batch responses since catalog carried them)
+  pricing_model_type?: string;
+  pricing_config?: Record<string, any>;
+  option_groups?: any[];
+  addons?: any[];
 }
 
 // Fetch Users Batch
@@ -123,6 +142,27 @@ export const getProviderByUserId = async (userId: string): Promise<InternalProvi
   } catch (error: any) {
     console.error('[INTERNAL API] getProviderByUserId error:', error.message);
     return null;
+  }
+};
+
+/**
+ * Ask provider-service to rebuild a provider's rating accumulators from the
+ * review rows booking-service owns. Used after an edit or a delete, where a
+ * delta update would leave the stored average permanently wrong. Fire-and-forget
+ * from the caller's point of view: the outbox/poller path can recover a miss,
+ * and a review edit must not fail because an internal hop did.
+ */
+export const recomputeProviderRating = async (providerId: string): Promise<boolean> => {
+  try {
+    const response = await internalAxios.post(
+      `${PROVIDER_SERVICE_URL}/api/internal/provider/recompute-rating`,
+      { providerId: String(providerId) },
+      { headers: internalHeaders(), timeout: 5000 }
+    );
+    return response.data?.success === true;
+  } catch (error: any) {
+    console.error('[INTERNAL API] recomputeProviderRating error:', error.message);
+    return false;
   }
 };
 
@@ -301,6 +341,37 @@ export const cleanupBookingTrackingInternal = async (bookingId: string): Promise
   }
 };
 
+/**
+ * Create an independent Razorpay collection link for an amendment price delta.
+ * Reuses the payment-service COD collection endpoint (explicit amount), so the
+ * original 1:1 booking_payment_collections row is never touched. The explicit
+ * `amendment_ref` is carried in the link notes so the payment_link.paid
+ * webhook routes to /internal/amendment-payment/confirmed (never the parent
+ * UPI-collection handler). Returns the link reference or null on any failure
+ * (the caller keeps the delta pending).
+ */
+export const createAmendmentCollectionLink = async (payload: {
+  booking_id: string;
+  booking_display_id?: string;
+  amendment_ref: string;
+  amount: number;
+  customer_name?: string;
+  customer_phone?: string;
+  customer_email?: string;
+}): Promise<{ payment_link_id: string; short_url?: string; expires_at?: string } | null> => {
+  try {
+    const { data } = await internalAxios.post(`${PAYMENT_SERVICE_URL}/api/payments/create-collection-link`, payload, {
+      headers: internalHeaders(),
+      timeout: 8000,
+    });
+    if (!data?.payment_link_id) return null;
+    return { payment_link_id: data.payment_link_id, short_url: data.short_url, expires_at: data.expires_at };
+  } catch (error: any) {
+    console.error('[INTERNAL API] createAmendmentCollectionLink failed:', error.message);
+    return null;
+  }
+};
+
 export const linkPaymentInternal = async (payload: {
   payment_id?: string;
   booking_id?: string;
@@ -324,7 +395,10 @@ export const linkPaymentInternal = async (payload: {
     } catch (error: any) {
       console.error(`[INTERNAL API] linkPaymentInternal attempt ${attempt}/${retries} failed:`, error.message);
       if (attempt === retries) return null;
-      await new Promise((res) => setTimeout(res, attempt * 300));
+      // Jittered exponential backoff: without the randomness every payment
+      // that failed at the same instant retries at the same instant, and the
+      // payment-service is hit by the whole herd at once when it recovers.
+      await sleep(equalJitterDelayMs(attempt - 1, 300, 5000));
     }
   }
   return null;
@@ -361,14 +435,21 @@ export const expireJobRequestsForBookings = async (bookingIds: string[]): Promis
 export const triggerRefundEvaluationInternal = async (
   bookingId: string,
   reason: string,
-  idempotencyKey?: string
+  idempotencyKey?: string,
+  cancellationFee?: number
 ): Promise<any> => {
   const REFUND_SERVICE_URL = process.env.REFUND_SERVICE_URL || 'http://127.0.0.1:5007';
   const key = idempotencyKey || `${bookingId}:${reason}`;
+  const body: Record<string, any> = { booking_id: bookingId, reason };
+  // Only include the fee when one is actually charged (fee > 0). A 0 / undefined
+  // fee keeps the payload byte-for-byte identical to today's full-refund call.
+  if (typeof cancellationFee === 'number' && cancellationFee > 0) {
+    body.cancellation_fee = cancellationFee;
+  }
   try {
     const { data } = await internalAxios.post(
       `${REFUND_SERVICE_URL}/api/refunds/internal/evaluate`,
-      { booking_id: bookingId, reason },
+      body,
       {
         headers: {
           ...internalHeaders(),
@@ -395,6 +476,125 @@ export const searchUserIdsByKeyword = async (keyword: string): Promise<string[]>
   } catch (error: any) {
     console.error('[INTERNAL API] searchUserIdsByKeyword error:', error.message);
     return [];
+  }
+};
+
+export interface AssignEligibilityResult {
+  eligible: boolean;
+  reasons: Array<{ code: string; message: string }>;
+  provider?: {
+    provider_id: string;
+    user_id: string;
+    status: string;
+    availability_status: string;
+    is_online: boolean;
+    distance_meters: number | null;
+    rating: number | null;
+  };
+}
+
+/**
+ * Ask provider-service whether a specific partner is eligible for a booking.
+ * Fail-closed: a null result means the eligibility service is unreachable, so
+ * the admin assign path must NOT proceed without an explicit override.
+ */
+export const checkAssignEligibility = async (payload: {
+  providerId: string;
+  subserviceId: string;
+  latitude: number;
+  longitude: number;
+  scheduledAt?: string;
+  bookingTime?: string;
+  excludeBookingId?: string;
+}): Promise<AssignEligibilityResult | null> => {
+  try {
+    const { data } = await internalAxios.post(`${PROVIDER_SERVICE_URL}/api/providers/internal/assign-eligibility`, payload, {
+      headers: internalHeaders()
+    });
+    return data as AssignEligibilityResult;
+  } catch (error: any) {
+    console.error('[INTERNAL API] checkAssignEligibility error:', error.message);
+    return null;
+  }
+};
+
+/**
+ * Fetch the ranked, assignable partner list for the admin picker.
+ *
+ * The provider-service response also carries the configured daily booking
+ * limit, so the admin picker can tell the operator WHY a partner at their
+ * limit cannot be assigned.
+ */
+export const getAssignCandidatesWithQuota = async (payload: {
+  subserviceId: string;
+  latitude: number;
+  longitude: number;
+  scheduledAt?: string;
+  bookingTime?: string;
+}): Promise<{ candidates: any[]; dailyLimit: number | null }> => {
+  try {
+    const { data } = await internalAxios.post(`${PROVIDER_SERVICE_URL}/api/providers/internal/assign-candidates`, payload, {
+      headers: internalHeaders()
+    });
+    return {
+      candidates: Array.isArray(data?.candidates) ? data.candidates : [],
+      dailyLimit: typeof data?.daily_limit === 'number' ? data.daily_limit : null,
+    };
+  } catch (error: any) {
+    console.error('[INTERNAL API] getAssignCandidates error:', error.message);
+    return { candidates: [], dailyLimit: null };
+  }
+};
+
+/**
+ * Fetch the ranked, assignable partner list for the admin picker.
+ */
+export const getAssignCandidates = async (payload: {
+  subserviceId: string;
+  latitude: number;
+  longitude: number;
+  scheduledAt?: string;
+  bookingTime?: string;
+}): Promise<any[]> => {
+  const { candidates } = await getAssignCandidatesWithQuota(payload);
+  return candidates;
+};
+
+/**
+ * Gate 4B: cross-service travel-time estimate. TravelTimeService is a
+ * provider-service singleton (OSRM primary, Haversine fallback, 5-min grid
+ * cache) that booking-service cannot import, so the schedule validation reads
+ * it through this internal endpoint. Coordinates are plain {lat,lng}; the
+ * caller resolves them from the authoritative address records.
+ *
+ * Fail-closed: null means the estimate is UNAVAILABLE (routing down or a
+ * malformed pair) — the caller must NOT reserve a provider window on a
+ * missing travel time; it surfaces a retryable SCHEDULE_VALIDATION_UNAVAILABLE
+ * rather than silently treating travel as zero.
+ */
+export interface TravelEstimateResult {
+  durationMinutes: number;
+  distanceMeters: number;
+  confidenceScore: number;
+  providerName: string;
+}
+
+export const getTravelEstimate = async (origin: { lat: number; lng: number }, destination: { lat: number; lng: number }): Promise<TravelEstimateResult | null> => {
+  try {
+    const { data } = await internalAxios.post(`${PROVIDER_SERVICE_URL}/api/providers/internal/travel-estimate`, { origin, destination }, {
+      headers: internalHeaders(),
+      timeout: 5000,
+    });
+    if (!data || typeof data.durationMinutes !== 'number' || !Number.isFinite(data.durationMinutes)) return null;
+    return {
+      durationMinutes: data.durationMinutes,
+      distanceMeters: Number(data.distanceMeters) || 0,
+      confidenceScore: Number(data.confidenceScore) || 0,
+      providerName: String(data.providerName || 'unknown'),
+    };
+  } catch (error: any) {
+    console.error('[INTERNAL API] getTravelEstimate error:', error.message);
+    return null;
   }
 };
 

@@ -66,7 +66,7 @@ export class ReviewRepository {
   static async findByProviderId(providerId: string, limit: number = 50): Promise<ReviewEntity[]> {
     const res = await this.pool.query(
       `SELECT * FROM booking.reviews
-       WHERE provider_id::text = $1 OR provider_id = (SELECT id FROM auth.users WHERE legacy_mongo_id = $1 LIMIT 1)
+       WHERE provider_id = public.try_uuid($1) OR provider_id = (SELECT id FROM auth.users WHERE legacy_mongo_id = $1 LIMIT 1)
        ORDER BY created_at DESC
        LIMIT $2`,
       [providerId, limit]
@@ -87,11 +87,11 @@ export class ReviewRepository {
       `INSERT INTO booking.reviews (
          booking_id, user_id, provider_id, service_id, subservice_id, rating, comment
        ) VALUES (
-         (SELECT id FROM booking.bookings WHERE id::text = $1 OR legacy_mongo_id = $1 LIMIT 1),
-         (SELECT id FROM auth.users WHERE id::text = $2 OR legacy_mongo_id = $2 LIMIT 1),
-         (SELECT id FROM auth.users WHERE id::text = $3 OR legacy_mongo_id = $3 LIMIT 1),
-         (SELECT id FROM catalog.services WHERE id::text = $4 OR legacy_mongo_id = $4 LIMIT 1),
-         (SELECT id FROM catalog.subservices WHERE id::text = $5 OR legacy_mongo_id = $5 LIMIT 1),
+         (SELECT id FROM booking.bookings WHERE id = public.try_uuid($1) OR legacy_mongo_id = $1 LIMIT 1),
+         (SELECT id FROM auth.users WHERE id = public.try_uuid($2) OR legacy_mongo_id = $2 LIMIT 1),
+         (SELECT id FROM auth.users WHERE id = public.try_uuid($3) OR legacy_mongo_id = $3 LIMIT 1),
+         (SELECT id FROM catalog.services WHERE id = public.try_uuid($4) OR legacy_mongo_id = $4 LIMIT 1),
+         (SELECT id FROM catalog.subservices WHERE id = public.try_uuid($5) OR legacy_mongo_id = $5 LIMIT 1),
          $6, $7
        ) RETURNING *`,
       [
@@ -107,7 +107,7 @@ export class ReviewRepository {
 
     // Update booking review flag
     await this.pool.query(
-      `UPDATE booking.bookings SET is_reviewed = TRUE WHERE id::text = $1 OR legacy_mongo_id = $1`,
+      `UPDATE booking.bookings SET is_reviewed = TRUE WHERE id = public.try_uuid($1) OR legacy_mongo_id = $1`,
       [data.bookingId]
     );
 
@@ -119,7 +119,7 @@ export class ReviewRepository {
       `SELECT COALESCE(AVG(rating), 0)::numeric(3,2) AS avg_rating,
               COUNT(*)::int AS total_reviews
        FROM booking.reviews
-       WHERE provider_id::text = $1
+       WHERE provider_id = public.try_uuid($1)
           OR provider_id = (SELECT id FROM auth.users WHERE legacy_mongo_id = $1 LIMIT 1)`,
       [providerId]
     );

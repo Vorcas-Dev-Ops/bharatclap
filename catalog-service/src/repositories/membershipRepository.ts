@@ -58,7 +58,7 @@ export class MembershipRepository {
   static async findById(id: string): Promise<MembershipEntity | null> {
     if (!id) return null;
     const res = await this.pool.query(
-      `SELECT * FROM catalog.memberships WHERE id::text = $1 OR legacy_mongo_id = $1 LIMIT 1`,
+      `SELECT * FROM catalog.memberships WHERE id = public.try_uuid($1) OR legacy_mongo_id = $1 LIMIT 1`,
       [id]
     );
     return res.rows[0] ? mapMembershipRow(res.rows[0]) : null;
@@ -122,7 +122,7 @@ export class MembershipRepository {
     }
 
     const res = await this.pool.query(
-      `UPDATE catalog.memberships SET ${setClauses.join(', ')} WHERE id::text = $1 OR legacy_mongo_id = $1 RETURNING *`,
+      `UPDATE catalog.memberships SET ${setClauses.join(', ')} WHERE id = public.try_uuid($1) OR legacy_mongo_id = $1 RETURNING *`,
       values
     );
     return res.rows[0] ? mapMembershipRow(res.rows[0]) : null;
@@ -130,7 +130,7 @@ export class MembershipRepository {
 
   static async delete(id: string): Promise<boolean> {
     const res = await this.pool.query(
-      `DELETE FROM catalog.memberships WHERE id::text = $1 OR legacy_mongo_id = $1`,
+      `DELETE FROM catalog.memberships WHERE id = public.try_uuid($1) OR legacy_mongo_id = $1`,
       [id]
     );
     return (res.rowCount ?? 0) > 0;

@@ -2,6 +2,7 @@ import { Response } from 'express';
 import { AuthRequest } from '../../middleware/authMiddleware';
 import { getDb } from '../../config/db';
 import { ProviderRepository } from '../../repositories/providerRepository';
+import type { ProviderEntity } from '../../repositories/providerRepository';
 import { ProviderServiceRepository } from '../../repositories/providerServiceRepository';
 import { saveFileToCloud, deleteFileFromCloud } from '../../utils/fileHelper';
 import { getUsersBatch, getCatalogBatch, sendProviderNotification } from '../../utils/internalApi';
@@ -10,6 +11,8 @@ import axios from 'axios';
 import { encrypt } from '@bharatclap/shared';
 import { initializeProviderWalletOnce } from '../../services/walletLedgerService';
 import { generateProviderCode } from '../../utils/providerIdGenerator';
+import { CollectionVpaRepository } from '../../repositories/collectionVpaRepository';
+import { submitCollectionVpa } from './collectionVpaController';
 
 interface ResolvedSubService {
   _id: string;
@@ -60,12 +63,19 @@ export const sanitizeOnboardingDraft = (draft: any): any => {
 
 const calculateRegistrationState = (provider: any, services: any[]) => {
   const servicesCompleted = Array.isArray(services) && services.length > 0;
-  const locationsCompleted = Boolean(provider.live_location || provider.service_radius);
-  // ponytail: identity is "completed" if docs were submitted (draft flags) OR already verified
+  // Locations must be explicitly saved during onboarding (migration 048).
+  // legacy fallback: GPS live_location set by the app's location ping.
+  const locationsCompleted = Boolean(
+    (Array.isArray(provider.service_locations) && provider.service_locations.length > 0) ||
+    provider.live_location
+  );
+  // ponytail: identity is "completed" if docs were persisted, draft flags exist, or already verified
   const draft = provider.onboarding_draft || {};
+  const docs = provider.verification_docs || {};
   const identityCompleted = Boolean(
     provider.kyc_status === 'verified' || provider.is_verified ||
-    draft.has_pan || draft.has_aadhaar
+    draft.has_pan || draft.has_aadhaar || provider.aadhaar_last4 ||
+    docs.id_proof_url || docs.aadhaar_front_url
   );
   const bankCompleted = Boolean(provider.bank_details?.account_holder_name || provider.bank_details?.ifsc_code);
 
@@ -92,6 +102,52 @@ const calculateRegistrationState = (provider: any, services: any[]) => {
   };
 };
 
+/**
+ * The outcome of resolving the provider profile that belongs to the signed-in
+ * partner. The three cases are kept apart on purpose:
+ *  - live    : the profile exists and is active.
+ *  - deleted : an admin removed the profile. The soft-deleted row still owns
+ *              `ux_provider_user`, so a profile can never be created again for
+ *              that user; the caller has to answer 403 instead of inserting.
+ *  - missing : there is no profile for this account at all.
+ */
+type OwnProviderResolution =
+  | { kind: 'live'; provider: ProviderEntity }
+  | { kind: 'deleted'; provider: ProviderEntity }
+  | { kind: 'missing' };
+
+/**
+ * Resolves the provider profile of the signed-in partner, provisioning it on a
+ * first login.
+ *
+ * The provisioning insert is race-safe: the partner app fires more than one
+ * GET /providers/me right after the OTP login, and a plain INSERT lets one
+ * request win while the other one dies on `ux_provider_user`.
+ */
+const resolveOwnProvider = async (userId: string, role?: string): Promise<OwnProviderResolution> => {
+  const live = await ProviderRepository.findByUserId(userId);
+  if (live) return { kind: 'live', provider: live };
+
+  // A soft-deleted profile is invisible to findByUserId but still occupies the
+  // unique index, so it has to be detected explicitly.
+  const includingDeleted = await ProviderRepository.findByUserIdIncludingDeleted(userId);
+  if (includingDeleted) return { kind: 'deleted', provider: includingDeleted };
+
+  // Only a partner account gets a profile provisioned for it. An admin that
+  // opens the partner endpoints has no profile of their own.
+  if (role !== 'provider') return { kind: 'missing' };
+
+  const { provider, created } = await ProviderRepository.provisionForUser(userId);
+  if (created) {
+    await initializeProviderWalletOnce(provider.id, 0);
+    return { kind: 'live', provider };
+  }
+  // A concurrent request created the profile first.
+  if (provider && !provider.deleted_at) return { kind: 'live', provider };
+  if (provider) return { kind: 'deleted', provider };
+  return { kind: 'missing' };
+};
+
 // @desc    Get current provider profile
 // @route   GET /api/providers/me
 // @access  Private/Provider
@@ -99,25 +155,19 @@ export const getMyProviderProfile = async (req: AuthRequest, res: Response): Pro
   try {
     const db = getDb();
     const userIdStr = String(req.user?.id || req.user?._id);
-    let provider = await ProviderRepository.findByUserId(userIdStr);
-    
-    if (!provider && req.user?.role === 'provider') {
-      const insRes = await db.query(
-        `INSERT INTO provider.providers (
-           user_id, availability_status, kyc_status, onboarding_status, onboarding_step
-         ) VALUES ($1, 'offline', 'pending', 'DRAFT', 0)
-         RETURNING *`,
-        [userIdStr]
-      );
-      const newProviderId = insRes.rows[0].id;
-      await initializeProviderWalletOnce(newProviderId, 0);
-      provider = await ProviderRepository.findById(newProviderId);
+    const resolution = await resolveOwnProvider(userIdStr, req.user?.role);
+    if (resolution.kind === 'deleted') {
+      res.status(403).json({
+        code: 'PROVIDER_DELETED',
+        message: 'This provider account was deleted. Please contact support.',
+      });
+      return;
     }
-
-    if (!provider) {
+    if (resolution.kind === 'missing') {
       res.status(404).json({ message: 'Provider profile not found' });
       return;
     }
+    let provider = resolution.provider;
 
     if (!provider.provider_code) {
       await generateProviderCode(provider.id).catch(() => {});
@@ -168,6 +218,11 @@ export const getMyProviderProfile = async (req: AuthRequest, res: Response): Pro
     // Canonical lifecycle fields
     profileData.onboarding_status = provider.onboarding_status || 'DRAFT';
     profileData.kyc_status = provider.kyc_status || 'pending';
+    // Onboarding evidence keys consumed by the app AuthGate (serviceapp auth_gate.dart)
+    profileData.service_locations = Array.isArray(provider.service_locations) ? provider.service_locations : [];
+    profileData.aadhaar_last4 = provider.aadhaar_last4 || null;
+    profileData.aadhar_last4 = provider.aadhaar_last4 || null;
+    profileData.verification_docs = provider.verification_docs || {};
     profileData.kit_payment_status = hasPaidKit ? 'PAID' : (provider.kit_payment_status || 'PENDING');
     profileData.kit_payment_id = provider.kit_payment_id || paidOrder?.id || null;
     profileData.kit_payment_date = provider.kit_payment_date || paidOrder?.updated_at || null;
@@ -224,23 +279,23 @@ export const updateMyProviderProfile = async (req: AuthRequest, res: Response): 
   try {
     const db = getDb();
     const userIdStr = String(req.user?.id || req.user?._id);
-    let provider = await ProviderRepository.findByUserId(userIdStr);
-    
-    if (!provider && req.user?.role === 'provider') {
-      const insRes = await db.query(
-        `INSERT INTO provider.providers (
-           user_id, availability_status, kyc_status, onboarding_status, onboarding_step
-         ) VALUES ($1, 'offline', 'pending', 'DRAFT', 0)
-         RETURNING *`,
-        [userIdStr]
-      );
-      const newProviderId = insRes.rows[0].id;
-      await initializeProviderWalletOnce(newProviderId, 0);
-      provider = await ProviderRepository.findById(newProviderId);
+    const resolution = await resolveOwnProvider(userIdStr, req.user?.role);
+    if (resolution.kind === 'deleted') {
+      res.status(403).json({
+        code: 'PROVIDER_DELETED',
+        message: 'This provider account was deleted. Please contact support.',
+      });
+      return;
     }
-
-    if (!provider) {
+    if (resolution.kind === 'missing') {
       res.status(404).json({ message: 'Provider profile not found' });
+      return;
+    }
+    let provider = resolution.provider;
+
+    // Anti-tamper: once an admin has verified KYC, identity documents are locked.
+    if (provider.kyc_status === 'verified' && req.body.verification_docs !== undefined) {
+      res.status(403).json({ message: 'Identity documents are locked after verification. Contact support to update them.' });
       return;
     }
 
@@ -251,6 +306,8 @@ export const updateMyProviderProfile = async (req: AuthRequest, res: Response): 
       onboarding_draft,
       onboarding_step,
       service_radius,
+      aadhar_id,
+      verification_docs,
     } = req.body;
 
     const updates: string[] = ['updated_at = NOW()'];
@@ -272,6 +329,45 @@ export const updateMyProviderProfile = async (req: AuthRequest, res: Response): 
     if (availability_status !== undefined) {
       values.push(availability_status);
       updates.push(`availability_status = $${values.length}`);
+    }
+    if (service_locations !== undefined) {
+      // App sends a list of selected area/location ids from GET /api/locations
+      const cleanLocations = Array.isArray(service_locations)
+        ? service_locations.map(l => (typeof l === 'string' ? l : String(l?._id || l?.id || l?.name || ''))).filter(Boolean)
+        : [];
+      values.push(JSON.stringify(cleanLocations));
+      updates.push(`service_locations = $${values.length}::jsonb`);
+    }
+    if (aadhar_id !== undefined) {
+      // DPDP: never store the full Aadhaar number, only the last 4 digits
+      const rawAadhar = String(aadhar_id).replace(/\s/g, '');
+      const last4 = rawAadhar.length >= 4 ? rawAadhar.slice(-4) : null;
+      values.push(last4);
+      updates.push(`aadhaar_last4 = $${values.length}`);
+    }
+    if (verification_docs !== undefined && typeof verification_docs === 'object') {
+      // Convert base64 data URIs to stored file URLs so profiles stay lightweight.
+      // Uploads run in parallel — sequential Cloudinary calls previously pushed
+      // this PUT past the mobile client's receive timeout (request aborted).
+      const existing = (provider.verification_docs && typeof provider.verification_docs === 'object') ? provider.verification_docs : {};
+      const docKeys = ['selfie_url', 'id_proof_url', 'aadhaar_front_url', 'aadhaar_back_url'];
+      const resolved = await Promise.all(
+        docKeys.map(async (key) => {
+          const value = (verification_docs as any)[key];
+          if (typeof value !== 'string' || value.length === 0) return null;
+          if (value.startsWith('data:')) {
+            const uploadRes = await saveFileToCloud(value, 'verification-docs');
+            return [key, uploadRes.secure_url] as const;
+          }
+          return [key, value] as const;
+        })
+      );
+      const merged: Record<string, any> = { ...existing };
+      for (const entry of resolved) {
+        if (entry) merged[entry[0]] = entry[1];
+      }
+      values.push(JSON.stringify(merged));
+      updates.push(`verification_docs = $${values.length}::jsonb`);
     }
 
     await db.query(
@@ -309,6 +405,7 @@ export const updateMyProviderProfile = async (req: AuthRequest, res: Response): 
 
     res.json({ 
       ...updated, 
+      aadhar_last4: updated?.aadhaar_last4 || null,
       services,
       registration: regState.registration,
       application_status: regState.application_status,
@@ -330,12 +427,19 @@ export const getProviderPaymentProfile = async (req: AuthRequest, res: Response)
       return;
     }
 
+    // The collection VPA is its own record. It is never derived from the payout
+    // bank account: those are two different destination accounts.
+    const latest = await new CollectionVpaRepository(getDb()).findLatest(String(provider.id));
+    const status = latest?.status;
+
     res.json({
-      upiEnabled: Boolean(provider.bank_details?.status === 'verified'),
-      upiId: '',
-      upiStatus: provider.bank_details?.status || 'PENDING',
+      upiEnabled: status === 'verified',
+      canGenerateQr: status === 'verified',
+      upiId: latest?.vpa || '',
+      upiStatus: status === 'verified' ? 'VERIFIED' : status === 'rejected' ? 'REJECTED' : 'PENDING',
+      verificationNote: latest?.verification_note || null,
       displayName: provider.bank_details?.account_holder_name || req.user?.name || 'BharatClap Partner',
-      verifiedAt: provider.bank_details?.verified_at,
+      verifiedAt: latest?.verified_at || null,
     });
   } catch (error: any) {
     res.status(500).json({ message: error.message });
@@ -346,39 +450,11 @@ export const getProviderPaymentProfile = async (req: AuthRequest, res: Response)
 // @route   POST /api/providers/me/upi-profile
 // @access  Private/Provider
 export const updateProviderUpiProfile = async (req: AuthRequest, res: Response): Promise<void> => {
-  try {
-    const { upiId, displayName } = req.body;
-
-    if (!upiId || !String(upiId).includes('@')) {
-      res.status(400).json({ message: 'Please provide a valid UPI ID (e.g. name@upi)' });
-      return;
-    }
-
-    const cleanUpiId = String(upiId).trim().toLowerCase();
-    const upiRegex = /^[a-zA-Z0-9.\-_]{2,256}@[a-zA-Z]{2,64}$/;
-    if (!upiRegex.test(cleanUpiId)) {
-      res.status(400).json({ message: 'Invalid UPI ID format. Expected standard handle like name@bank' });
-      return;
-    }
-
-    const userIdStr = String(req.user?.id || req.user?._id);
-    const provider = await ProviderRepository.findByUserId(userIdStr);
-    if (!provider) {
-      res.status(404).json({ message: 'Provider profile not found' });
-      return;
-    }
-
-    res.json({
-      message: 'UPI ID verified successfully',
-      upiEnabled: true,
-      upiId: cleanUpiId,
-      upiStatus: 'VERIFIED',
-      displayName: displayName?.trim() || req.user?.name || 'BharatClap Partner',
-      verifiedAt: new Date(),
-    });
-  } catch (error: any) {
-    res.status(500).json({ message: error.message });
-  }
+  // A UPI ID is only usable once RazorpayX confirms it belongs to this partner.
+  // Delegating to the collection-VPA flow keeps one verification path and one
+  // storage location instead of pretending the format check was a verification.
+  req.body = { ...(req.body || {}), vpa: String(req.body?.upiId || req.body?.vpa || '').trim() };
+  return submitCollectionVpa(req, res);
 };
 
 // @desc    Submit provider application for review

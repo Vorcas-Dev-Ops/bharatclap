@@ -163,11 +163,21 @@ export const getRevenueChart = async (req: Request, res: Response): Promise<void
 };
 
 /* ─────────────────────────────────────────────────────────────────────────────
-   2. BOOKING CHART  – daily bookings for current week vs previous week
+   2. BOOKING CHART  – rolling daily demand trend vs the aligned previous period.
+   A fixed Mon–Sun week is misleading early in the week (partial "current" vs a
+   full "previous"); this compares the last N days against the N days before
+   them, in the report timezone, and adds a per-day completion overlay.
 ──────────────────────────────────────────────────────────────────────────── */
 export const getBookingChart = async (req: Request, res: Response): Promise<void> => {
   try {
-    const cacheKey = `charts:bookings`;
+    // Rolling window: 7-30 days, default 14.
+    const daysReq = Number(req.query.days);
+    const days = Number.isFinite(daysReq) ? Math.min(30, Math.max(7, Math.trunc(daysReq))) : 14;
+
+    const tz = process.env.DASHBOARD_TIMEZONE || 'Asia/Kolkata';
+    const safeTz = /^[A-Za-z0-9_+\-:\/.]+$/.test(tz) ? tz : 'Asia/Kolkata';
+
+    const cacheKey = `charts:bookings:${days}`;
     const cached = await getCache(cacheKey);
     if (cached) {
       res.json(JSON.parse(cached));
@@ -175,39 +185,71 @@ export const getBookingChart = async (req: Request, res: Response): Promise<void
     }
 
     const db = getDb();
-    const now = new Date();
-    const dayOfWeek = now.getDay() === 0 ? 6 : now.getDay() - 1;
-    const currentWeekStart = new Date(now);
-    currentWeekStart.setDate(now.getDate() - dayOfWeek);
-    currentWeekStart.setHours(0, 0, 0, 0);
 
-    const previousWeekStart = new Date(currentWeekStart);
-    previousWeekStart.setDate(currentWeekStart.getDate() - 7);
+    // Calendar day keys (YYYY-MM-DD) in the report timezone, oldest -> newest.
+    const todayKey = new Intl.DateTimeFormat('en-CA', { timeZone: safeTz, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+    const [ty, tm, td] = todayKey.split('-').map(Number);
+    const keyAt = (back: number) => new Date(Date.UTC(ty, tm - 1, td - back)).toISOString().slice(0, 10);
+    const currentKeys = Array.from({ length: days }, (_, i) => keyAt(days - 1 - i));
+    const previousKeys = Array.from({ length: days }, (_, i) => keyAt(2 * days - 1 - i));
 
     const result = await db.query(`
-      SELECT 
-        CASE WHEN created_at >= $1 THEN 'current' ELSE 'previous' END AS week,
-        EXTRACT(ISODOW FROM created_at)::int AS day_of_week,
-        COUNT(*)::int AS count
+      SELECT
+        to_char(created_at AT TIME ZONE '${safeTz}', 'YYYY-MM-DD') AS day,
+        COUNT(*)::int AS created_count,
+        COUNT(*) FILTER (WHERE status IN ('completed', 'service_completed'))::int AS completed_count
       FROM booking.bookings
       WHERE deleted_at IS NULL
-        AND created_at >= $2 AND created_at <= $3
-      GROUP BY 1, 2
-    `, [currentWeekStart, previousWeekStart, now]);
+        AND created_at >= NOW() - ($1::int * INTERVAL '1 day')
+      GROUP BY 1
+    `, [2 * days + 1]);
 
-    const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
-    const currentWeek = Array(7).fill(0);
-    const previousWeek = Array(7).fill(0);
+    const createdByKey = new Map<string, { created: number; completed: number }>();
+    result.rows.forEach((r: any) => createdByKey.set(r.day, { created: r.created_count, completed: r.completed_count }));
 
-    result.rows.forEach((d: any) => {
-      // ISODOW: 1=Mon .. 7=Sun -> index 0..6
-      const idx = d.day_of_week - 1;
-      if (idx < 0 || idx > 6) return;
-      if (d.week === 'current') currentWeek[idx] = d.count;
-      else previousWeek[idx] = d.count;
-    });
+    const pick = (keys: string[], field: 'created' | 'completed') =>
+      keys.map(k => createdByKey.get(k)?.[field] ?? 0);
 
-    const chartResult = { days: DAYS, currentWeek, previousWeek };
+    const currentWeek = pick(currentKeys, 'created');
+    const previousWeek = pick(previousKeys, 'created');
+    const completed = pick(currentKeys, 'completed');
+
+    const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+    const dayName = (key: string) => WEEKDAYS[(new Date(`${key}T00:00:00Z`).getUTCDay() + 6) % 7];
+    const dateLabel = (key: string) => {
+      const [, m, d] = key.split('-').map(Number);
+      return `${d} ${['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][m - 1]}`;
+    };
+
+    const currentTotal = currentWeek.reduce((a, b) => a + b, 0);
+    const previousTotal = previousWeek.reduce((a, b) => a + b, 0);
+    const completedTotal = completed.reduce((a, b) => a + b, 0);
+    const deltaPct = previousTotal > 0 ? Math.round(((currentTotal - previousTotal) / previousTotal) * 1000) / 10 : null;
+    const bestIdx = currentWeek.indexOf(Math.max(...currentWeek));
+    const bestDay = currentTotal > 0
+      ? { key: currentKeys[bestIdx], label: `${dayName(currentKeys[bestIdx])} · ${dateLabel(currentKeys[bestIdx])}`, count: currentWeek[bestIdx] }
+      : null;
+
+    const chartResult = {
+      // Backward-compatible keys (weekday-abbreviated buckets of the current window)
+      days: currentKeys.map(dayName),
+      currentWeek,
+      previousWeek,
+      // Enhanced payload
+      dates: currentKeys.map(dateLabel),
+      completed,
+      windowDays: days,
+      timezone: safeTz,
+      totals: {
+        current: currentTotal,
+        previous: previousTotal,
+        deltaPct,
+        dailyAvg: Math.round((currentTotal / days) * 10) / 10,
+        completedTotal,
+        completionRatePct: currentTotal > 0 ? Math.round((completedTotal / currentTotal) * 1000) / 10 : 0,
+        bestDay
+      }
+    };
     await setCache(cacheKey, chartResult, 300);
     res.json(chartResult);
   } catch (error: any) {
@@ -239,7 +281,7 @@ export const getOrderStatus = async (req: Request, res: Response): Promise<void>
     result.rows.forEach((d: any) => {
       total += d.count;
       if (d.status === 'completed' || d.status === 'service_completed') completed += d.count;
-      else if (['cancelled', 'rejected', 'refund_processing', 'unassigned_timeout', 'HIGH_DEMAND_TIMEOUT'].includes(d.status)) cancelled += d.count;
+      else if (['cancelled', 'rejected', 'refund_processing', 'unassigned_timeout', 'no_availability', 'HIGH_DEMAND_TIMEOUT'].includes(d.status)) cancelled += d.count;
       else pending += d.count;
     });
 
@@ -376,11 +418,22 @@ export const getProviderPerformance = async (req: Request, res: Response): Promi
 };
 
 /* ─────────────────────────────────────────────────────────────────────────────
-   6. PEAK TIME HEATMAP  – booking density by day-of-week × hour slot
+   6. PEAK TIME HEATMAP  – demand density by day-of-week × hour slot.
+   Uses the SERVICE time (scheduled_at, falling back to created_at) so the map
+   answers "when do jobs actually happen" (staffing/dispatch), not "when people
+   tap book". Windowed (default last 90 days) so recent patterns dominate.
 ──────────────────────────────────────────────────────────────────────────── */
 export const getPeakTimeHeatmap = async (req: Request, res: Response): Promise<void> => {
   try {
-    const cacheKey = `charts:peakTime`;
+    // Window: last N days (7-365, default 90).
+    const daysReq = Number(req.query.days);
+    const days = Number.isFinite(daysReq) ? Math.min(365, Math.max(7, Math.trunc(daysReq))) : 90;
+
+    // Report timezone (IST default); validated to keep the SQL literal safe.
+    const tz = process.env.DASHBOARD_TIMEZONE || 'Asia/Kolkata';
+    const safeTz = /^[A-Za-z0-9_+\-:\/.]+$/.test(tz) ? tz : 'Asia/Kolkata';
+
+    const cacheKey = `charts:peakTime:${days}`;
     const cached = await getCache(cacheKey);
     if (cached) {
       res.json(JSON.parse(cached));
@@ -393,34 +446,78 @@ export const getPeakTimeHeatmap = async (req: Request, res: Response): Promise<v
     const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
     const result = await db.query(`
-      SELECT 
-        EXTRACT(ISODOW FROM created_at)::int AS day_of_week,
-        EXTRACT(HOUR FROM (created_at AT TIME ZONE 'Asia/Kolkata'))::int AS hour,
+      SELECT
+        EXTRACT(ISODOW FROM local_ts)::int AS day_of_week,
+        EXTRACT(HOUR FROM local_ts)::int AS hour,
         COUNT(*)::int AS count
-      FROM booking.bookings
-      WHERE deleted_at IS NULL
+      FROM (
+        SELECT COALESCE(scheduled_at, created_at) AT TIME ZONE '${safeTz}' AS local_ts
+        FROM booking.bookings
+        WHERE deleted_at IS NULL
+          AND COALESCE(scheduled_at, created_at) >= NOW() - ($1::int * INTERVAL '1 day')
+      ) t
       GROUP BY 1, 2
-    `);
+    `, [days]);
 
-    // counts[day 0-6 Mon-Sun][hourSlot 0-6]
+    // counts[day 0-6 Mon-Sun][hourSlot 0-6]; offHours = demand outside 9am-11pm
     const counts: number[][] = Array.from({ length: 7 }, () => Array(7).fill(0));
+    let offHours = 0;
+    let windowTotal = 0;
 
     result.rows.forEach((d: any) => {
+      windowTotal += d.count;
       // ISODOW: 1=Mon .. 7=Sun -> index 0..6
       const dayIdx = d.day_of_week - 1;
-      if (dayIdx < 0 || dayIdx > 6) return;
+      if (dayIdx < 0 || dayIdx > 6) { offHours += d.count; return; }
       const h = d.hour;
       const slotIdx = HOUR_RANGES.findIndex((hr, i) =>
         h >= hr && (i === HOUR_RANGES.length - 1 || h < HOUR_RANGES[i + 1])
       );
-      if (slotIdx < 0) return;
+      if (slotIdx < 0) { offHours += d.count; return; }
       counts[dayIdx][slotIdx] += d.count;
     });
 
     const maxCount = Math.max(...counts.flat(), 1);
     const data = counts.map(row => row.map(c => Math.round((c / maxCount) * 100) / 100));
+    const trackedTotal = counts.flat().reduce((s, c) => s + c, 0);
 
-    const finalResult = { hours: HOURS, days: DAYS, data };
+    const dayTotals = counts.map(row => row.reduce((s, c) => s + c, 0));
+    const slotTotals = HOURS.map((_, si) => counts.reduce((s, row) => s + row[si], 0));
+
+    // Top slots (peak cell + top-3 chips) by raw count.
+    const cells: { dayIdx: number; slotIdx: number; count: number }[] = [];
+    counts.forEach((row, di) => row.forEach((c, hi) => { if (c > 0) cells.push({ dayIdx: di, slotIdx: hi, count: c }); }));
+    cells.sort((a, b) => b.count - a.count);
+    const toSlot = (c: { dayIdx: number; slotIdx: number; count: number }) => ({
+      day: DAYS[c.dayIdx],
+      dayIndex: c.dayIdx,
+      hour: HOURS[c.slotIdx],
+      hourIndex: c.slotIdx,
+      count: c.count,
+      sharePct: trackedTotal > 0 ? Math.round((c.count / trackedTotal) * 1000) / 10 : 0
+    });
+    const topSlots = cells.slice(0, 3).map(toSlot);
+    const peak = topSlots[0] || null;
+    const busiestDay = dayTotals.length
+      ? DAYS[dayTotals.indexOf(Math.max(...dayTotals))]
+      : null;
+
+    const finalResult = {
+      hours: HOURS,
+      days: DAYS,
+      data,
+      counts,
+      windowDays: days,
+      timezone: safeTz,
+      totalBookings: windowTotal,
+      trackedBookings: trackedTotal,
+      offHoursBookings: offHours,
+      dayTotals,
+      slotTotals,
+      peak,
+      busiestDay,
+      topSlots
+    };
     await setCache(cacheKey, finalResult, 600);
     res.json(finalResult);
   } catch (error: any) {

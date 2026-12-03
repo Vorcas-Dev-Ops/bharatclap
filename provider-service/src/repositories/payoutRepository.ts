@@ -33,8 +33,8 @@ export class PayoutRepository {
       `INSERT INTO provider.payouts (
          provider_id, settlement_id, amount, currency, status, payout_reference
        ) VALUES (
-         (SELECT id FROM provider.providers WHERE id::text = $1 OR legacy_mongo_id = $1 LIMIT 1),
-         (SELECT id FROM provider.provider_settlements WHERE id::text = $2 OR legacy_mongo_id = $2 LIMIT 1),
+         (SELECT id FROM provider.providers WHERE id = public.try_uuid($1) OR legacy_mongo_id = $1 LIMIT 1),
+         (SELECT id FROM provider.provider_settlements WHERE id = public.try_uuid($2) OR legacy_mongo_id = $2 LIMIT 1),
          $3, COALESCE($4, 'INR'), COALESCE($5, 'pending'), $6
        )
        RETURNING *`,
@@ -86,7 +86,7 @@ export class PayoutRepository {
     const res = await q.query(
       `UPDATE provider.payouts
        SET ${setClauses.join(', ')}
-       WHERE (id::text = $1 OR legacy_mongo_id = $1)
+       WHERE (id = public.try_uuid($1) OR legacy_mongo_id = $1)
        RETURNING *`,
       values
     );

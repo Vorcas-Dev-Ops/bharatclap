@@ -1,6 +1,14 @@
 import { Request, Response } from 'express';
-import { Money } from '@bharatclap/shared';
-import { PaymentRepository, isPaymentCaptured } from '../repositories/paymentRepository';
+import { Money, postPaymentCaptured, resolveWebhookSecret, describeWebhookSecretFailure } from '@bharatclap/shared';
+import { PaymentEntity, PaymentRepository, PaymentStateError, isPaymentCaptured } from '../repositories/paymentRepository';
+import {
+  assertCaptureAmount,
+  assertCaptureReceipt,
+  assertCheckoutSignature,
+  CaptureVerificationError,
+  fetchGatewayCapture,
+  GatewayCapture,
+} from '../services/capturedPaymentVerification';
 import { AuthRequest } from '../middleware/authMiddleware';
 import { getBookingsBatch, getCatalogBatch, getUserCartInternal, getUsersBatch, getProvidersBatch, getAddressesBatch, sendNotification } from '../utils/internalApi';
 import axios from 'axios';
@@ -22,6 +30,24 @@ interface ResolvedSubService {
   subservice_name: string;
 }
 
+const MAX_IDEMPOTENCY_KEY_LENGTH = 255;
+
+/**
+ * Read the idempotency key from the request. The header is the canonical
+ * source; a body field is accepted as a fallback for clients that cannot set
+ * headers. An over-long key is rejected rather than silently truncated,
+ * because two different keys must never collapse into one.
+ */
+const readIdempotencyKey = (req: AuthRequest): string => {
+  const header = req.headers?.['idempotency-key'];
+  const raw = Array.isArray(header) ? header[0] : header;
+  const candidate = typeof raw === 'string' && raw.trim()
+    ? raw.trim()
+    : (typeof req.body?.idempotency_key === 'string' ? req.body.idempotency_key.trim() : '');
+  if (!candidate || candidate.length > MAX_IDEMPOTENCY_KEY_LENGTH) return '';
+  return candidate;
+};
+
 // @desc    Create a Razorpay order
 // @route   POST /api/payments/create-order
 // @access  Private
@@ -37,6 +63,19 @@ export const createRazorpayOrder = async (req: AuthRequest, res: Response): Prom
 
     if (!booking_id) {
       res.status(400).json({ message: 'booking_id is required' });
+      return;
+    }
+
+    // Without an idempotency key a retried request is indistinguishable from a
+    // second purchase, and two live gateway orders end up fighting over one
+    // booking. The key is required for that reason.
+    const idempotencyKey = readIdempotencyKey(req);
+    if (!idempotencyKey) {
+      res.status(400).json({
+        success: false,
+        code: 'IDEMPOTENCY_KEY_REQUIRED',
+        message: 'Idempotency-Key header is required for POST /api/payments/create-order.',
+      });
       return;
     }
 
@@ -89,6 +128,9 @@ export const createRazorpayOrder = async (req: AuthRequest, res: Response): Prom
       }
 
       if (!isAlreadyPaid) {
+        // Bind the key to the reused order, so a later replay of the same key
+        // resolves to this order instead of creating a new one.
+        await PaymentRepository.attachIdempotencyKey(existingPending.id, idempotencyKey).catch(() => undefined);
         res.status(200).json({
           razorpay_order_id: existingPending.razorpay_order_id,
           amount: Money.toPaise(Money.from(existingPending.amount)),
@@ -100,6 +142,28 @@ export const createRazorpayOrder = async (req: AuthRequest, res: Response): Prom
       }
     }
 
+    // Replay: the same key must always resolve to the same gateway order.
+    const replay = await PaymentRepository.findByIdempotencyKey(String(user_id), idempotencyKey);
+    if (replay) {
+      if (replay.razorpay_order_id) {
+        res.status(200).json({
+          razorpay_order_id: replay.razorpay_order_id,
+          amount: Money.toPaise(Money.from(replay.amount)),
+          currency: 'INR',
+          key_id: process.env.RAZORPAY_KEY_ID,
+          reused: true,
+          idempotent_replay: true,
+        });
+        return;
+      }
+      res.status(409).json({
+        success: false,
+        code: 'IDEMPOTENCY_KEY_IN_PROGRESS',
+        message: 'An order for this Idempotency-Key is already being created.',
+      });
+      return;
+    }
+
     const receiptId = `bk_${booking_id}`;
     const options = {
       amount: Money.toPaise(Money.from(authoritativeAmount)),
@@ -107,27 +171,62 @@ export const createRazorpayOrder = async (req: AuthRequest, res: Response): Prom
       receipt: receiptId,
     };
 
-    const order: any = await razorpay.orders.create(options);
-
-    // Record authoritative order-to-booking mapping in database
-    await PaymentRepository.createPayment({
+    // Claim the key before calling the gateway. A concurrent request with the
+    // same key loses the claim and reuses this order instead of creating a
+    // second one.
+    const reservation = await PaymentRepository.reserveIdempotencyKey({
       bookingId: booking_id,
       userId: String(user_id),
       amount: authoritativeAmount,
+      currency: 'INR',
       paymentMethod: 'online',
-      paymentStatus: 'Created',
-      razorpayOrderId: order.id,
+      idempotencyKey,
     });
 
-    res.status(201).json({
-      razorpay_order_id: order.id,
-      amount: order.amount,
-      currency: order.currency,
-      key_id: process.env.RAZORPAY_KEY_ID,
-    });
+    if (!reservation.reserved || !reservation.payment) {
+      const winner = reservation.payment;
+      if (winner?.razorpay_order_id) {
+        res.status(200).json({
+          razorpay_order_id: winner.razorpay_order_id,
+          amount: Money.toPaise(Money.from(winner.amount)),
+          currency: 'INR',
+          key_id: process.env.RAZORPAY_KEY_ID,
+          reused: true,
+          idempotent_replay: true,
+        });
+        return;
+      }
+      res.status(409).json({
+        success: false,
+        code: 'IDEMPOTENCY_KEY_IN_PROGRESS',
+        message: 'An order for this Idempotency-Key is already being created.',
+      });
+      return;
+    }
+
+    const reservationId = reservation.payment.id;
+
+    try {
+      const order: any = await razorpay.orders.create(options);
+
+      // Record authoritative order-to-booking mapping in database
+      await PaymentRepository.attachRazorpayOrder(reservationId, order.id);
+
+      res.status(201).json({
+        razorpay_order_id: order.id,
+        amount: order.amount,
+        currency: order.currency,
+        key_id: process.env.RAZORPAY_KEY_ID,
+      });
+    } catch (gatewayError) {
+      // The claim must not outlive a failed gateway call, otherwise the client
+      // could never retry with this key.
+      await PaymentRepository.releaseIdempotencyReservation(reservationId).catch(() => undefined);
+      throw gatewayError;
+    }
   } catch (error: any) {
     console.error('[RAZORPAY] Create order error:', error);
-    res.status(500).json({ message: 'Failed to create Razorpay order', error: error.message });
+    res.status(500).json({ message: 'Failed to create Razorpay order' });
   }
 };
 
@@ -171,14 +270,20 @@ export const verifyRazorpayPayment = async (req: AuthRequest, res: Response): Pr
       return;
     }
 
-    // Prevent Double Verification if already completed
+    // Zero-trust replay: a captured row is only replayed as success after the
+    // server proves the order, booking, customer and amount binding below.
     const existingPayment = await PaymentRepository.findByRazorpayPaymentId(razorpay_payment_id);
-    if (existingPayment && isPaymentCaptured(existingPayment.payment_status)) {
-      res.status(200).json({
-        success: true,
-        message: 'Payment already verified',
-        payment: existingPayment,
+    const alreadyCaptured = !!existingPayment && isPaymentCaptured(existingPayment.payment_status);
+
+    // The server-stored Razorpay order mapping is mandatory: a capture may only
+    // land on an order this service created for this booking.
+    const serverOrder = await PaymentRepository.findByRazorpayOrderId(razorpay_order_id);
+    if (!serverOrder || !serverOrder.booking_id) {
+      console.warn('[PAYMENT SECURITY] Verify rejected: Razorpay order was not created by this server', {
+        razorpay_order_id,
+        booking_id
       });
+      res.status(400).json({ message: 'Payment verification failed: Razorpay order was not created by this server' });
       return;
     }
 
@@ -189,78 +294,85 @@ export const verifyRazorpayPayment = async (req: AuthRequest, res: Response): Pr
       return;
     }
 
-    // Verify signature using HMAC SHA256 with timingSafeEqual
-    const expectedSignature = crypto
-      .createHmac('sha256', secret)
-      .update(`${razorpay_order_id}|${razorpay_payment_id}`)
-      .digest('hex');
-
-    const expectedBuf = Buffer.from(expectedSignature, 'utf8');
-    const submittedBuf = Buffer.from(razorpay_signature, 'utf8');
-
-    if (expectedBuf.length !== submittedBuf.length || !crypto.timingSafeEqual(expectedBuf, submittedBuf)) {
+    // Shared, timing-safe checkout signature verification.
+    try {
+      assertCheckoutSignature(razorpay_order_id, razorpay_payment_id, razorpay_signature, secret);
+    } catch (signatureError: any) {
       console.error('[RAZORPAY] Signature mismatch on verify');
       res.status(400).json({ message: 'Payment verification failed: invalid signature' });
       return;
     }
 
-    // Fetch both official order and payment from Razorpay API
-    const [rzpOrder, rzpPayment] = await Promise.all([
-      razorpay.orders.fetch(razorpay_order_id),
-      razorpay.payments.fetch(razorpay_payment_id)
-    ]);
-
-    if (!rzpOrder || !rzpPayment) {
-      res.status(400).json({ message: 'Payment verification failed: Razorpay transaction not found' });
-      return;
-    }
-
-    if (rzpPayment.currency !== 'INR' || rzpOrder.currency !== 'INR') {
-      res.status(400).json({ message: 'Payment verification failed: invalid transaction currency' });
-      return;
-    }
-
-    if (rzpPayment.status !== 'captured') {
-      res.status(400).json({ message: 'Payment verification failed: payment not captured in gateway' });
-      return;
-    }
-
-    if (rzpOrder.receipt && rzpOrder.receipt.startsWith('bk_') && rzpOrder.receipt !== `bk_${booking_id}`) {
-      console.warn('[SECURITY TELEMETRY] Receipt booking mismatch:', { receipt: rzpOrder.receipt, booking_id });
-      res.status(400).json({ message: 'Payment verification failed: booking receipt mismatch' });
-      return;
+    // Authoritative gateway state: real order/payment ids, a captured payment,
+    // INR, a paid and fully paid order, the payment belonging to that order
+    // and nothing refunded yet.
+    let capture: GatewayCapture;
+    try {
+      capture = await fetchGatewayCapture(
+        { orderId: razorpay_order_id, paymentId: razorpay_payment_id },
+        razorpay as any
+      );
+    } catch (captureError: any) {
+      if (captureError instanceof CaptureVerificationError) {
+        res.status(captureError.statusCode).json({ message: captureError.message });
+        return;
+      }
+      throw captureError;
     }
 
     const expectedDbAmount = booking.payable_amount ?? booking.final_amount ?? booking.service_price;
-    const expectedPaise = Money.toPaise(Money.from(expectedDbAmount));
-    const capturedPaise = parseInt(String(rzpPayment.amount), 10);
 
-    if (capturedPaise !== expectedPaise) {
-      console.error('[PAYMENT SECURITY] Payment amount mismatch on verify:', {
-        capturedPaise,
-        expectedPaise,
-        booking_id
-      });
-      res.status(400).json({ message: 'Payment verification failed: payment amount does not match booking total' });
-      return;
+    // Amount binding against the authoritative booking total, plus a mandatory
+    // booking receipt binding: the gateway order must carry a receipt that
+    // names this booking.
+    const receiptAliases = [
+      String(booking_id),
+      booking.booking_id ? String(booking.booking_id) : '',
+      booking._id ? String(booking._id) : '',
+      booking.id ? String(booking.id) : '',
+      String(serverOrder.booking_id),
+    ].filter(Boolean);
+
+    let verifiedAmount: number;
+    try {
+      verifiedAmount = assertCaptureAmount(capture, expectedDbAmount, receiptAliases).amount;
+    } catch (amountError: any) {
+      if (amountError instanceof CaptureVerificationError) {
+        console.error('[PAYMENT SECURITY] Capture binding rejected:', {
+          code: amountError.code,
+          booking_id
+        });
+        res.status(amountError.statusCode).json({ message: amountError.message });
+        return;
+      }
+      throw amountError;
     }
 
-    const verifiedAmount = Money.fromPaise(capturedPaise).toNumber();
-
-    // Upsert payment record
-    const payment = await PaymentRepository.upsertPaymentByRazorpayPaymentId({
-      razorpayPaymentId: razorpay_payment_id,
-      razorpayOrderId: razorpay_order_id,
-      razorpaySignature: razorpay_signature,
-      bookingId: booking_id,
-      userId: String(user_id),
-      amount: verifiedAmount,
-      paymentMethod: 'online',
-      paymentStatus: 'Captured',
-      correlationId: correlation_id,
-      gatewayResponse: gateway_response || {},
-      note: 'Razorpay signature and payment object verified successfully',
-    });
+    // The capture lands on the server-created order row only, with the order,
+    // booking, customer, amount and currency bindings proven under a row lock.
+    let payment: PaymentEntity;
+    try {
+      payment = await PaymentRepository.capturePaymentForOrder({
+        razorpayPaymentId: razorpay_payment_id,
+        razorpayOrderId: razorpay_order_id,
+        razorpaySignature: razorpay_signature,
+        bookingId: booking_id,
+        userId: String(user_id),
+        amount: verifiedAmount,
+        currency: 'INR',
+        paymentMethod: 'online',
+        correlationId: correlation_id,
+        gatewayResponse: gateway_response || {},
+        note: 'Razorpay capture verified against the gateway and the server order binding',
+      });
+    } catch (captureStateError: any) {
+      if (captureStateError instanceof PaymentStateError) {
+        console.error('[PAYMENT SECURITY] Capture binding mismatch:', captureStateError.message);
+        res.status(409).json({ message: 'Payment verification failed: capture does not match the server order binding' });
+        return;
+      }
+      throw captureStateError;
+    }
 
     if (payment) {
       const eventId = `payment.completed:${payment.id}`;
@@ -274,6 +386,33 @@ export const verifyRazorpayPayment = async (req: AuthRequest, res: Response): Pr
           amount: payment.amount,
         },
       });
+
+      // Accounting: customer money reached the gateway (DR gateway clearing,
+      // CR customer liability). Idempotent on the payment id, so a repeated
+      // verification can never double-count the same rupee.
+      try {
+        const journalClient = await getDb().connect();
+        try {
+          await journalClient.query('BEGIN');
+          await postPaymentCaptured({
+            client: journalClient,
+            paymentId: String(payment.id),
+            bookingId: payment.booking_id ? String(payment.booking_id) : null,
+            amount: Number(payment.amount) || 0,
+            sourceService: 'payment-service',
+          });
+          await journalClient.query('COMMIT');
+        } catch (journalErr) {
+          await journalClient.query('ROLLBACK').catch(() => {});
+          throw journalErr;
+        } finally {
+          journalClient.release();
+        }
+      } catch (accountingErr: any) {
+        // Never fail a captured payment because the ledger row failed: the
+        // payment record is the source of truth and reconciliation re-posts.
+        console.error('[ACCOUNTING] Failed posting payment capture entry:', accountingErr?.message);
+      }
 
       // Synchronize booking payment status conditionally
       try {
@@ -293,12 +432,12 @@ export const verifyRazorpayPayment = async (req: AuthRequest, res: Response): Pr
 
     res.status(200).json({
       success: true,
-      message: 'Payment verified successfully',
+      message: alreadyCaptured ? 'Payment already verified' : 'Payment verified successfully',
       payment,
     });
   } catch (error: any) {
     console.error('[RAZORPAY] Verify payment error:', error);
-    res.status(500).json({ message: 'Payment verification failed', error: error.message });
+    res.status(500).json({ message: 'Payment verification failed' });
   }
 };
 
@@ -361,7 +500,64 @@ export const linkBookingToPayment = async (req: Request, res: Response): Promise
     });
   } catch (error: any) {
     console.error('[PAYMENT SERVICE] Link booking error:', error);
-    res.status(500).json({ message: 'Failed to link payment', error: error.message });
+    res.status(500).json({ message: 'Failed to link payment', error: undefined });
+  }
+};
+
+/**
+ * Booking-reference aliases a Razorpay receipt may carry for a payment row.
+ * The receipt is written at order creation from the booking reference the
+ * client used, so the canonical booking id, the booking display id and the
+ * legacy id are all valid aliases for the same booking.
+ */
+const resolveReceiptAliases = (payment: PaymentEntity, booking: any): string[] =>
+  [
+    payment.booking_id,
+    booking?.booking_id,
+    booking?._id,
+    booking?.id,
+    booking?.legacy_mongo_id,
+  ]
+    .map((value) => String(value || '').trim())
+    .filter(Boolean);
+
+/**
+ * Resolves the webhook/gateway race without ever treating an authorization as
+ * captured money.
+ *
+ * A row is promoted to `Captured` only when the shared capture verifier proves
+ * a real gateway capture: real order/payment ids, a captured payment, an INR
+ * paid and fully paid order, the payment belonging to that order, nothing
+ * refunded, the captured amount equal to the server-stored amount and a
+ * booking receipt binding. Anything else leaves the stored status untouched.
+ */
+const promoteCapturedFromGateway = async (payment: PaymentEntity): Promise<PaymentEntity> => {
+  if (isPaymentCaptured(payment.payment_status)) return payment;
+
+  const razorpayPaymentId = payment.razorpay_payment_id;
+  const razorpayOrderId = payment.razorpay_order_id;
+  if (!razorpayPaymentId || !razorpayOrderId) return payment;
+  if (razorpayPaymentId.startsWith('pay_mock_') || razorpayOrderId.startsWith('order_mock_')) return payment;
+
+  try {
+    const capture = await fetchGatewayCapture(
+      { orderId: razorpayOrderId, paymentId: razorpayPaymentId },
+      razorpay as any
+    );
+    const bookings = payment.booking_id ? await getBookingsBatch([payment.booking_id]) : [];
+    assertCaptureAmount(capture, payment.amount, resolveReceiptAliases(payment, bookings?.[0]));
+    const updated = await PaymentRepository.updatePaymentStatus(
+      payment.id,
+      'Captured',
+      'Verified against a proven Razorpay gateway capture in the internal verification fallback'
+    );
+    return updated || payment;
+  } catch (promotionError: any) {
+    console.warn(
+      '[PAYMENT SERVICE] Gateway capture proof failed - stored payment status left unchanged:',
+      promotionError?.message
+    );
+    return payment;
   }
 };
 
@@ -392,22 +588,10 @@ export const getPaymentForVerification = async (req: Request, res: Response): Pr
       return;
     }
 
-    // Resolve webhook/gateway race condition. If local DB is still pending, live-check Razorpay API.
-    const isCompleted = isPaymentCaptured(payment.payment_status);
-    if (!isCompleted && payment.razorpay_payment_id && !payment.razorpay_payment_id.startsWith('pay_mock_')) {
-      try {
-        const rzpPayment = await razorpay.payments.fetch(payment.razorpay_payment_id);
-        if (rzpPayment && (rzpPayment.status === 'captured' || rzpPayment.status === 'authorized')) {
-          payment = await PaymentRepository.updatePaymentStatus(
-            payment.id,
-            'Captured',
-            'Verified directly via Razorpay API fallback in getPaymentForVerification'
-          ) || payment;
-        }
-      } catch (rzpErr: any) {
-        console.warn('[PAYMENT SERVICE] Razorpay API fallback fetch error:', rzpErr.message);
-      }
-    }
+    // Resolve the webhook/gateway race, but only through the shared capture
+    // verifier: an `authorized` gateway status is not captured money and never
+    // promotes the row.
+    payment = await promoteCapturedFromGateway(payment);
 
     const verified = isPaymentCaptured(payment.payment_status);
 
@@ -426,7 +610,60 @@ export const getPaymentForVerification = async (req: Request, res: Response): Pr
     });
   } catch (error: any) {
     console.error('[PAYMENT SERVICE] Verify payment error:', error);
-    res.status(500).json({ message: 'Verification error', error: error.message });
+    res.status(500).json({ message: 'Verification error', error: undefined });
+  }
+};
+
+// @desc    Authoritative payment status for a booking (service-to-service)
+// @route   GET /api/payments/internal/by-booking/:bookingId
+// @access  Internal
+// refund-service evaluates a refund from a booking id alone, and the customer
+// facing GET /api/payments/:bookingId sits behind `protect` (a user JWT an
+// internal caller can never mint). Answers 404 when the booking has no payment
+// row, which the caller treats as "nothing to refund".
+export const getPaymentByBookingInternal = async (req: Request, res: Response): Promise<void> => {
+  try {
+    const { bookingId } = req.params;
+
+    if (!bookingId || typeof bookingId !== 'string' || bookingId.trim() === '') {
+      res.status(400).json({ message: 'Invalid booking ID' });
+      return;
+    }
+
+    let payment = await PaymentRepository.findByBookingId(bookingId);
+    if (!payment) {
+      // Legacy callers sometimes hold the razorpay order id rather than the
+      // canonical booking uuid.
+      payment = await PaymentRepository.findByRazorpayOrderId(bookingId);
+    }
+
+    if (!payment) {
+      res.status(404).json({ message: 'Payment not found for booking', payment: null });
+      return;
+    }
+
+    // Same webhook/gateway race resolution as getPaymentForVerification, with
+    // the same rule: only a proven gateway capture promotes the row.
+    payment = await promoteCapturedFromGateway(payment);
+
+    // Flat body on purpose: the caller reads payment.payment_status directly
+    // (`res.data?.data || res.data`), so no success/data envelope here.
+    res.status(200).json({
+      id: payment.id,
+      _id: payment.id,
+      booking_id: payment.booking_id,
+      payment_status: payment.payment_status,
+      amount: payment.amount,
+      currency: payment.currency,
+      payment_method: payment.payment_method,
+      user_id: payment.user_id,
+      razorpay_order_id: payment.razorpay_order_id,
+      razorpay_payment_id: payment.razorpay_payment_id,
+      transaction_id: payment.transaction_id,
+    });
+  } catch (error: any) {
+    console.error('[PAYMENT SERVICE] Internal by-booking payment lookup error:', error);
+    res.status(500).json({ message: 'Internal payment lookup failed' });
   }
 };
 
@@ -435,14 +672,22 @@ export const getPaymentForVerification = async (req: Request, res: Response): Pr
 // @access  Public (Signature Verified)
 export const handleRazorpayWebhook = async (req: Request, res: Response): Promise<void> => {
   try {
-    const webhookSecret = process.env.RAZORPAY_WEBHOOK_SECRET || process.env.RAZORPAY_KEY_SECRET;
+    // RAZORPAY_KEY_SECRET is the API credential, NOT the webhook signing key.
+    // Falling back to it accepted webhooks signed with the wrong key and
+    // silently activated whenever the webhook secret was missing in an
+    // environment. One shared resolver, one rule: missing or placeholder fails
+    // closed.
+    const secret = resolveWebhookSecret(process.env, ['RAZORPAY_WEBHOOK_SECRET']);
     const signature = req.headers['x-razorpay-signature'] as string;
 
-    if (!webhookSecret) {
-      console.error('[WEBHOOK SECURITY] RAZORPAY_WEBHOOK_SECRET is not configured on server');
+    if (!secret.ok) {
+      console.error(
+        `[WEBHOOK SECURITY] ${describeWebhookSecretFailure(secret)} - the webhook refuses to run`
+      );
       res.status(500).json({ message: 'Webhook processing misconfigured' });
       return;
     }
+    const webhookSecret = secret.secret as string;
 
     if (!signature) {
       console.warn('[WEBHOOK SECURITY] Webhook received with missing x-razorpay-signature header');
@@ -569,7 +814,7 @@ export const handleRazorpayWebhook = async (req: Request, res: Response): Promis
           `UPDATE booking.bookings
            SET payment_status = 'refunded',
                updated_at = NOW()
-           WHERE (id::text = $1 OR legacy_mongo_id = $1 OR booking_id = $1)`,
+           WHERE (id = public.try_uuid($1) OR legacy_mongo_id = $1 OR booking_id = $1)`,
           [serverPayment.booking_id]
         );
 
@@ -669,7 +914,7 @@ export const handleRazorpayWebhook = async (req: Request, res: Response): Promis
                payment_link_status = 'linked',
                version = version + 1,
                updated_at = NOW()
-           WHERE (id::text = $2 OR legacy_mongo_id = $2 OR booking_id = $2)
+           WHERE (id = public.try_uuid($2) OR legacy_mongo_id = $2 OR booking_id = $2)
              AND payment_status = 'pending'`,
           [serverPayment.id, serverPayment.booking_id]
         );
@@ -761,8 +1006,29 @@ export const handleRazorpayWebhook = async (req: Request, res: Response): Promis
         const transactionId = paymentEntity?.id || linkEntity.payments?.[0]?.payment_id;
         const amount = linkEntity.amount ? linkEntity.amount / 100 : 0;
         const bookingRef = linkEntity.reference_id || linkEntity.notes?.booking_id;
+        // Explicit amendment reference set by create-collection-link for
+        // amendment price deltas. A delta link must NEVER reach the parent
+        // UPI-collection handler (it would overwrite the original collection).
+        const amendmentRef = linkEntity.notes?.amendment_ref;
 
-        if (bookingRef) {
+        if (amendmentRef) {
+          try {
+            const BOOKING_URL = process.env.BOOKING_SERVICE_URL || 'http://127.0.0.1:5004';
+            await axios.post(`${BOOKING_URL}/api/bookings/internal/amendment-payment/confirmed`, {
+              amendment_id: amendmentRef,
+              transaction_id: transactionId,
+              webhook_idempotency_key: eventId ? `wh:${eventId}` : `link:${paymentLinkId}`,
+            }, {
+              headers: { 'x-internal-service-key': process.env.INTERNAL_SERVICE_KEY || '' },
+            });
+            console.log(`[WEBHOOK] payment_link.paid: amendment ${amendmentRef} delta confirmed`);
+          } catch (err: any) {
+            // Fail closed: keep the event for redelivery/DLQ review; never
+            // fall through to the parent booking collection.
+            console.error('[WEBHOOK] Amendment delta confirmation failed:', err.message);
+            await PaymentRepository.moveToDlq(eventId, `AMENDMENT_CONFIRM_FAILED: ${err.message}`, req.body);
+          }
+        } else if (bookingRef) {
           try {
             const BOOKING_URL = process.env.BOOKING_SERVICE_URL || 'http://127.0.0.1:5004';
             await axios.post(`${BOOKING_URL}/api/bookings/internal/payment-collection/upi-confirmed`, {
@@ -784,7 +1050,7 @@ export const handleRazorpayWebhook = async (req: Request, res: Response): Promis
     res.status(200).json({ status: 'ok' });
   } catch (error: any) {
     console.error('[WEBHOOK] Error processing webhook:', error);
-    res.status(500).json({ message: 'Webhook error', error: error.message });
+    res.status(500).json({ message: 'Webhook error', error: undefined });
   }
 };
 
@@ -793,7 +1059,7 @@ export const handleRazorpayWebhook = async (req: Request, res: Response): Promis
 // @access  Internal
 export const createCollectionLink = async (req: Request, res: Response): Promise<void> => {
   try {
-    const { booking_id, booking_display_id, amount, customer_name, customer_phone, customer_email } = req.body;
+    const { booking_id, booking_display_id, amendment_ref, amount, customer_name, customer_phone, customer_email } = req.body;
 
     if (!amount || amount <= 0) {
       res.status(400).json({ message: 'Valid amount required' });
@@ -813,7 +1079,13 @@ export const createCollectionLink = async (req: Request, res: Response): Promise
         contact: customer_phone || undefined,
       },
       notify: { sms: !!customer_phone, email: !!customer_email },
-      notes: { booking_id: String(booking_id), booking_display_id },
+      notes: {
+        booking_id: String(booking_id),
+        booking_display_id,
+        // Explicit amendment reference: payment_link.paid routes the delta to
+        // the amendment handler instead of the parent booking collection.
+        ...(amendment_ref ? { amendment_ref: String(amendment_ref) } : {}),
+      },
       callback_url: process.env.PAYMENT_CALLBACK_URL || undefined,
       callback_method: 'get',
     } as any);
@@ -826,7 +1098,7 @@ export const createCollectionLink = async (req: Request, res: Response): Promise
     });
   } catch (error: any) {
     console.error('[PAYMENT] Create collection link error:', error);
-    res.status(500).json({ message: 'Failed to create payment link', error: error.message });
+    res.status(500).json({ message: 'Failed to create payment link', error: undefined });
   }
 };
 
@@ -854,7 +1126,8 @@ export const retryPaymentLinkAdmin = async (req: AuthRequest, res: Response): Pr
       payment: updated || payment,
     });
   } catch (error: any) {
-    res.status(500).json({ message: error.message });
+    console.error('[PAYMENT_SERVICE] Unhandled error:', error);
+    res.status(500).json({ message: 'Internal Server Error' });
   }
 };
 
@@ -914,29 +1187,27 @@ export const reconcilePendingPaymentsWorker = async (): Promise<void> => {
 // @desc    Process payment (Mock/Direct)
 // @route   POST /api/payments
 // @access  Private
+
+/**
+ * The direct-payment endpoint is retired.
+ *
+ * It created `Captured` payment rows straight from a client-supplied amount,
+ * which let any caller mark money as received without a gateway capture and
+ * without a server-created Razorpay order. Captures now only happen through
+ * POST /api/payments/verify (checkout) or the Razorpay webhook, and both prove
+ * the capture against the gateway and bind it to the server-created order,
+ * booking, customer and amount.
+ */
 export const processPayment = async (req: AuthRequest, res: Response): Promise<void> => {
-  try {
-    const { booking_id, amount, payment_method } = req.body;
-    const user_id = req.user?._id;
-
-    if (!booking_id || !user_id) {
-      res.status(400).json({ message: 'booking_id and user authentication required' });
-      return;
-    }
-
-    const payment = await PaymentRepository.createPayment({
-      bookingId: booking_id,
-      userId: String(user_id),
-      amount: Number(amount) || 0,
-      paymentMethod: payment_method === 'cod' ? 'cod' : 'online',
-      paymentStatus: 'Captured',
-      transactionId: `TXN_${crypto.randomUUID().slice(0, 8).toUpperCase()}`,
-    });
-
-    res.status(201).json(payment);
-  } catch (error: any) {
-    res.status(400).json({ message: error.message });
-  }
+  console.warn('[PAYMENT SECURITY] Rejected a direct payment capture attempt on POST /api/payments', {
+    user_id: req.user?._id,
+    booking_id: req.body?.booking_id,
+  });
+  res.status(410).json({
+    success: false,
+    code: 'DIRECT_PAYMENT_RETIRED',
+    message: 'Direct payment capture is retired. Use POST /api/payments/create-order followed by POST /api/payments/verify.',
+  });
 };
 
 // @desc    Get payment details
@@ -963,7 +1234,9 @@ export const getPaymentByBooking = async (req: AuthRequest, res: Response): Prom
       return;
     }
 
-    const isAdmin = req.user?.role === 'admin' || req.user?.role === 'super_admin';
+    // A role string alone is not scope: only an admin holding an ASSIGNED
+    // sub-role may read another user's payment (F1).
+    const isAdmin = (req.user?.role === 'admin' || req.user?.role === 'super_admin') && !!req.user?.admin_role;
     const isOwner = req.user?._id && String(payment.user_id) === String(req.user._id);
 
     if (!isAdmin && !isOwner) {
@@ -973,7 +1246,8 @@ export const getPaymentByBooking = async (req: AuthRequest, res: Response): Prom
 
     res.json(payment);
   } catch (error: any) {
-    res.status(500).json({ message: error.message });
+    console.error('[PAYMENT_SERVICE] Unhandled error:', error);
+    res.status(500).json({ message: 'Internal Server Error' });
   }
 };
 
@@ -1077,7 +1351,8 @@ export const getAllPayments = async (req: Request, res: Response): Promise<void>
 
     res.json({ data, total, page, limit, pages: Math.ceil(total / limit) });
   } catch (error: any) {
-    res.status(500).json({ message: error.message });
+    console.error('[PAYMENT_SERVICE] Unhandled error:', error);
+    res.status(500).json({ message: 'Internal Server Error' });
   }
 };
 
@@ -1148,7 +1423,21 @@ export const getMyPayments = async (req: AuthRequest, res: Response): Promise<vo
 
     res.json({ data: result, total, page, limit, pages: Math.ceil(total / limit) });
   } catch (error: any) {
-    res.status(500).json({ message: error.message });
+    console.error('[PAYMENT_SERVICE] Unhandled error:', error);
+    res.status(500).json({ message: 'Internal Server Error' });
+  }
+};
+
+// @desc    Aggregate payment dashboard stats (whole dataset, not one page)
+// @route   GET /api/payments/admin/stats
+// @access  Private/Admin
+export const getPaymentStats = async (req: Request, res: Response): Promise<void> => {
+  try {
+    const stats = await PaymentRepository.getPaymentStats();
+    res.json(stats);
+  } catch (error: any) {
+    console.error('[PAYMENT_SERVICE] getPaymentStats error:', error);
+    res.status(500).json({ message: 'Internal Server Error' });
   }
 };
 
@@ -1173,6 +1462,7 @@ export const getAuthoritativeRevenueMetrics = async (req: Request, res: Response
       paymentMethodBreakdown: metrics.paymentMethodBreakdown,
     });
   } catch (error: any) {
-    res.status(500).json({ success: false, message: error.message });
+    console.error('[PAYMENT_SERVICE] revenue metrics error:', error);
+    res.status(500).json({ success: false, message: 'Internal Server Error' });
   }
 };

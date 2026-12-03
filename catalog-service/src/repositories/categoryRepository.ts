@@ -68,21 +68,23 @@ export class CategoryRepository {
     const where = activeOnly ? `WHERE c.deleted_at IS NULL AND c.status = 'active'` : `WHERE c.deleted_at IS NULL`;
     const res = await this.pool.query(
       `SELECT c.*,
-        COALESCE((
-          SELECT COUNT(*)::int 
-          FROM catalog.services s 
-          WHERE s.category_id = c.id 
-            AND s.deleted_at IS NULL
-        ), 0) AS services_count,
-        COALESCE((
-          SELECT COUNT(*)::int 
-          FROM catalog.subservices sub
-          JOIN catalog.services s2 ON sub.service_id = s2.id
-          WHERE s2.category_id = c.id 
-            AND sub.deleted_at IS NULL
-            AND s2.deleted_at IS NULL
-        ), 0) AS subservices_count
-      FROM catalog.categories c 
+        COALESCE(cs.services_count, 0) AS services_count,
+        COALESCE(csub.subservices_count, 0) AS subservices_count
+      FROM catalog.categories c
+      LEFT JOIN (
+        SELECT category_id, COUNT(*)::int AS services_count
+        FROM catalog.services
+        WHERE deleted_at IS NULL
+        GROUP BY category_id
+      ) cs ON cs.category_id = c.id
+      LEFT JOIN (
+        SELECT s.category_id, COUNT(*)::int AS subservices_count
+        FROM catalog.subservices sub
+        JOIN catalog.services s ON s.id = sub.service_id
+        WHERE sub.deleted_at IS NULL
+          AND s.deleted_at IS NULL
+        GROUP BY s.category_id
+      ) csub ON csub.category_id = c.id
       ${where} 
       ORDER BY c.created_at DESC`
     );
@@ -108,7 +110,7 @@ export class CategoryRepository {
             AND s2.deleted_at IS NULL
         ), 0) AS subservices_count
       FROM catalog.categories c 
-      WHERE (c.id::text = $1 OR c.legacy_mongo_id = $1) AND c.deleted_at IS NULL 
+      WHERE (c.id = public.try_uuid($1) OR c.legacy_mongo_id = $1) AND c.deleted_at IS NULL 
       LIMIT 1`,
       [id]
     );
@@ -121,7 +123,7 @@ export class CategoryRepository {
     const params: any[] = [name.trim()];
     if (excludeId) {
       params.push(excludeId);
-      query += ` AND (id::text != $2 AND (legacy_mongo_id IS NULL OR legacy_mongo_id != $2))`;
+      query += ` AND (id != public.try_uuid($2) AND (legacy_mongo_id IS NULL OR legacy_mongo_id != $2))`;
     }
     query += ` LIMIT 1`;
     const res = await this.pool.query(query, params);
@@ -134,7 +136,7 @@ export class CategoryRepository {
     const params: any[] = [slug.trim()];
     if (excludeId) {
       params.push(excludeId);
-      query += ` AND (id::text != $2 AND (legacy_mongo_id IS NULL OR legacy_mongo_id != $2))`;
+      query += ` AND (id != public.try_uuid($2) AND (legacy_mongo_id IS NULL OR legacy_mongo_id != $2))`;
     }
     query += ` LIMIT 1`;
     const res = await this.pool.query(query, params);
@@ -211,7 +213,7 @@ export class CategoryRepository {
     const res = await this.pool.query(
       `UPDATE catalog.categories
        SET ${setClauses.join(', ')}
-       WHERE (id::text = $1 OR legacy_mongo_id = $1) AND deleted_at IS NULL
+       WHERE (id = public.try_uuid($1) OR legacy_mongo_id = $1) AND deleted_at IS NULL
        RETURNING *`,
       values
     );
@@ -222,7 +224,7 @@ export class CategoryRepository {
     const res = await this.pool.query(
       `UPDATE catalog.categories
        SET deleted_at = NOW(), status = 'inactive', updated_at = NOW()
-       WHERE (id::text = $1 OR legacy_mongo_id = $1) AND deleted_at IS NULL`,
+       WHERE (id = public.try_uuid($1) OR legacy_mongo_id = $1) AND deleted_at IS NULL`,
       [id]
     );
     return (res.rowCount ?? 0) > 0;

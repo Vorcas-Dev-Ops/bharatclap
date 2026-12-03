@@ -17,7 +17,8 @@ export const getAllRefunds = async (req: Request, res: Response): Promise<void> 
 
     res.status(200).json({ success: true, data: refunds, total, page, limit });
   } catch (error: any) {
-    res.status(500).json({ success: false, message: error.message });
+    console.error('[REFUND_SERVICE] Unhandled error:', error);
+    res.status(500).json({ success: false, message: 'Internal Server Error' });
   }
 };
 
@@ -56,7 +57,8 @@ export const createRefund = async (req: AuthRequest, res: Response): Promise<voi
 
     res.status(201).json({ success: true, data: refund });
   } catch (error: any) {
-    res.status(500).json({ success: false, message: error.message });
+    console.error('[REFUND_SERVICE] Unhandled error:', error);
+    res.status(500).json({ success: false, message: 'Internal Server Error' });
   }
 };
 
@@ -127,6 +129,7 @@ export const updateRefundStatus = async (req: AuthRequest, res: Response): Promi
 
     res.status(200).json({ success: true, data: finalRefund });
   } catch (error: any) {
-    res.status(500).json({ success: false, message: error.message });
+    console.error('[REFUND_SERVICE] Unhandled error:', error);
+    res.status(500).json({ success: false, message: 'Internal Server Error' });
   }
 };

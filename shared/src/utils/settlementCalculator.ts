@@ -26,7 +26,7 @@ export interface GigWelfareLevyRule {
 export interface SettlementInput {
   grossAmount: number;             // Service amount (svc)
   commissionPercentage: number;    // e.g., 15%
-  paymentType: 'online' | 'cod';
+  paymentType: 'online' | 'cod' | 'provider_upi';
   taxRegime: TaxRegime;
   provider: ProviderTaxProfile;
   platformFeeInclusive?: number;   // GST-inclusive platform fee (default ₹49)

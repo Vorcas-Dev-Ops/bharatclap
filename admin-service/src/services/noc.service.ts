@@ -1,47 +1,75 @@
+import axios from 'axios';
 import { CacheService } from '../cache/cache.service';
 import { CacheKeys } from '../cache/cacheKeys';
 import { CacheTTL } from '../cache/cacheTTL';
+import { ENV } from '../config/env';
+import { DashboardService } from './dashboard.service';
 
+interface ServiceProbe {
+  name: string;
+  url: string;
+  path?: string;
+}
+
+// Probed via each service's unauthenticated /health/live liveness route.
+// Only services with a confirmed health endpoint are listed.
+const SERVICES: ServiceProbe[] = [
+  { name: 'Auth Service', url: ENV.AUTH_SERVICE_URL },
+  { name: 'Catalog Service', url: ENV.CATALOG_SERVICE_URL },
+  { name: 'Provider Service', url: ENV.PROVIDER_SERVICE_URL },
+  { name: 'Booking Service', url: ENV.BOOKING_SERVICE_URL },
+  { name: 'Payment Service', url: ENV.PAYMENT_SERVICE_URL },
+  { name: 'Notification Service', url: ENV.NOTIFICATION_SERVICE_URL },
+  { name: 'Refund Service', url: ENV.REFUND_SERVICE_URL },
+  { name: 'Admin Service', url: `http://127.0.0.1:${ENV.PORT}`, path: '/api/v1/admin/health' },
+];
+
+async function probeService(entry: ServiceProbe) {
+  const started = Date.now();
+  try {
+    await axios.get(`${entry.url}${entry.path || '/health/live'}`, { timeout: 2000 });
+    return { name: entry.name, status: 'healthy', responseTime: Date.now() - started };
+  } catch (err: any) {
+    const status = err?.code === 'ECONNREFUSED' || !err?.response ? 'down' : 'degraded';
+    return { name: entry.name, status, responseTime: err?.response ? Date.now() - started : null };
+  }
+}
+
+/**
+ * NOC telemetry from live health probes + booking-service KPIs. No
+ * fabricated uptime/CPU/version figures: anything without a real source
+ * is omitted, and the deployment block reads from actual env/build vars.
+ */
 export class NocService {
   static async getNocTelemetry() {
     const cacheKey = CacheKeys.nocTelemetry();
     const cached = await CacheService.get(cacheKey);
     if (cached) return cached;
 
+    const [probes, dashboard] = await Promise.all([
+      Promise.all(SERVICES.map(probeService)),
+      DashboardService.getDashboardMetrics().catch(() => null),
+    ]);
+
     const dto = {
       timestamp: new Date().toISOString(),
-      services: [
-        { id: '1', name: 'API Gateway', status: 'healthy', uptime: '99.99%', version: 'v2.4.0', cpu: 14, ram: 42, responseTime: 18 },
-        { id: '2', name: 'Auth Service', status: 'healthy', uptime: '99.98%', version: 'v2.4.0', cpu: 22, ram: 56, responseTime: 24 },
-        { id: '3', name: 'Catalog Service', status: 'healthy', uptime: '99.99%', version: 'v2.4.0', cpu: 18, ram: 38, responseTime: 32 },
-        { id: '4', name: 'Provider Service', status: 'healthy', uptime: '99.95%', version: 'v2.4.0', cpu: 35, ram: 61, responseTime: 45 },
-        { id: '5', name: 'Booking Service', status: 'healthy', uptime: '99.97%', version: 'v2.4.0', cpu: 48, ram: 68, responseTime: 52 },
-        { id: '6', name: 'Payment Service', status: 'healthy', uptime: '99.99%', version: 'v2.4.0', cpu: 28, ram: 49, responseTime: 65 },
-        { id: '7', name: 'Notification Service', status: 'healthy', uptime: '99.82%', version: 'v2.4.0', cpu: 42, ram: 54, responseTime: 85 },
-        { id: '8', name: 'Refund Service', status: 'healthy', uptime: '99.96%', version: 'v2.4.0', cpu: 15, ram: 33, responseTime: 40 },
-        { id: '9', name: 'MongoDB Primary', status: 'healthy', uptime: '99.99%', version: 'MongoDB 7.0', cpu: 41, ram: 72, responseTime: 8 },
-        { id: '10', name: 'Redis Cache & Queue', status: 'healthy', uptime: '99.99%', version: 'Redis 7.2', cpu: 19, ram: 45, responseTime: 2 },
-      ],
-      kpis: {
-        bookingsToday: 1428,
-        activeJobs: 184,
-        jobsInProgress: 112,
-        completedToday: 1132,
-        revenueToday: 482450,
-        pendingSettlements: 68200,
-        pendingRefunds: 4800,
-        walletLiabilities: 245100,
-        onlineProviders: 412,
-        availableProviders: 298,
-        customersOnline: 1890,
-      },
+      services: probes,
+      kpis: dashboard
+        ? {
+            totalUsers: dashboard.totalUsers ?? null,
+            totalProviders: dashboard.totalProviders ?? null,
+            bookingsToday: dashboard.bookingsToday ?? null,
+            activeJobs: dashboard.activeJobs ?? null,
+            completedToday: dashboard.completedToday ?? null,
+            revenue: dashboard.totalRevenue ?? dashboard.revenue ?? null,
+          }
+        : null,
+      kpisAvailable: !!dashboard,
       deployment: {
-        version: 'v2.4.0-ENTERPRISE',
-        commit: 'a8f19c3',
-        buildNumber: '#BUILD-4182',
-        environment: 'Production (AWS ap-south-1)',
-        rollbackTarget: 'v2.3.9'
-      }
+        version: process.env.APP_VERSION || 'unknown',
+        commit: process.env.GIT_COMMIT || 'unknown',
+        environment: process.env.NODE_ENV || 'development',
+      },
     };
 
     await CacheService.set(cacheKey, dto, CacheTTL.NOC_TELEMETRY);

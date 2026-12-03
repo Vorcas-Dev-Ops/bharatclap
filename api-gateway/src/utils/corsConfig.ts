@@ -18,7 +18,15 @@ const PROD_DEFAULT_ORIGINS = [
   'https://partner.bharatclap.in',
 ];
 
-export const getCorsOptions = (): CorsOptions => {
+/**
+ * The set of browser origins this gateway answers to.
+ *
+ * Exported separately from `getCorsOptions` because the cookie-authentication
+ * middleware has to recognise a legitimate application origin for the CSRF
+ * check: a mutating request that arrives from one of these origins is a
+ * first-party request, anything else is not.
+ */
+export const getAllowedOrigins = (): string[] => {
   const envOrigins = process.env.CORS_ORIGINS
     ? process.env.CORS_ORIGINS.split(',')
         .map((o) => o.trim().replace(/\/$/, ''))
@@ -35,12 +43,30 @@ export const getCorsOptions = (): CorsOptions => {
 
   const baseOrigins = isProd ? PROD_DEFAULT_ORIGINS : [...PROD_DEFAULT_ORIGINS, ...DEV_ALLOWED_ORIGINS];
 
-  const allowedOriginsSet = new Set([
+  return Array.from(new Set([
     ...baseOrigins.map((o) => o.replace(/\/$/, '')),
     ...envOrigins,
     ...frontendOrigin,
     ...adminOrigin,
-  ]);
+  ]));
+};
+
+/**
+ * True when `origin` is an origin this application is served from.
+ *
+ * A browser sets the Origin header itself and a page on another site cannot
+ * forge it, so a match is proof that the request came from the application.
+ */
+export const isAllowedOrigin = (origin?: string | null): boolean => {
+  if (!origin) return false;
+  const cleanOrigin = origin.trim().replace(/\/$/, '');
+  if (!cleanOrigin) return false;
+  if (getAllowedOrigins().includes(cleanOrigin)) return true;
+  return !isProd && /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(cleanOrigin);
+};
+
+export const getCorsOptions = (): CorsOptions => {
+  const allowedOriginsSet = new Set(getAllowedOrigins());
 
   return {
     origin: (origin, callback) => {

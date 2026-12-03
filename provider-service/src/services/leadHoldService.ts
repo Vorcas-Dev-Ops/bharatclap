@@ -22,7 +22,7 @@ export const releaseHoldForBooking = async (
   // 1. Check if a release or deduction already exists — nothing to do
   const existing = await db.query(
     `SELECT id FROM provider.wallet_transactions
-     WHERE provider_id::text = $1
+     WHERE provider_id = public.try_uuid($1)
        AND reference_id = $2
        AND type IN ('release', 'deduction')
      LIMIT 1`,
@@ -35,7 +35,7 @@ export const releaseHoldForBooking = async (
   // 2. Find the original hold to know the amount
   const holdRes = await db.query(
     `SELECT amount FROM provider.wallet_transactions
-     WHERE provider_id::text = $1
+     WHERE provider_id = public.try_uuid($1)
        AND reference_id = $2
        AND type = 'hold'
        AND reference_type = 'booking_lead_fee'

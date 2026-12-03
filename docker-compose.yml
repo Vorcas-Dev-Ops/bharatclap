@@ -10,6 +10,26 @@ services:
       POSTGRES_DB: bharatclap_migration_test
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: postgres
+    # pg_stat_statements only records anything when the module is preloaded:
+    # migration 087 creates the extension, but without the preload the view
+    # stays empty. PostGIS 3.x does not need a preload, so this does not cost
+    # the spatial support.
+    #
+    # statement_timeout is set server side as well because the per-session
+    # timeout the pg Pool sends in the startup packet is dropped by PgBouncer
+    # (it rejects unknown startup parameters). The migration runner sets
+    # statement_timeout = 0 for its own session, so a long index build is
+    # never killed by this.
+    command:
+      - postgres
+      - -c
+      - shared_preload_libraries=pg_stat_statements
+      - -c
+      - pg_stat_statements.track=all
+      - -c
+      - max_connections=100
+      - -c
+      - statement_timeout=30000
     ports:
       # Bound to host 5433 by default to avoid collision with local Windows Postgres (5432)
       - "${POSTGRES_PORT:-5433}:5432"
@@ -41,6 +61,62 @@ services:
       retries: 5
 
   # ----------------------------------------------------
+  # PGBOUNCER CONNECTION POOLER (opt-in profile)
+  # ----------------------------------------------------
+  # Enable it with:  docker compose --profile pgbouncer up -d
+  # and point the services at the pooler. Compose interpolates from the
+  # repo-root .env, so put this there:
+  #   PG_ROUTE_HOST=pgbouncer
+  #   PG_ROUTE_PORT=6432
+  #   PG_POOL_MAX=4
+  #
+  # The pooler caps how many Postgres backends exist. Without it the nine
+  # services can ask for more connections than the server allows and the
+  # database then refuses connections for everyone.
+  #
+  # It runs in SESSION pooling mode on purpose: provider-service takes a
+  # session level advisory lock on a dedicated pooled client, and in
+  # transaction mode the unlock would run on a different backend and the lock
+  # would leak. See pgbouncer/pgbouncer.ini for the details.
+  pgbouncer:
+    image: edoburu/pgbouncer:v1.26.1-p0
+    container_name: bharatclap-pgbouncer
+    restart: unless-stopped
+    profiles: ["pgbouncer"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      # The image writes /etc/pgbouncer/userlist.txt from these, so the
+      # password is not duplicated in a file inside the repository.
+      - DB_HOST=postgres
+      - DB_PORT=5432
+      - DB_USER=postgres
+      - DB_PASSWORD=postgres
+      - DB_NAME=bharatclap_migration_test
+      # Plain password in that generated list: PgBouncer then has what it
+      # needs to authenticate against a scram-sha-256 backend (the PostgreSQL
+      # 16 default). With an md5 hash it could not.
+      - AUTH_TYPE=plain
+      - POOL_MODE=session
+      - LISTEN_PORT=6432
+      - MAX_CLIENT_CONN=${PGBOUNCER_MAX_CLIENT_CONN:-200}
+      - DEFAULT_POOL_SIZE=${PGBOUNCER_DEFAULT_POOL_SIZE:-40}
+      - RESERVE_POOL_SIZE=${PGBOUNCER_RESERVE_POOL_SIZE:-8}
+      - SERVER_LIFETIME=${PGBOUNCER_SERVER_LIFETIME:-3600}
+    volumes:
+      - ./pgbouncer/pgbouncer.ini:/etc/pgbouncer/pgbouncer.ini:ro
+    ports:
+      - "${PGBOUNCER_PORT:-6432}:6432"
+    networks:
+      - bharatclap-network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -p 6432 -U postgres -d bharatclap_migration_test"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ----------------------------------------------------
   # BACKEND MICROSERVICES
   # ----------------------------------------------------
   auth-service:
@@ -53,8 +129,22 @@ services:
       - "5001:5001"
     environment:
       - PORT=5001
-      - DATABASE_URL=postgresql://postgres:postgres@postgres:5432/bharatclap_migration_test
-      - PG_URI=postgresql://postgres:postgres@postgres:5432/bharatclap_migration_test
+      # Every service states its environment explicitly. There is no
+      # development fallback: a container that does not say which environment
+      # it runs in would silently keep every `NODE_ENV === 'production'`
+      # guard turned off (dev CORS origins, stack traces in responses, the
+      # mock telephony driver).
+      - NODE_ENV=${NODE_ENV:?NODE_ENV must be set explicitly in the repo-root .env (development|staging|production)}
+      # Connection routing: straight to Postgres by default, through PgBouncer
+      # when the `pgbouncer` profile is enabled (that service is defined
+      # below). Pool budget: nine services x 8 connections = 72 of the
+      # server's 100 max_connections; PG_POOL_MAX=4 is the right value when
+      # the pooler does the multiplexing.
+      - DATABASE_URL=postgresql://postgres:postgres@${PG_ROUTE_HOST:-postgres}:${PG_ROUTE_PORT:-5432}/bharatclap_migration_test
+      - PG_URI=postgresql://postgres:postgres@${PG_ROUTE_HOST:-postgres}:${PG_ROUTE_PORT:-5432}/bharatclap_migration_test
+      - PG_POOL_MAX=${PG_POOL_MAX:-8}
+      - PG_STATEMENT_TIMEOUT_MS=${PG_STATEMENT_TIMEOUT_MS:-15000}
+      - PG_QUERY_TIMEOUT_MS=${PG_QUERY_TIMEOUT_MS:-20000}
       - REDIS_URL=redis://redis:6379
       - JWT_SECRET=${JWT_SECRET}
       - JWT_REFRESH_SECRET=${JWT_REFRESH_SECRET}
@@ -70,7 +160,6 @@ services:
       - BOOKING_SERVICE_URL=http://booking-service:5004
       - PAYMENT_SERVICE_URL=http://payment-service:5005
       - NOTIFICATION_SERVICE_URL=http://notification-service:5006
-      - BOOSTHIS_PROJECT_KEY=${BOOSTHIS_PROJECT_KEY:-}
     depends_on:
       postgres:
         condition: service_healthy
@@ -87,10 +176,22 @@ services:
     restart: unless-stopped
     ports:
       - "5002:5002"
+    volumes:
+      # The category and sub-service artwork is uploaded through the admin
+      # panel and lands in this folder, which is gitignored, so it cannot be
+      # baked into the image. Without this mount every category tile falls
+      # back to the placeholder glyph. The mount is writable, so an upload
+      # made through the admin panel also lands in the host folder.
+      - ./catalog-service/uploads:/app/service/uploads
     environment:
       - PORT=5002
-      - DATABASE_URL=postgresql://postgres:postgres@postgres:5432/bharatclap_migration_test
-      - PG_URI=postgresql://postgres:postgres@postgres:5432/bharatclap_migration_test
+      - NODE_ENV=${NODE_ENV:?NODE_ENV must be set explicitly in the repo-root .env (development|staging|production)}
+      - UPLOADS_DIR=/app/service/uploads
+      - DATABASE_URL=postgresql://postgres:postgres@${PG_ROUTE_HOST:-postgres}:${PG_ROUTE_PORT:-5432}/bharatclap_migration_test
+      - PG_URI=postgresql://postgres:postgres@${PG_ROUTE_HOST:-postgres}:${PG_ROUTE_PORT:-5432}/bharatclap_migration_test
+      - PG_POOL_MAX=${PG_POOL_MAX:-8}
+      - PG_STATEMENT_TIMEOUT_MS=${PG_STATEMENT_TIMEOUT_MS:-15000}
+      - PG_QUERY_TIMEOUT_MS=${PG_QUERY_TIMEOUT_MS:-20000}
       - REDIS_URL=redis://redis:6379
       - JWT_SECRET=${JWT_SECRET}
       - INTERNAL_SERVICE_KEY=${INTERNAL_SERVICE_KEY}
@@ -100,7 +201,6 @@ services:
       - BOOKING_SERVICE_URL=http://booking-service:5004
       - PAYMENT_SERVICE_URL=http://payment-service:5005
       - NOTIFICATION_SERVICE_URL=http://notification-service:5006
-      - BOOSTHIS_PROJECT_KEY=${BOOSTHIS_PROJECT_KEY:-}
     depends_on:
       postgres:
         condition: service_healthy
@@ -119,21 +219,47 @@ services:
       - "5003:5003"
     environment:
       - PORT=5003
-      - DATABASE_URL=postgresql://postgres:postgres@postgres:5432/bharatclap_migration_test
-      - PG_URI=postgresql://postgres:postgres@postgres:5432/bharatclap_migration_test
+      - NODE_ENV=${NODE_ENV:?NODE_ENV must be set explicitly in the repo-root .env (development|staging|production)}
+      - DATABASE_URL=postgresql://postgres:postgres@${PG_ROUTE_HOST:-postgres}:${PG_ROUTE_PORT:-5432}/bharatclap_migration_test
+      - PG_URI=postgresql://postgres:postgres@${PG_ROUTE_HOST:-postgres}:${PG_ROUTE_PORT:-5432}/bharatclap_migration_test
+      - PG_POOL_MAX=${PG_POOL_MAX:-8}
+      - PG_STATEMENT_TIMEOUT_MS=${PG_STATEMENT_TIMEOUT_MS:-15000}
+      - PG_QUERY_TIMEOUT_MS=${PG_QUERY_TIMEOUT_MS:-20000}
       - REDIS_URL=redis://redis:6379
       - JWT_SECRET=${JWT_SECRET}
       - INTERNAL_SERVICE_KEY=${INTERNAL_SERVICE_KEY}
       - GOOGLE_MAPS_API_KEY=${GOOGLE_MAPS_API_KEY}
       - RAZORPAY_KEY_ID=${RAZORPAY_KEY_ID}
       - RAZORPAY_KEY_SECRET=${RAZORPAY_KEY_SECRET}
+      # Razorpay webhook signing secret for the provider-order webhook
+      # (POST /api/providers/webhooks/razorpay). The endpoint refuses to run
+      # without it, so omitting it here made every provider order webhook
+      # fail with a 500 inside Docker. It is a different value from
+      # RAZORPAY_PAYOUT_WEBHOOK_SECRET below.
+      - RAZORPAY_WEBHOOK_SECRET=${RAZORPAY_WEBHOOK_SECRET:-}
+      # RazorpayX: the account the payout is deducted from (different per mode).
+      # Unset is fail-closed — no payout is ever sent with a made-up account.
+      - RAZORPAYX_ACCOUNT_NUMBER=${RAZORPAYX_ACCOUNT_NUMBER:-}
+      - RAZORPAYX_ACCOUNT_NUMBER_TEST=${RAZORPAYX_ACCOUNT_NUMBER_TEST:-}
+      - RAZORPAYX_PAYOUT_ACCOUNT_NUMBER=${RAZORPAYX_PAYOUT_ACCOUNT_NUMBER:-}
+      - RAZORPAYX_PAYOUT_ACCOUNT_NUMBER_TEST=${RAZORPAYX_PAYOUT_ACCOUNT_NUMBER_TEST:-}
+      - RAZORPAYX_VALIDATION_ACCOUNT_NUMBER=${RAZORPAYX_VALIDATION_ACCOUNT_NUMBER:-}
+      - RAZORPAYX_VALIDATION_ACCOUNT_NUMBER_TEST=${RAZORPAYX_VALIDATION_ACCOUNT_NUMBER_TEST:-}
+      - RAZORPAY_PAYOUT_WEBHOOK_SECRET=${RAZORPAY_PAYOUT_WEBHOOK_SECRET:-}
+      - RAZORPAY_PAYOUT_MODE=${RAZORPAY_PAYOUT_MODE:-NEFT}
+      - RAZORPAY_PAYOUT_PURPOSE=${RAZORPAY_PAYOUT_PURPOSE:-payout}
+      - RAZORPAY_PAYOUT_QUEUE_IF_LOW_BALANCE=${RAZORPAY_PAYOUT_QUEUE_IF_LOW_BALANCE:-false}
+      - RAZORPAY_PAYOUT_NARRATION_BRAND=${RAZORPAY_PAYOUT_NARRATION_BRAND:-BharatClap}
+      - RAZORPAY_CONTACT_TYPE=${RAZORPAY_CONTACT_TYPE:-vendor}
       - ENCRYPTION_KEY=${ENCRYPTION_KEY}
+      - ENCRYPTION_KEY_V1=${ENCRYPTION_KEY_V1}
+      - ENCRYPTION_KEY_V2=${ENCRYPTION_KEY_V2}
+      - ENCRYPTION_KEY_VERSION=${ENCRYPTION_KEY_VERSION}
       # Peer URLs (Compose DNS) -- see the note in auth-service.
       - AUTH_SERVICE_URL=http://auth-service:5001
       - CATALOG_SERVICE_URL=http://catalog-service:5002
       - BOOKING_SERVICE_URL=http://booking-service:5004
       - NOTIFICATION_SERVICE_URL=http://notification-service:5006
-      - BOOSTHIS_PROJECT_KEY=${BOOSTHIS_PROJECT_KEY:-}
     depends_on:
       postgres:
         condition: service_healthy
@@ -152,16 +278,20 @@ services:
       - "5004:5004"
     environment:
       - PORT=5004
-      - DATABASE_URL=postgresql://postgres:postgres@postgres:5432/bharatclap_migration_test
-      - PG_URI=postgresql://postgres:postgres@postgres:5432/bharatclap_migration_test
+      - NODE_ENV=${NODE_ENV:?NODE_ENV must be set explicitly in the repo-root .env (development|staging|production)}
+      - DATABASE_URL=postgresql://postgres:postgres@${PG_ROUTE_HOST:-postgres}:${PG_ROUTE_PORT:-5432}/bharatclap_migration_test
+      - PG_URI=postgresql://postgres:postgres@${PG_ROUTE_HOST:-postgres}:${PG_ROUTE_PORT:-5432}/bharatclap_migration_test
+      - PG_POOL_MAX=${PG_POOL_MAX:-8}
+      - PG_STATEMENT_TIMEOUT_MS=${PG_STATEMENT_TIMEOUT_MS:-15000}
+      - PG_QUERY_TIMEOUT_MS=${PG_QUERY_TIMEOUT_MS:-20000}
       - REDIS_URL=redis://redis:6379
       - JWT_SECRET=${JWT_SECRET}
       - INTERNAL_SERVICE_KEY=${INTERNAL_SERVICE_KEY}
-      # Number masking telephony (production: TELEPHONY_PROVIDER=exotel with real
-      # EXOTEL_* creds, absolute WEBHOOK_BASE_URL and TELEPHONY_WEBHOOK_SECRET —
-      # the service refuses to boot in production if any of these are missing)
-      - NODE_ENV=${NODE_ENV:-development}
-      - TELEPHONY_PROVIDER=${TELEPHONY_PROVIDER:-mock}
+      # Number masking telephony. The provider is NOT defaulted here: an
+      # unset TELEPHONY_PROVIDER must reach the service so that the boot
+      # validation can refuse it in production. In development the service
+      # falls back to the mock driver on its own.
+      - TELEPHONY_PROVIDER=${TELEPHONY_PROVIDER:-}
       - TELEPHONY_WEBHOOK_SECRET=${TELEPHONY_WEBHOOK_SECRET:-}
       - WEBHOOK_BASE_URL=${WEBHOOK_BASE_URL:-}
       - EXOTEL_ACCOUNT_SID=${EXOTEL_ACCOUNT_SID:-}
@@ -178,7 +308,6 @@ services:
       - PAYMENT_SERVICE_URL=http://payment-service:5005
       - NOTIFICATION_SERVICE_URL=http://notification-service:5006
       - REFUND_SERVICE_URL=http://refund-service:5007
-      - BOOSTHIS_PROJECT_KEY=${BOOSTHIS_PROJECT_KEY:-}
     depends_on:
       postgres:
         condition: service_healthy
@@ -197,18 +326,22 @@ services:
       - "5009:5009"
     environment:
       - PORT=5009
-      - DATABASE_URL=postgresql://postgres:postgres@postgres:5432/bharatclap_migration_test
-      - PG_URI=postgresql://postgres:postgres@postgres:5432/bharatclap_migration_test
+      - NODE_ENV=${NODE_ENV:?NODE_ENV must be set explicitly in the repo-root .env (development|staging|production)}
+      - DATABASE_URL=postgresql://postgres:postgres@${PG_ROUTE_HOST:-postgres}:${PG_ROUTE_PORT:-5432}/bharatclap_migration_test
+      - PG_URI=postgresql://postgres:postgres@${PG_ROUTE_HOST:-postgres}:${PG_ROUTE_PORT:-5432}/bharatclap_migration_test
+      - PG_POOL_MAX=${PG_POOL_MAX:-8}
+      - PG_STATEMENT_TIMEOUT_MS=${PG_STATEMENT_TIMEOUT_MS:-15000}
+      - PG_QUERY_TIMEOUT_MS=${PG_QUERY_TIMEOUT_MS:-20000}
       - REDIS_URL=redis://redis:6379
       - JWT_SECRET=${JWT_SECRET}
       - INTERNAL_SERVICE_KEY=${INTERNAL_SERVICE_KEY}
       - NOTIFICATION_SERVICE_URL=http://notification-service:5006
       - AUTH_SERVICE_URL=http://auth-service:5001
-      # Number masking telephony (production: TELEPHONY_PROVIDER=exotel with real
-      # EXOTEL_* creds, absolute WEBHOOK_BASE_URL and TELEPHONY_WEBHOOK_SECRET —
-      # the service refuses to boot in production if any of these are missing)
-      - NODE_ENV=${NODE_ENV:-development}
-      - TELEPHONY_PROVIDER=${TELEPHONY_PROVIDER:-mock}
+      # Number masking telephony. The provider is NOT defaulted here: an
+      # unset TELEPHONY_PROVIDER must reach the service so that the boot
+      # validation can refuse it in production. In development the service
+      # falls back to the mock driver on its own.
+      - TELEPHONY_PROVIDER=${TELEPHONY_PROVIDER:-}
       - TELEPHONY_WEBHOOK_SECRET=${TELEPHONY_WEBHOOK_SECRET:-}
       - WEBHOOK_BASE_URL=${WEBHOOK_BASE_URL:-}
       - EXOTEL_ACCOUNT_SID=${EXOTEL_ACCOUNT_SID:-}
@@ -218,7 +351,6 @@ services:
       - EXOTEL_DEFAULT_EXOPHONE=${EXOTEL_DEFAULT_EXOPHONE:-}
       - MASKING_GRACE_HOURS=${MASKING_GRACE_HOURS:-48}
       - MASKING_NUMBER_COOLING_MINUTES=${MASKING_NUMBER_COOLING_MINUTES:-30}
-      - BOOSTHIS_PROJECT_KEY=${BOOSTHIS_PROJECT_KEY:-}
     depends_on:
       postgres:
         condition: service_healthy
@@ -237,8 +369,12 @@ services:
       - "5005:5005"
     environment:
       - PORT=5005
-      - DATABASE_URL=postgresql://postgres:postgres@postgres:5432/bharatclap_migration_test
-      - PG_URI=postgresql://postgres:postgres@postgres:5432/bharatclap_migration_test
+      - NODE_ENV=${NODE_ENV:?NODE_ENV must be set explicitly in the repo-root .env (development|staging|production)}
+      - DATABASE_URL=postgresql://postgres:postgres@${PG_ROUTE_HOST:-postgres}:${PG_ROUTE_PORT:-5432}/bharatclap_migration_test
+      - PG_URI=postgresql://postgres:postgres@${PG_ROUTE_HOST:-postgres}:${PG_ROUTE_PORT:-5432}/bharatclap_migration_test
+      - PG_POOL_MAX=${PG_POOL_MAX:-8}
+      - PG_STATEMENT_TIMEOUT_MS=${PG_STATEMENT_TIMEOUT_MS:-15000}
+      - PG_QUERY_TIMEOUT_MS=${PG_QUERY_TIMEOUT_MS:-20000}
       - REDIS_URL=redis://redis:6379
       - JWT_SECRET=${JWT_SECRET}
       - INTERNAL_SERVICE_KEY=${INTERNAL_SERVICE_KEY}
@@ -251,7 +387,6 @@ services:
       - PROVIDER_SERVICE_URL=http://provider-service:5003
       - BOOKING_SERVICE_URL=http://booking-service:5004
       - NOTIFICATION_SERVICE_URL=http://notification-service:5006
-      - BOOSTHIS_PROJECT_KEY=${BOOSTHIS_PROJECT_KEY:-}
     depends_on:
       postgres:
         condition: service_healthy
@@ -270,8 +405,12 @@ services:
       - "5006:5006"
     environment:
       - PORT=5006
-      - DATABASE_URL=postgresql://postgres:postgres@postgres:5432/bharatclap_migration_test
-      - PG_URI=postgresql://postgres:postgres@postgres:5432/bharatclap_migration_test
+      - NODE_ENV=${NODE_ENV:?NODE_ENV must be set explicitly in the repo-root .env (development|staging|production)}
+      - DATABASE_URL=postgresql://postgres:postgres@${PG_ROUTE_HOST:-postgres}:${PG_ROUTE_PORT:-5432}/bharatclap_migration_test
+      - PG_URI=postgresql://postgres:postgres@${PG_ROUTE_HOST:-postgres}:${PG_ROUTE_PORT:-5432}/bharatclap_migration_test
+      - PG_POOL_MAX=${PG_POOL_MAX:-8}
+      - PG_STATEMENT_TIMEOUT_MS=${PG_STATEMENT_TIMEOUT_MS:-15000}
+      - PG_QUERY_TIMEOUT_MS=${PG_QUERY_TIMEOUT_MS:-20000}
       - REDIS_URL=redis://redis:6379
       - JWT_SECRET=${JWT_SECRET}
       - INTERNAL_SERVICE_KEY=${INTERNAL_SERVICE_KEY}
@@ -280,7 +419,6 @@ services:
       - CATALOG_SERVICE_URL=http://catalog-service:5002
       - PROVIDER_SERVICE_URL=http://provider-service:5003
       - BOOKING_SERVICE_URL=http://booking-service:5004
-      - BOOSTHIS_PROJECT_KEY=${BOOSTHIS_PROJECT_KEY:-}
     depends_on:
       postgres:
         condition: service_healthy
@@ -299,8 +437,12 @@ services:
       - "5007:5007"
     environment:
       - PORT=5007
-      - DATABASE_URL=postgresql://postgres:postgres@postgres:5432/bharatclap_migration_test
-      - PG_URI=postgresql://postgres:postgres@postgres:5432/bharatclap_migration_test
+      - NODE_ENV=${NODE_ENV:?NODE_ENV must be set explicitly in the repo-root .env (development|staging|production)}
+      - DATABASE_URL=postgresql://postgres:postgres@${PG_ROUTE_HOST:-postgres}:${PG_ROUTE_PORT:-5432}/bharatclap_migration_test
+      - PG_URI=postgresql://postgres:postgres@${PG_ROUTE_HOST:-postgres}:${PG_ROUTE_PORT:-5432}/bharatclap_migration_test
+      - PG_POOL_MAX=${PG_POOL_MAX:-8}
+      - PG_STATEMENT_TIMEOUT_MS=${PG_STATEMENT_TIMEOUT_MS:-15000}
+      - PG_QUERY_TIMEOUT_MS=${PG_QUERY_TIMEOUT_MS:-20000}
       - REDIS_URL=redis://redis:6379
       - JWT_SECRET=${JWT_SECRET}
       - INTERNAL_SERVICE_KEY=${INTERNAL_SERVICE_KEY}
@@ -311,7 +453,6 @@ services:
       - PROVIDER_SERVICE_URL=http://provider-service:5003
       - BOOKING_SERVICE_URL=http://booking-service:5004
       - PAYMENT_SERVICE_URL=http://payment-service:5005
-      - BOOSTHIS_PROJECT_KEY=${BOOSTHIS_PROJECT_KEY:-}
     depends_on:
       postgres:
         condition: service_healthy
@@ -330,8 +471,12 @@ services:
       - "5008:5008"
     environment:
       - PORT=5008
-      - DATABASE_URL=postgresql://postgres:postgres@postgres:5432/bharatclap_migration_test
-      - PG_URI=postgresql://postgres:postgres@postgres:5432/bharatclap_migration_test
+      - NODE_ENV=${NODE_ENV:?NODE_ENV must be set explicitly in the repo-root .env (development|staging|production)}
+      - DATABASE_URL=postgresql://postgres:postgres@${PG_ROUTE_HOST:-postgres}:${PG_ROUTE_PORT:-5432}/bharatclap_migration_test
+      - PG_URI=postgresql://postgres:postgres@${PG_ROUTE_HOST:-postgres}:${PG_ROUTE_PORT:-5432}/bharatclap_migration_test
+      - PG_POOL_MAX=${PG_POOL_MAX:-8}
+      - PG_STATEMENT_TIMEOUT_MS=${PG_STATEMENT_TIMEOUT_MS:-15000}
+      - PG_QUERY_TIMEOUT_MS=${PG_QUERY_TIMEOUT_MS:-20000}
       - REDIS_URL=redis://redis:6379
       - JWT_SECRET=${JWT_SECRET}
       - INTERNAL_SERVICE_KEY=${INTERNAL_SERVICE_KEY}
@@ -343,7 +488,6 @@ services:
       - PAYMENT_SERVICE_URL=http://payment-service:5005
       - NOTIFICATION_SERVICE_URL=http://notification-service:5006
       - REFUND_SERVICE_URL=http://refund-service:5007
-      - BOOSTHIS_PROJECT_KEY=${BOOSTHIS_PROJECT_KEY:-}
     depends_on:
       postgres:
         condition: service_healthy
@@ -365,6 +509,7 @@ services:
       - "5000:5000"
     environment:
       - PORT=5000
+      - NODE_ENV=${NODE_ENV:?NODE_ENV must be set explicitly in the repo-root .env (development|staging|production)}
       - AUTH_SERVICE_URL=http://auth-service:5001
       - CATALOG_SERVICE_URL=http://catalog-service:5002
       - PROVIDER_SERVICE_URL=http://provider-service:5003
@@ -376,9 +521,12 @@ services:
       # Cutover switch: set to http://masking-service:5009 to serve /api/masking
       # from the standalone service; unset keeps booking-service as the target.
       - MASKING_SERVICE_URL=${MASKING_SERVICE_URL:-}
-      - BOOSTHIS_PROJECT_KEY=${BOOSTHIS_PROJECT_KEY:-}
       - REDIS_URL=redis://redis:6379
-      - CORS_ORIGINS=http://localhost:3000,http://127.0.0.1:3000,http://frontend:3000,https://bharatclap.in
+      # The gateway is the only service that answers browser CORS preflights,
+      # so it is the only one that needs the origin list. It is taken from the
+      # deployment environment: the file must not ship localhost origins in a
+      # production deployment.
+      - CORS_ORIGINS=${CORS_ORIGINS:?CORS_ORIGINS must be set explicitly in the repo-root .env}
       - INTERNAL_SERVICE_KEY=${INTERNAL_SERVICE_KEY}
       - JWT_SECRET=${JWT_SECRET}
     depends_on:
@@ -396,6 +544,34 @@ services:
       - bharatclap-network
 
   # ----------------------------------------------------
+  # EDGE LOAD BALANCER (opt-in profile)
+  # ----------------------------------------------------
+  # Enable it with:  docker compose --profile loadbalancer up -d nginx
+  # and point the browser / mobile app at http://localhost:8088.
+  #
+  # It proxies the API tier to api-gateway: that is the single place where
+  # TLS would terminate, where connection limits belong, and where the
+  # websocket upgrade for socket.io is passed through untouched.
+  nginx:
+    image: nginx:1.27-alpine
+    container_name: bharatclap-nginx
+    restart: unless-stopped
+    profiles: ["loadbalancer"]
+    depends_on:
+      - api-gateway
+    ports:
+      - "${LOAD_BALANCER_PORT:-8088}:80"
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+    networks:
+      - bharatclap-network
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O - http://127.0.0.1/healthz >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ----------------------------------------------------
   # FRONTEND (Next.js - Port 3000)
   # ----------------------------------------------------
   frontend:
@@ -408,6 +584,9 @@ services:
       - "3000:3000"
     environment:
       - PORT=3000
+      # The frontend image always runs NODE_ENV=production (see
+      # frontend/Dockerfile). It is deliberately NOT overridden from .env: a
+      # development NODE_ENV would turn the production server into a dev one.
       # Browser-side gateway path. NEXT_PUBLIC_BACKEND_URL was removed here: no code
       # reads it any more, and "http://localhost:5000" is a developer-machine address
       # that would be inlined into the bundle for every visitor.

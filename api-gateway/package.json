@@ -5,8 +5,9 @@
   "main": "dist/server.js",
   "scripts": {
     "dev": "nodemon src/server.ts",
-    "build": "tsc",
-    "start": "node dist/server.js"
+    "build": "tsc -p tsconfig.build.json",
+    "start": "node dist/server.js",
+    "test": "node --test -r ts-node/register/transpile-only \"tests/**/*.test.ts\""
   },
   "dependencies": {
     "@bharatclap/shared": "file:../shared",

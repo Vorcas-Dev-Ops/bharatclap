@@ -1,6 +1,7 @@
 import axios from 'axios';
 import http from 'http';
 import https from 'https';
+import { getInternalServiceKey, installCircuitBreaker } from '@bharatclap/shared';
 
 // ponytail: keep-alive agents reuse TCP connections across inter-service calls
 const keepAliveAgent = new http.Agent({ keepAlive: true, maxSockets: 50 });
@@ -12,11 +13,13 @@ const internalClient = axios.create({
   httpsAgent: keepAliveHttpsAgent,
 });
 
+// A dead peer must not burn the caller's whole timeout budget on every
+// request. After repeated failures the breaker opens and the call fails fast.
+installCircuitBreaker(internalClient, { serviceName: 'notification-service' });
+
 const AUTH_SERVICE_URL = process.env.AUTH_SERVICE_URL || 'http://127.0.0.1:5001';
 const CATALOG_SERVICE_URL = process.env.CATALOG_SERVICE_URL || 'http://127.0.0.1:5002';
 const BOOKING_SERVICE_URL = process.env.BOOKING_SERVICE_URL || 'http://127.0.0.1:5004';
-
-import { getInternalServiceKey } from '@bharatclap/shared';
 
 /**
  * Returns the x-internal-service-key header for service-to-service calls.
@@ -48,6 +51,23 @@ export const getUserById = async (id: string, token: string) => {
     return data;
   } catch (error) {
     console.error(`[INTERNAL API] getUserById ${id} failed:`, error);
+    return null;
+  }
+};
+
+/**
+ * Authoritative auth state (role, admin_role, status, token_version, isDeleted)
+ * fetched with the internal service key, so `protect` can enforce revocation
+ * and account status without trusting the token claims.
+ */
+export const getUserAuthState = async (id: string) => {
+  try {
+    const { data } = await internalClient.get(`${AUTH_SERVICE_URL}/api/users/internal/${id}`, {
+      headers: internalHeaders(),
+    });
+    return data;
+  } catch (error) {
+    console.error(`[INTERNAL API] getUserAuthState ${id} failed:`, error);
     return null;
   }
 };

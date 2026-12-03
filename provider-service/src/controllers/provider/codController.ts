@@ -1,10 +1,11 @@
-import { Response } from 'express';
+import { Request, Response } from 'express';
 import { Money } from '@bharatclap/shared';
 import { AuthRequest } from '../../middleware/authMiddleware';
 import { getDb } from '../../config/db';
 import { ProviderRepository } from '../../repositories/providerRepository';
 import { recordWalletChangeAndAudit } from '../../services/walletLedgerService';
 import { getUsersBatch, sendProviderNotification } from '../../utils/internalApi';
+import { evaluateProviderCodState, readCodEnforcementConfig } from '../../utils/codEnforcement';
 import Razorpay from 'razorpay';
 import crypto from 'crypto';
 
@@ -47,11 +48,11 @@ export const getAdminCodSummary = async (req: AuthRequest, res: Response): Promi
     const db = getDb();
     const setRes = await db.query(
       `SELECT s.*, p.user_id, p.provider_code, p.cod_due_balance, p.is_dispatch_blocked_by_cod,
-              b.account_holder_name
+              p.status AS provider_status, b.account_holder_name
        FROM provider.provider_settlements s
        LEFT JOIN provider.providers p ON p.id = s.provider_id
        LEFT JOIN provider.provider_bank_details b ON b.provider_id = p.id
-       WHERE s.payment_type = 'cod'
+       WHERE s.payment_type IN ('cod', 'provider_upi')
        ORDER BY s.created_at DESC`
     );
 
@@ -80,6 +81,9 @@ export const getAdminCodSummary = async (req: AuthRequest, res: Response): Promi
         codOutstanding: Number(s.cod_due_balance) || 0,
         commissionEarned: 0,
         isBlocked: Boolean(s.is_dispatch_blocked_by_cod),
+        providerStatus: s.provider_status,
+        pendingCount: 0,
+        oldestPending: null as any,
         overdue: false,
       };
 
@@ -90,11 +94,28 @@ export const getAdminCodSummary = async (req: AuthRequest, res: Response): Promi
       if (s.status === 'cod_settled') {
         entry.codDeposited += Number(s.cod_due_amount) || 0;
       }
+      if (s.status === 'cod_pending' && Number(s.cod_due_amount) > 0) {
+        entry.pendingCount += 1;
+        if (!entry.oldestPending || new Date(s.created_at) < new Date(entry.oldestPending)) {
+          entry.oldestPending = s.created_at;
+        }
+      }
 
       providerMap.set(pid, entry);
     }
 
     const providerList = Array.from(providerMap.values());
+
+    // Compute real overdue (1 day pending OR >6 orders, with dues above the
+    // ₹1 reconciliation tolerance) and block state.
+    const DAY_MS = 24 * 60 * 60 * 1000;
+    const nowTs = Date.now();
+    const { unblockThreshold: duesTolerance } = await readCodEnforcementConfig(getDb());
+    for (const p of providerList) {
+      p.isBlocked = p.isBlocked || p.providerStatus === 'suspended' || p.providerStatus === 'blocked';
+      const overdueByTime = p.oldestPending && (nowTs - new Date(p.oldestPending).getTime()) >= DAY_MS;
+      p.overdue = p.codOutstanding > duesTolerance && (overdueByTime || p.pendingCount > 6);
+    }
     res.json({
       providers: providerList,
       totalProviders: providerList.length,
@@ -143,7 +164,7 @@ export const toggleCodDispatchBlockAdmin = async (req: AuthRequest, res: Respons
       `UPDATE provider.providers
        SET is_dispatch_blocked_by_cod = $2,
            updated_at = NOW()
-       WHERE id::text = $1 OR legacy_mongo_id = $1
+       WHERE id = public.try_uuid($1) OR legacy_mongo_id = $1
        RETURNING *`,
       [providerId, Boolean(block)]
     );
@@ -154,6 +175,40 @@ export const toggleCodDispatchBlockAdmin = async (req: AuthRequest, res: Respons
     }
 
     res.json({ success: true, isBlocked: updRes.rows[0].is_dispatch_blocked_by_cod });
+  } catch (error: any) {
+    res.status(500).json({ message: error.message });
+  }
+};
+
+// INTERNAL: POST /api/providers/internal/cod/reevaluate
+// Called by payment-service the moment a remittance clears a partner's dues, so
+// a suspended partner regains dispatch immediately instead of at the next sweep.
+export const reevaluateCodStateInternal = async (req: Request, res: Response): Promise<void> => {
+  try {
+    const providerKey = String(req.body?.provider_id || '').trim();
+    if (!providerKey) {
+      res.status(400).json({ message: 'provider_id is required' });
+      return;
+    }
+
+    const db = getDb();
+    const provider =
+      (await ProviderRepository.findById(providerKey)) ||
+      (await ProviderRepository.findByUserId(providerKey));
+    if (!provider) {
+      res.status(404).json({ message: 'Provider not found' });
+      return;
+    }
+
+    await evaluateProviderCodState(db, String(provider.id), await readCodEnforcementConfig(db));
+
+    const after = await db.query(
+      `SELECT status, cod_due_balance, is_dispatch_blocked_by_cod, cod_block_reason
+         FROM provider.providers WHERE id = $1`,
+      [provider.id]
+    );
+
+    res.json({ message: 'COD state re-evaluated', provider: after.rows[0] || null });
   } catch (error: any) {
     res.status(500).json({ message: error.message });
   }
@@ -210,7 +265,6 @@ export const recordCashDepositAdmin = async (req: AuthRequest, res: Response): P
     await db.query(
       `UPDATE provider.providers
        SET cod_due_balance = $1,
-           is_dispatch_blocked_by_cod = CASE WHEN $1 <= 2000 THEN FALSE ELSE is_dispatch_blocked_by_cod END,
            updated_at = NOW()
        WHERE id = $2`,
       [newCodDue, provider.id]
@@ -262,6 +316,11 @@ export const recordCashDepositAdmin = async (req: AuthRequest, res: Response): P
       }
     }
 
+    // Re-evaluate COD enforcement: reinstate immediately if dues are now cleared
+    try {
+      await evaluateProviderCodState(db, String(provider.id), await readCodEnforcementConfig(db));
+    } catch (_) {}
+
     res.json({
       success: true,
       message: 'Cash deposit recorded successfully',
@@ -282,9 +341,21 @@ export const getProviderCodStatus = async (req: AuthRequest, res: Response): Pro
       return;
     }
 
+    const db = getDb();
+    const pvRes = await db.query(
+      `SELECT status, cod_due_balance, is_dispatch_blocked_by_cod, cod_block_reason, cod_blocked_until
+       FROM provider.providers WHERE id = $1`,
+      [provider.id]
+    );
+    const pv = pvRes.rows[0] || {};
+
     res.json({
-      codDueBalance: provider.cod_due_balance || 0,
-      isDispatchBlocked: Boolean(provider.is_dispatch_blocked_by_cod),
+      codDueBalance: Number(pv.cod_due_balance) || 0,
+      isDispatchBlocked: Boolean(pv.is_dispatch_blocked_by_cod),
+      isSuspended: pv.status === 'suspended' || pv.status === 'blocked',
+      blockedUntil: pv.cod_blocked_until || null,
+      blockReason: pv.cod_block_reason || null,
+      warning: pv.cod_block_reason === 'warning' || pv.cod_block_reason === 'cod_overdue',
       threshold: 2000,
       hubs: BHARATCLAP_HUBS
     });
@@ -401,7 +472,6 @@ export const verifyCodUpiRemittance = async (req: AuthRequest, res: Response): P
     await db.query(
       `UPDATE provider.providers
        SET cod_due_balance = $1,
-           is_dispatch_blocked_by_cod = CASE WHEN $1 <= 2000 THEN FALSE ELSE is_dispatch_blocked_by_cod END,
            updated_at = NOW()
        WHERE id = $2`,
       [newCodDue, provider.id]
@@ -440,6 +510,11 @@ export const verifyCodUpiRemittance = async (req: AuthRequest, res: Response): P
         remaining = 0;
       }
     }
+
+    // Re-evaluate COD enforcement: reinstate immediately if dues are now cleared
+    try {
+      await evaluateProviderCodState(db, String(provider.id), await readCodEnforcementConfig(db));
+    } catch (_) {}
 
     res.json({
       success: true,

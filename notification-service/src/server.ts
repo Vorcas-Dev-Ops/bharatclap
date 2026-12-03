@@ -5,6 +5,9 @@ import app from "./app";
 import { connectDB, getDb } from "./config/db";
 import "./workers/notificationWorker";
 import { getWorker } from './workers/notificationWorker';
+import "./workers/emailWorker";
+import { getEmailWorker } from './workers/emailWorker';
+import { getEmailQueue } from './config/emailQueue';
 import { getRawQueue } from './config/queue';
 import { setupLifecycle } from "./utils/lifecycle";
 
@@ -12,6 +15,12 @@ import { startScheduledBookingCron } from "./workers/scheduledBookingCron";
 import { startScheduledCampaignCron } from "./workers/scheduledCampaignCron";
 import { startEventConsumer } from "./workers/eventConsumer";
 import { redisConnectionOptions } from "./config/queue";
+import { validateEnv } from '@bharatclap/shared';
+
+// Fail fast on an invalid environment: an unknown NODE_ENV, a container that
+// does not state one, or a missing production secret must abort the boot
+// instead of silently running with development behaviour.
+validateEnv({ serviceName: 'notification-service' });
 
 let cronTimer: NodeJS.Timeout | null = null;
 
@@ -49,7 +58,7 @@ const start = async () => {
     port: PORT,
     server,
     pgPool: getDb(),
-    queues: [getRawQueue(), getWorker()],
+    queues: [getRawQueue(), getWorker(), getEmailQueue(), getEmailWorker()],
     intervals: cronTimer ? [cronTimer] : [],
   });
 };

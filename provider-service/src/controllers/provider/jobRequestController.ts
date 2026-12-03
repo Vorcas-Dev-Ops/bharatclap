@@ -124,7 +124,7 @@ export const acceptJobRequest = async (req: AuthRequest, res: Response): Promise
 
     // 1. Fetch Provider details
     const provRes = await pool.query(
-      `SELECT * FROM provider.providers WHERE user_id::text = $1 OR id::text = $1 LIMIT 1`,
+      `SELECT * FROM provider.providers WHERE user_id = public.try_uuid($1) OR id = public.try_uuid($1) LIMIT 1`,
       [userIdStr]
     );
     const provider = provRes.rows[0];
@@ -154,8 +154,8 @@ export const acceptJobRequest = async (req: AuthRequest, res: Response): Promise
               b.scheduled_at, b.booking_time, b.status AS booking_status, b.provider_id AS booking_provider_id
        FROM provider.job_requests jr
        JOIN booking.bookings b ON (b.id::text = jr.booking_id::text OR b.booking_id = jr.booking_id::text)
-       WHERE ((jr.id::text = $1 OR jr.legacy_mongo_id = $1) OR jr.booking_id::text = $1)
-         AND jr.provider_id::text = $2::text
+       WHERE ((jr.id = public.try_uuid($1) OR jr.legacy_mongo_id = $1) OR jr.booking_id::text = $1)
+         AND jr.provider_id = public.try_uuid($2)
        ORDER BY jr.created_at DESC
        LIMIT 1`,
       [reqId, String(provider.id)]
@@ -241,13 +241,26 @@ export const acceptJobRequest = async (req: AuthRequest, res: Response): Promise
       return;
     }
 
+    // Per-partner dispatch pause (migration 089): an offer that was already
+    // outstanding when the pause landed must not be acceptable afterwards.
+    // This guard sits AFTER the idempotent-replay branch on purpose — a
+    // booking the partner accepted BEFORE the pause stays accepted and is
+    // never affected by the pause.
+    if (provider.dispatch_paused) {
+      res.status(403).json({
+        code: 'DISPATCH_PAUSED',
+        message: 'New job offers are paused for your account, so this request cannot be accepted. Your existing bookings and earnings are unaffected.'
+      });
+      return;
+    }
+
     // 6. Schedule Overlap & Busy Protection
     const existingBookingsRes = await pool.query(
       `SELECT id, scheduled_at, booking_time, status
        FROM booking.bookings
-       WHERE (provider_id::text = $1 OR provider_id::text = $2)
+       WHERE (provider_id = public.try_uuid($1) OR provider_id = public.try_uuid($2))
          AND status IN ('accepted', 'confirmed', 'ready_confirmed', 'on_the_way', 'arrived', 'reached', 'otp_verified', 'in_progress', 'waiting_start_otp')
-         AND id::text != $3`,
+         AND id != public.try_uuid($3)`,
       [String(provider.id), String(provider.user_id), String(request.booking_id)]
     );
 
@@ -285,11 +298,38 @@ export const acceptJobRequest = async (req: AuthRequest, res: Response): Promise
       });
       booking = assignRes.data;
     } catch (err: any) {
+      // The daily booking quota (D8 / D19). The assignment transaction rolled
+      // back, so the booking is untouched and NO ledger row was written — the
+      // partner is not charged for an assignment that never committed.
+      //
+      // This branch comes BEFORE the generic 409 branch, which would otherwise
+      // report the booking as "taken by another partner".
+      if (err.response?.data?.code === 'DAILY_LIMIT_REACHED') {
+        // Cancel this offer so the partner is not offered the same booking
+        // again; the existing reassignment cron re-dispatches the booking to
+        // the next candidate.
+        await pool.query(
+          `UPDATE provider.job_requests SET status = 'cancelled', updated_at = NOW() WHERE id = $1`,
+          [request.id]
+        );
+        const limit = err.response?.data?.limit;
+        const used = err.response?.data?.used;
+        res.status(409).json({
+          code: 'DAILY_LIMIT_REACHED',
+          message: limit
+            ? `You have reached your daily limit of ${limit} bookings.`
+            : 'You have reached your daily booking limit.',
+          limit: limit ?? null,
+          used: used ?? null,
+        });
+        return;
+      }
+
       if (err.response?.status === 409) {
         // Re-check ownership in case booking was assigned to this same provider
         const checkOwnerRes = await pool.query(
           `SELECT provider_id, status FROM booking.bookings
-           WHERE id::text = $1::text OR booking_id = $1::text`,
+           WHERE id = public.try_uuid($1) OR booking_id = $1::text`,
           [String(request.booking_id)]
         );
         const bookingOwner = checkOwnerRes.rows[0];
@@ -328,6 +368,14 @@ export const acceptJobRequest = async (req: AuthRequest, res: Response): Promise
         return;
       }
 
+      if (err.response?.status === 403 && err.response?.data?.code === 'PROVIDER_DISPATCH_PAUSED') {
+        res.status(403).json({
+          code: 'DISPATCH_PAUSED',
+          message: err.response?.data?.message || 'New job offers are paused for your account.'
+        });
+        return;
+      }
+
       res.status(400).json({ message: err.response?.data?.message || 'Booking is already assigned or unavailable' });
       return;
     }
@@ -342,9 +390,9 @@ export const acceptJobRequest = async (req: AuthRequest, res: Response): Promise
       // Check whether another active booking was committed for this provider concurrently
       const otherActiveRes = await client.query(
         `SELECT id FROM booking.bookings
-         WHERE (provider_id::text = $1 OR provider_id::text = $2)
+         WHERE (provider_id = public.try_uuid($1) OR provider_id = public.try_uuid($2))
            AND status IN ('accepted', 'confirmed', 'ready_confirmed', 'on_the_way', 'arrived', 'reached', 'otp_verified', 'in_progress', 'waiting_start_otp')
-           AND id::text != $3
+           AND id != public.try_uuid($3)
          LIMIT 1`,
         [String(provider.id), String(provider.user_id), String(request.booking_id)]
       );
@@ -471,7 +519,7 @@ export const rejectJobRequest = async (req: AuthRequest, res: Response): Promise
        SET status = 'rejected',
            responded_at = NOW(),
            updated_at = NOW()
-       WHERE (id::text = $1 OR legacy_mongo_id = $1 OR booking_id::text = $1)
+       WHERE (id = public.try_uuid($1) OR legacy_mongo_id = $1 OR booking_id::text = $1)
          AND status = 'pending'
        RETURNING provider_id, booking_id`,
       [reqId]

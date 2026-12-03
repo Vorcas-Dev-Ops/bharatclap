@@ -20,7 +20,10 @@ import { corsMiddleware } from './utils/corsConfig';
 
 app.use(corsMiddleware);
 
-app.use(express.json());
+// Base64 selfie / profile-image uploads are sent as JSON; the default 100kb
+// express.json limit rejects phone camera photos (PayloadTooLargeError -> 500).
+app.use(express.json({ limit: '15mb' }));
+app.use(express.urlencoded({ extended: true, limit: '15mb' }));
 app.use(cookieParser());
 app.use(requireCsrfForCookieAuth);
 

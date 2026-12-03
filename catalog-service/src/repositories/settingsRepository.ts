@@ -14,9 +14,11 @@ export interface PlatformSettingsEntity {
 
 const DEFAULT_SETTINGS: PlatformSettingsEntity = {
   platform_name: 'BHARATCLAP',
-  support_email: 'support@bharatclap.com',
+  // Left blank on purpose: contact details are admin-configured, and a
+  // placeholder helpline/email would be dialled and mailed as if real.
+  support_email: 'support@bharatclap.in',
   platform_logo: '',
-  support_phone: '+91 9876543210',
+  support_phone: '',
 };
 
 export class SettingsRepository {

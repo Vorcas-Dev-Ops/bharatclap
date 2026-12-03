@@ -47,7 +47,7 @@ export class OrderRepository {
 
   static async findById(id: string): Promise<OrderEntity | null> {
     const res = await this.pool.query(
-      `SELECT * FROM booking.orders WHERE id::text = $1 OR legacy_mongo_id = $1 LIMIT 1`,
+      `SELECT * FROM booking.orders WHERE id = public.try_uuid($1) OR legacy_mongo_id = $1 LIMIT 1`,
       [id]
     );
     return res.rows[0] ? mapOrderRow(res.rows[0]) : null;
@@ -56,7 +56,7 @@ export class OrderRepository {
   static async findByUserId(userId: string): Promise<OrderEntity[]> {
     const res = await this.pool.query(
       `SELECT * FROM booking.orders
-       WHERE user_id::text = $1 OR user_id = (SELECT id FROM auth.users WHERE legacy_mongo_id = $1 LIMIT 1)
+       WHERE user_id = public.try_uuid($1) OR user_id = (SELECT id FROM auth.users WHERE legacy_mongo_id = $1 LIMIT 1)
        ORDER BY created_at DESC`,
       [userId]
     );
@@ -73,7 +73,7 @@ export class OrderRepository {
     const res = await this.pool.query(
       `INSERT INTO booking.orders (user_id, items, total_amount, currency, status)
        VALUES (
-         (SELECT id FROM auth.users WHERE id::text = $1 OR legacy_mongo_id = $1 LIMIT 1),
+         (SELECT id FROM auth.users WHERE id = public.try_uuid($1) OR legacy_mongo_id = $1 LIMIT 1),
          $2, $3, $4, $5
        ) RETURNING *`,
       [

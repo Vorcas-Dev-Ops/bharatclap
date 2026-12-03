@@ -1,17 +1,42 @@
 import { Request, Response } from 'express';
 import crypto from 'crypto';
+import { resolveWebhookSecret, describeWebhookSecretFailure } from '@bharatclap/shared';
 import { getDb } from '../config/db';
-import { classifyFailure } from '../services/razorpayXService';
+import { setPayoutDowntime } from '../services/razorpayXService';
+import { processRazorpayPayoutWebhookEvent } from '../services/payoutWebhookProcessor';
+import { recoverReversedSettlement } from '../services/payoutReversalRecovery';
+import { postPayoutSettlementJournal } from '../utils/payoutJournal';
+import { sendAdminNotification } from '../utils/internalApi';
 
+/**
+ * RazorpayX payout webhook.
+ *
+ * This layer owns the transport concerns only: which secret is used, whether
+ * the signature is valid, which HTTP status the outcome maps to. Applying the
+ * event to the settlement happens in `services/payoutWebhookProcessor.ts`,
+ * where the de-duplication row and the settlement mutation share one
+ * transaction - an event is never acknowledged before it was applied.
+ */
 export const handleRazorpayPayoutWebhook = async (req: Request, res: Response): Promise<void> => {
   try {
     const db = getDb();
-    const webhookSecret = process.env.RAZORPAY_PAYOUT_WEBHOOK_SECRET || process.env.RAZORPAY_WEBHOOK_SECRET;
-    if (!webhookSecret) {
-      console.error('[Payout Webhook] RAZORPAY_PAYOUT_WEBHOOK_SECRET is not configured');
+    // One shared resolver for every Razorpay webhook: a missing secret and a
+    // '<...>' placeholder are both a deployment mistake and both fail closed.
+    // A '<...>' placeholder is as good as unset: the literal is committed in
+    // the repo, so a signature made with it would forge "payout processed" and
+    // mark settlements paid without any money moving.
+    const secret = resolveWebhookSecret(process.env, [
+      'RAZORPAY_PAYOUT_WEBHOOK_SECRET',
+      'RAZORPAY_WEBHOOK_SECRET',
+    ]);
+    if (!secret.ok) {
+      console.error(
+        `[Payout Webhook] ${describeWebhookSecretFailure(secret, 'the RazorpayX dashboard')} - set it to the secret from the RazorpayX dashboard`
+      );
       res.status(500).json({ message: 'Webhook processing misconfigured' });
       return;
     }
+    const webhookSecret = secret.secret as string;
 
     const signature = req.headers['x-razorpay-signature'] as string;
     const eventIdHeader = (req.headers['x-razorpay-event-id'] as string) || req.body.event_id || req.body.id;
@@ -36,128 +61,31 @@ export const handleRazorpayPayoutWebhook = async (req: Request, res: Response): 
       return;
     }
 
-    const eventPayload = req.body;
-    const eventType = eventPayload.event || 'payout.processed';
-    const payoutEntity = eventPayload.payload?.payout?.entity || eventPayload.payout || {};
-    const payoutId = payoutEntity.id;
-
-    if (!payoutId || !eventIdHeader) {
-      res.status(400).json({ message: 'Missing payout ID or event ID in webhook payload' });
+    if (!eventIdHeader) {
+      res.status(400).json({ message: 'Missing event ID in webhook payload' });
       return;
     }
 
-    // 1. Webhook Deduplication via unique event_id constraint
-    try {
-      await db.query(
-        `INSERT INTO provider.razorpay_payout_webhooks (event_id, payload, processed)
-         VALUES ($1, $2::jsonb, TRUE)`,
-        [String(eventIdHeader), JSON.stringify(eventPayload)]
-      );
-    } catch (dbErr: any) {
-      if (dbErr.code === '23505' || dbErr.message?.includes('duplicate key')) {
-        res.status(200).json({ status: 'ACK_DUPLICATE', message: 'Webhook event already processed' });
-        return;
-      }
-      throw dbErr;
-    }
-
-    // 2. Find corresponding ProviderSettlement
-    const setRes = await db.query(
-      `SELECT * FROM provider.provider_settlements
-       WHERE payout_reference_id = $1 OR id::text = $1
-       LIMIT 1`,
-      [payoutId]
+    const outcome = await processRazorpayPayoutWebhookEvent(
+      {
+        db,
+        postJournal: postPayoutSettlementJournal,
+        recoverReversal: recoverReversedSettlement,
+        notifyAdmin: sendAdminNotification,
+        setPayoutDowntime,
+      },
+      { eventId: String(eventIdHeader), payload: req.body }
     );
-    const settlement = setRes.rows[0];
 
-    if (!settlement) {
-      res.status(200).json({ status: 'ACK_UNMATCHED', message: 'Settlement record not found for payout' });
+    if (outcome.status === 'REJECTED') {
+      // The payload cannot be applied at all. Answering with a non-2xx makes
+      // Razorpay retry, and because nothing was committed the retry is
+      // processed again instead of being acknowledged as a duplicate.
+      res.status(400).json({ message: outcome.reason });
       return;
     }
 
-    const now = new Date();
-
-    // 3. Process Webhook Event Types
-    if (eventType === 'payout.processed') {
-      if (settlement.status === 'paid') {
-        res.status(200).json({ status: 'ACK_ALREADY_PAID', settlement_status: 'paid' });
-        return;
-      }
-
-      const utr = payoutEntity.utr || settlement.payout_utr || `UTR_${Date.now()}`;
-      await db.query(
-        `UPDATE provider.provider_settlements
-         SET status = 'paid',
-             payout_utr = $2,
-             payout_completed_at = $3,
-             audit_trail = COALESCE(audit_trail, '[]'::jsonb) || $4::jsonb,
-             updated_at = NOW()
-         WHERE id = $1`,
-        [
-          settlement.id,
-          utr,
-          now,
-          JSON.stringify([{
-            action: 'PAYOUT_PROCESSED_WEBHOOK',
-            performed_by: 'system',
-            timestamp: now.toISOString(),
-            notes: `Webhook confirmed payout completion. UTR: ${utr}`
-          }])
-        ]
-      );
-
-      await db.query(
-        `UPDATE provider.settlement_payout_attempts
-         SET status = 'processed',
-             gateway_response = COALESCE(gateway_response, '{}'::jsonb) || $2::jsonb
-         WHERE settlement_id = $1`,
-        [settlement.id, JSON.stringify(payoutEntity)]
-      );
-    } else if (eventType === 'payout.failed' || eventType === 'payout.reversed') {
-      const errCode = payoutEntity.failure_reason || 'PAYOUT_FAILED';
-      const classification = classifyFailure(errCode, payoutEntity.failure_description || 'RazorpayX webhook reports payout failure');
-
-      const nextStatus = !classification.isRetryable ? 'held_by_admin' : 'failed';
-
-      await db.query(
-        `UPDATE provider.provider_settlements
-         SET status = $2,
-             audit_trail = COALESCE(audit_trail, '[]'::jsonb) || $3::jsonb,
-             updated_at = NOW()
-         WHERE id = $1`,
-        [
-          settlement.id,
-          nextStatus,
-          JSON.stringify([{
-            action: 'PAYOUT_FAILED_WEBHOOK',
-            performed_by: 'system',
-            timestamp: now.toISOString(),
-            notes: `Webhook notification: ${classification.failureReason}`
-          }])
-        ]
-      );
-
-      if (!classification.isRetryable) {
-        await db.query(
-          `UPDATE provider.provider_bank_details
-           SET status = 'rejected',
-               updated_at = NOW()
-           WHERE provider_id = $1`,
-          [settlement.provider_id]
-        );
-      }
-
-      await db.query(
-        `UPDATE provider.settlement_payout_attempts
-         SET status = 'failed',
-             error_message = $2,
-             gateway_response = COALESCE(gateway_response, '{}'::jsonb) || $3::jsonb
-         WHERE settlement_id = $1`,
-        [settlement.id, classification.failureReason, JSON.stringify(payoutEntity)]
-      );
-    }
-
-    res.status(200).json({ status: 'ACK_SUCCESS', settlement_status: settlement.status });
+    res.status(200).json(outcome);
   } catch (error: any) {
     console.error('[RAZORPAYX WEBHOOK ERROR]', error.message);
     res.status(500).json({ message: error.message });

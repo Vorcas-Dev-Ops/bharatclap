@@ -57,10 +57,14 @@ export const generateAccessToken = (
     throw new Error('JWT_SECRET environment variable is not set');
   }
   const expiresIn = accessTokenTtlFor(client, role);
+  // F11: extra claims are spread FIRST so they can never overwrite the
+  // authoritative identity/revocation claims below. Previously `token_version`
+  // (and `id` in the refresh token) could be shadowed by a caller-supplied
+  // claim, which silently disabled revocation.
   const payload: Record<string, any> = {
+    ...(extraClaims || {}),
     id,
-    token_version: Number(tokenVersion) || 0,
-    ...(extraClaims || {})
+    token_version: Number(tokenVersion) || 0
   };
   if (role) {
     payload.role = role;
@@ -82,12 +86,14 @@ export const generateRefreshToken = (
   }
   const expiresIn = getRefreshTokenExpiryDuration(role);
   // ponytail: Include unique nonce to prevent E11000 token_hash collisions when logging in within the same second
+  // F11: same ordering rule as the access token — extra claims cannot shadow
+  // `id`, `role` or `token_version`.
   const payload: Record<string, any> = {
+    ...(extraClaims || {}),
     id,
     role,
     token_version: Number(tokenVersion) || 0,
-    nonce: Math.random().toString(36).substring(2) + Date.now(),
-    ...(extraClaims || {})
+    nonce: Math.random().toString(36).substring(2) + Date.now()
   };
   return jwt.sign(payload, secret, {
     expiresIn: expiresIn as any,

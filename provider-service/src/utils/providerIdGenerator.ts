@@ -18,6 +18,10 @@ export const STANDARD_CATEGORY_CODES: Record<string, string> = {
   'tv repair': 'TVR',
   'washing machine': 'WMR',
   refrigerator: 'RFR',
+  // Locksmith work is its own catalog category (migration 077). Without an entry
+  // here every provider under it would be issued a generic BC-GEN code.
+  'key making': 'KEY',
+  locksmith: 'LSM',
 };
 
 export function resolveCategoryCode(
@@ -63,7 +67,7 @@ export async function generateProviderCode(
     `UPDATE provider.providers
      SET provider_code = $1,
          updated_at = NOW()
-     WHERE (id::text = $2 OR legacy_mongo_id = $2)
+     WHERE (id = public.try_uuid($2) OR legacy_mongo_id = $2)
        AND provider_code IS NULL`,
     [generatedCode, providerId]
   );

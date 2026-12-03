@@ -1,14 +1,20 @@
 import axios from 'axios';
 import { ENV } from '../config/env';
 
-const headers = { 'x-internal-service-key': ENV.INTERNAL_SERVICE_KEY };
+const baseHeaders = { 'x-internal-service-key': ENV.INTERNAL_SERVICE_KEY };
+
+// Booking-service admin chat routes are gated behind protect+admin —
+// the admin's bearer token must be forwarded, otherwise every call
+// silently fails open to empty data.
+const authHeaders = (authorization?: string) =>
+  authorization ? { ...baseHeaders, Authorization: authorization } : baseHeaders;
 
 export class ChatClient {
-  static async getAdminConversations(query: any) {
+  static async getAdminConversations(query: any, authorization?: string) {
     try {
-      const queryString = new URLSearchParams(query).toString();
+      const queryString = new URLSearchParams(query as any).toString();
       const res = await axios.get(`${ENV.BOOKING_SERVICE_URL}/api/admin/chat/conversations?${queryString}`, {
-        headers,
+        headers: authHeaders(authorization),
         timeout: 5000,
       });
       return res.data?.data || { conversations: [], total: 0 };
@@ -18,10 +24,10 @@ export class ChatClient {
     }
   }
 
-  static async getAdminChatStats() {
+  static async getAdminChatStats(authorization?: string) {
     try {
       const res = await axios.get(`${ENV.BOOKING_SERVICE_URL}/api/admin/chat/stats`, {
-        headers,
+        headers: authHeaders(authorization),
         timeout: 5000,
       });
       return res.data?.data || {
@@ -43,29 +49,21 @@ export class ChatClient {
     }
   }
 
-  static async adminIntervene(conversationId: string, message: string, adminName?: string) {
-    try {
-      const res = await axios.post(
-        `${ENV.BOOKING_SERVICE_URL}/api/admin/chat/${conversationId}/intervene`,
-        { message, adminName },
-        { headers, timeout: 5000 }
-      );
-      return res.data?.data;
-    } catch (err: any) {
-      throw new Error(err?.response?.data?.message || err?.message || 'Failed to intervene in conversation');
-    }
+  static async adminIntervene(conversationId: string, message: string, adminName: string, authorization?: string) {
+    const res = await axios.post(
+      `${ENV.BOOKING_SERVICE_URL}/api/admin/chat/${conversationId}/intervene`,
+      { message, adminName },
+      { headers: authHeaders(authorization), timeout: 5000 }
+    );
+    return res.data?.data;
   }
 
-  static async adminModerate(conversationId: string, action: string, note?: string, messageId?: string) {
-    try {
-      const res = await axios.post(
-        `${ENV.BOOKING_SERVICE_URL}/api/admin/chat/${conversationId}/moderate`,
-        { action, note, messageId },
-        { headers, timeout: 5000 }
-      );
-      return res.data?.data;
-    } catch (err: any) {
-      throw new Error(err?.response?.data?.message || err?.message || 'Failed to apply moderation action');
-    }
+  static async adminModerate(conversationId: string, action: string, options: { note?: string; messageId?: string; authorization?: string } = {}) {
+    const res = await axios.post(
+      `${ENV.BOOKING_SERVICE_URL}/api/admin/chat/${conversationId}/moderate`,
+      { action, note: options.note, messageId: options.messageId },
+      { headers: authHeaders(options.authorization), timeout: 5000 }
+    );
+    return res.data?.data;
   }
 }

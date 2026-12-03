@@ -1,33 +1,8 @@
-import nodemailer from 'nodemailer';
 import { redisConnectionOptions, isQueueReady } from '../config/queue';
-import { providerWelcomeEmail } from '../utils/emailTemplates';
+import { enqueueEmail } from '../config/emailQueue';
+import { emailTemplates } from '../utils/emailLayout';
 
-// ─── Nodemailer transporter ────────────────────────────────────────────────────
-const transporter = nodemailer.createTransport({
-  service: 'gmail',
-  auth: {
-    user: process.env.SMTP_EMAIL,
-    pass: process.env.SMTP_PASSWORD,
-  },
-});
-
-const SMTP_READY = !!(process.env.SMTP_EMAIL && process.env.SMTP_PASSWORD);
 const PLATFORM_NAME = process.env.PLATFORM_NAME || 'BharatClap';
-
-// ─── Email sender helper ────────────────────────────────────────────────────────
-const sendEmail = async (to: string, subject: string, html: string): Promise<void> => {
-  if (!SMTP_READY) {
-    console.log(`[WORKER][MOCK EMAIL] SMTP not configured. Would send "${subject}" to ${to}`);
-    return;
-  }
-  await transporter.sendMail({
-    from: `"${PLATFORM_NAME}" <${process.env.SMTP_EMAIL}>`,
-    to,
-    subject,
-    html,
-  });
-  console.log(`[WORKER] Email "${subject}" sent to ${to}`);
-};
 
 // ─── Job handler ────────────────────────────────────────────────────────────────
 const processJob = async (job: any): Promise<void> => {
@@ -39,12 +14,18 @@ const processJob = async (job: any): Promise<void> => {
     // ── Provider welcome onboarding email ──────────────────────────────────────
     case 'provider_welcome': {
       const providerName = metadata.providerName || 'Provider';
-      const html = providerWelcomeEmail(providerName);
-      await sendEmail(
-        recipient,
-        `Welcome to ${PLATFORM_NAME} — Your Registration is Confirmed!`,
-        html
-      );
+      const t = emailTemplates.providerWelcome(providerName);
+      // Routed through the central email queue so the send is retried, deduped
+      // and recorded in notification.email_deliveries (not fired inline here).
+      await enqueueEmail({
+        to: recipient,
+        subject: `Welcome to ${PLATFORM_NAME} — Your Registration is Confirmed!`,
+        html: t.html,
+        text: t.text,
+        templateKey: 'providerWelcome',
+        idempotencyKey: `provider_welcome:${recipient}:${job.id || ''}`,
+        metadata: { providerName },
+      });
       break;
     }
 
@@ -54,8 +35,13 @@ const processJob = async (job: any): Promise<void> => {
         console.warn(`[WORKER] Job ${job.id}: email type but no recipient provided.`);
         break;
       }
-      const html = body || `<p>${title || 'Notification from ' + PLATFORM_NAME}</p>`;
-      await sendEmail(recipient, title || `${PLATFORM_NAME} Notification`, html);
+      const bodyHtml = body || `<p>${title || 'Notification from ' + PLATFORM_NAME}</p>`;
+      await enqueueEmail({
+        to: recipient,
+        subject: title || `${PLATFORM_NAME} Notification`,
+        html: bodyHtml,
+        idempotencyKey: `email:${recipient}:${job.id || ''}`,
+      });
       break;
     }
 

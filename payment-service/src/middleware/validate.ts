@@ -43,10 +43,6 @@ export const verifyRazorpayPaymentSchema = z.object({
   }),
 });
 
-export const processPaymentSchema = z.object({
-  body: z.object({
-    booking_id: z.string().min(1),
-    amount: z.number(),
-    payment_method: z.string().min(1),
-  }),
-});
+// The direct-payment endpoint (POST /api/payments) is retired: it created a
+// Captured row from a client-supplied amount. Captures are only accepted from
+// the gateway-verified checkout flow, so no direct-payment body schema exists.

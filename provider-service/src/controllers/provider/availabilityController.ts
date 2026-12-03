@@ -103,10 +103,11 @@ export const checkProviderAvailability = async (req: Request, res: Response): Pr
        FROM provider.providers p
        INNER JOIN provider.provider_services ps ON ps.provider_id = p.id AND ps.is_active = TRUE
        INNER JOIN provider.provider_service_subservices pss ON pss.provider_service_id = ps.id
-       WHERE (pss.subservice_id::text = $1)
+       WHERE (pss.subservice_id = public.try_uuid($1))
          AND p.deleted_at IS NULL
          AND p.status = 'active'
          AND p.kyc_status = 'verified'
+         AND p.dispatch_paused = FALSE
        LIMIT 20`,
       [subservice_id]
     );
@@ -121,6 +122,7 @@ export const checkProviderAvailability = async (req: Request, res: Response): Pr
          WHERE deleted_at IS NULL
            AND status = 'active'
            AND kyc_status = 'verified'
+           AND dispatch_paused = FALSE
          LIMIT 10`
       );
       candidates = fallbackRes.rows;

@@ -1,6 +1,7 @@
 import os from 'os';
 import { PaymentRepository } from '../repositories/paymentRepository';
 import { eventBus } from '@bharatclap/shared';
+import { dispatchCollectionEvent } from './collectionDispatchService';
 
 const MAX_ATTEMPTS = 10;
 let isProcessing = false;
@@ -23,6 +24,16 @@ export const processPaymentEventOutbox = async () => {
 
       try {
         const payloadObj = typeof entry.payload === 'string' ? JSON.parse(entry.payload) : entry.payload;
+
+        // Collection events have their own cross-service consumers (receivable +
+        // booking projection); everything else goes to the event bus.
+        const handled = await dispatchCollectionEvent(entry.event_type, payloadObj);
+        if (handled) {
+          await PaymentRepository.updateOutboxStatus(entry.id, 'PUBLISHED');
+          console.log(`[PAYMENT-EVENT-OUTBOX] ✅ Dispatched ${entry.event_type} (${entry.event_id})`);
+          continue;
+        }
+
         const publishedId = await eventBus.emit(entry.event_type, payloadObj, {
           source: 'payment-service',
           traceId: entry.event_id,

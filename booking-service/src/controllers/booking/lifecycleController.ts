@@ -8,12 +8,24 @@ import {
   updateProviderStatusInternal,
   sendNotification,
   sendProviderNotification,
-  getProviderByUserId
+  getProviderByUserId,
+  expireJobRequestsForBookings,
+  triggerRefundEvaluationInternal
 } from '../../utils/internalApi';
 import { cacheAcceptedBooking, clearBookingCache } from '../../services/bookingCacheService';
+import { SlotHoldService } from '../../services/slotHoldService';
 import { withTransaction } from '@bharatclap/shared';
 import { logBookingActivity } from '../../utils/activityLogger';
 import { CouponRedemptionRepository } from '../../repositories/couponRedemptionRepository';
+import { BookingAmendmentRepository } from '../../repositories/bookingAmendmentRepository';
+import { onBookingProviderAssigned, onBookingProviderUnassigned, onBookingCancelled } from '../../utils/maskingLifecycleHooks';
+import { providerLifecycleBlock } from '../../middleware/providerLifecycle';
+import { resolveProviderIdentity, recordAssignmentHistory, type AssignmentSource } from '../../services/assignmentService';
+import { lockProviderAdvisory, lockProviderDailyQuotaAdvisory } from '../../utils/providerLock';
+import {
+  assertWithinDailyLimit,
+  getDailyBookingLimit,
+} from '../../services/dailyBookingQuota';
 import axios from 'axios';
 
 // @desc    Update booking status
@@ -29,12 +41,26 @@ export const updateBookingStatus = async (req: AuthRequest, res: Response): Prom
     }
 
     const { status } = req.body;
-    const isAdmin = req.user?.role === 'admin' || req.user?.role === 'super_admin';
+    // A role string alone is not scope: only an admin holding an ASSIGNED
+    // sub-role may bypass the ownership check (F1).
+    const isAdmin = (req.user?.role === 'admin' || req.user?.role === 'super_admin') && !!req.user?.admin_role;
 
     if (status && status !== booking.status) {
+      // The scheduled-booking funnel and the post-assignment graph share one
+      // status column, so both live here. Assignment is no longer a dead end: a
+      // partner can still be replaced, and the payment window resolves into
+      // confirmed or failed instead of blocking every later transition.
       const validTransitions: { [key: string]: string[] } = {
-        'pending': ['provider_searching', 'confirmed', 'accepted', 'cancelled', 'rejected', 'expired'],
-        'provider_searching': ['confirmed', 'accepted', 'cancelled', 'rejected', 'unassigned_timeout', 'expired'],
+        'pending': ['provider_searching', 'confirmed', 'accepted', 'cancelled', 'rejected', 'expired', 'no_availability'],
+        'scheduled': ['provider_searching', 'confirmed', 'accepted', 'cancelled', 'rejected', 'expired', 'no_availability'],
+        'provider_searching': ['confirmed', 'accepted', 'assigned', 'cancelled', 'rejected', 'unassigned_timeout', 'no_availability', 'expired'],
+        'assigned': ['provider_searching', 'provider_accepted', 'accepted', 'confirmed', 'payment_pending', 'payment_failed', 'on_the_way', 'cancelled', 'rejected', 'unassigned_timeout', 'expired'],
+        'provider_accepted': ['assigned', 'accepted', 'confirmed', 'payment_pending', 'payment_failed', 'on_the_way', 'cancelled', 'rejected', 'unassigned_timeout', 'expired'],
+        'payment_pending': ['confirmed', 'payment_failed', 'cancelled', 'rejected', 'expired'],
+        'payment_failed': ['provider_searching', 'assigned', 'cancelled', 'expired'],
+        'no_availability': ['provider_searching', 'assigned', 'cancelled', 'expired'],
+        'reassigned': ['assigned', 'provider_accepted', 'accepted', 'on_the_way', 'cancelled', 'rejected'],
+        'ready_confirmed': ['on_the_way', 'accepted', 'cancelled', 'rejected', 'expired'],
         'confirmed': ['on_the_way', 'delayed', 'cancelled', 'rejected'],
         'accepted': ['on_the_way', 'confirmed', 'delayed', 'cancelled', 'rejected'],
         'on_the_way': ['reached', 'arrived', 'delayed', 'cancelled', 'rejected'],
@@ -44,12 +70,16 @@ export const updateBookingStatus = async (req: AuthRequest, res: Response): Prom
         'in_progress': ['waiting_end_otp', 'completed', 'cancelled', 'rejected'],
         'waiting_end_otp': ['service_completed', 'completed', 'cancelled', 'rejected'],
         'service_completed': ['completed', 'cancelled'],
+        // A customer who asked to cancel after the partner arrived waits on an
+        // admin decision, so this state must lead somewhere.
+        'cancellation_requested': ['cancelled', 'arrived', 'waiting_start_otp', 'in_progress', 'service_completed', 'completed'],
         'completed': [],
         'cancelled': [],
         'rejected': [],
         'expired': [],
+        'refund_processing': [],
         'delayed': ['on_the_way', 'reached', 'arrived', 'cancelled'],
-        'unassigned_timeout': ['provider_searching', 'cancelled', 'expired']
+        'unassigned_timeout': ['provider_searching', 'assigned', 'cancelled', 'expired']
       };
 
       const allowedNext = validTransitions[booking.status] || [];
@@ -64,9 +94,17 @@ export const updateBookingStatus = async (req: AuthRequest, res: Response): Prom
       const isCustomerOwner = req.user?._id && (String(booking.user_id) === String(req.user._id));
 
       let isAssignedProvider = false;
-      if (req.user?.role === 'provider' && booking.provider_id) {
+      // bookings.provider_id stores the assigned professional's auth-user id.
+      // The provider profile is still loaded for the shared lifecycle gate.
+      if (req.user?.role === 'provider' && booking.provider_id
+        && String(booking.provider_id) === String(req.user._id)) {
         const prov = await getProviderByUserId(String(req.user._id)).catch(() => null);
-        if (prov && String((prov as any)._id) === String(booking.provider_id)) {
+        if (prov) {
+          const blocked = providerLifecycleBlock(prov as any);
+          if (blocked) {
+            res.status(blocked.status).json({ code: blocked.code, message: blocked.message });
+            return;
+          }
           isAssignedProvider = true;
         }
       }
@@ -86,6 +124,21 @@ export const updateBookingStatus = async (req: AuthRequest, res: Response): Prom
         }
       } else if (!isAdmin) {
         res.status(403).json({ message: 'Forbidden: Administrator privileges required for this transition.' });
+        return;
+      }
+
+      // The start of service is a gated transition, not a status label. Only
+      // verifyStartOtp may walk a booking into 'in_progress', because that is
+      // where the Start OTP (and the face evidence bound to this provider) is
+      // checked atomically. Left open, this generic endpoint would let any
+      // authenticated provider skip the gate with a single PUT. Admins keep the
+      // dedicated FORCE_START / OVERRIDE_OTP actions, which are separately
+      // authorized and audited.
+      if (status === 'in_progress' && !isAdmin) {
+        res.status(409).json({
+          code: 'START_REQUIRES_VERIFY_OTP',
+          message: "A service can only be started by verifying the Start OTP (POST /api/bookings/:id/verify-start-otp). 'in_progress' cannot be set through this endpoint.",
+        });
         return;
       }
 
@@ -127,6 +180,11 @@ export const updateBookingStatus = async (req: AuthRequest, res: Response): Prom
         { previousStatus: booking.status, newStatus: status, reason: req.body.reason }
       );
 
+      // Number masking: terminal states must not leave a callable session
+      if (['cancelled', 'rejected', 'expired'].includes(status)) {
+        onBookingCancelled(booking.id);
+      }
+
       res.json(updated);
       return;
     }
@@ -144,11 +202,56 @@ export const assignProviderInternal = async (req: Request, res: Response): Promi
   try {
     const db = getDb();
     const result = await withTransaction(db, async (client) => {
+      // Provider-scope advisory lock shared with extend quote/approve. Serialises
+      // the assignment write against any concurrent extension overlap check on
+      // the same provider's calendar. Only held for the duration of the txn.
+      await lockProviderAdvisory(client, req.body.provider_id);
+
+      // Per-partner dispatch pause (migration 089). The provider-service accept
+      // path rejects a paused partner before it ever reaches this endpoint; this
+      // is the authoritative backstop inside the assignment transaction, so an
+      // offer that was outstanding when the pause landed can never be accepted.
+      // A booking that was already accepted before the pause is untouched.
+      const pauseRes = await client.query(
+        `SELECT dispatch_paused FROM provider.providers
+          WHERE id = public.try_uuid($1) OR user_id = public.try_uuid($1) OR legacy_mongo_id = $1
+          LIMIT 1`,
+        [String(req.body.provider_id)]
+      );
+      if (pauseRes.rows[0]?.dispatch_paused) {
+        throw Object.assign(
+          new Error('Provider dispatch is paused.'),
+          { status: 403, code: 'PROVIDER_DISPATCH_PAUSED' }
+        );
+      }
+
+      // ── The daily booking quota (D7 / D21) ───────────────────────────────
+      //
+      // Both id spaces are needed: the assignment ledger stores the provider
+      // DOC id, `booking.bookings.provider_id` stores the auth USER id.
+      const identity = await resolveProviderIdentity(client, String(req.body.provider_id));
+
+      // The limit is read FRESH (no cache) so an operator's change applies
+      // to the very next assignment attempt.
+      const dailyLimit = await getDailyBookingLimit(client);
+
+      // The quota advisory lock is taken BEFORE the conditional UPDATE and is
+      // released at COMMIT/ROLLBACK, so the whole "count → assign" sequence is
+      // serialised per (provider, IST day). Two concurrent accepts cannot
+      // both pass the count check: the second blocks here and then observes
+      // the first one's committed ledger row.
+      //
+      // Lock ordering (D21): the calendar lock above is always taken first and
+      // the quota lock LAST, so no cycle can form between the two key spaces.
+      if (identity && dailyLimit > 0) {
+        await lockProviderDailyQuotaAdvisory(client, identity.userId);
+      }
+
       const bRes = await client.query(
         `UPDATE booking.bookings
          SET provider_id = COALESCE(
-               (SELECT user_id FROM provider.providers WHERE id::text = $2 OR legacy_mongo_id = $2 LIMIT 1),
-               (SELECT id FROM auth.users WHERE id::text = $2 OR legacy_mongo_id = $2 LIMIT 1)
+               (SELECT user_id FROM provider.providers WHERE id = public.try_uuid($2) OR legacy_mongo_id = $2 LIMIT 1),
+               (SELECT id FROM auth.users WHERE id = public.try_uuid($2) OR legacy_mongo_id = $2 LIMIT 1)
              ),
              status = 'accepted',
              accepted_at = NOW(),
@@ -158,7 +261,7 @@ export const assignProviderInternal = async (req: Request, res: Response): Promi
              navigation_url = COALESCE($6, navigation_url),
              version = version + 1,
              updated_at = NOW()
-         WHERE (id::text = $1 OR legacy_mongo_id = $1 OR booking_id = $1)
+         WHERE (id = public.try_uuid($1) OR legacy_mongo_id = $1 OR booking_id = $1)
            AND status IN ('pending', 'provider_searching')
            AND (provider_search_expires_at IS NULL OR provider_search_expires_at > NOW())
          RETURNING *`,
@@ -177,8 +280,8 @@ export const assignProviderInternal = async (req: Request, res: Response): Promi
         const existing = await client.query(
           `SELECT b.*, p.id as provider_id_val, p.user_id as provider_user_id
            FROM booking.bookings b
-           LEFT JOIN provider.providers p ON (p.id::text = $2 OR p.user_id::text = $2)
-           WHERE (b.id::text = $1 OR b.legacy_mongo_id = $1 OR b.booking_id = $1)
+           LEFT JOIN provider.providers p ON (p.id = public.try_uuid($2) OR p.user_id = public.try_uuid($2))
+           WHERE (b.id = public.try_uuid($1) OR b.legacy_mongo_id = $1 OR b.booking_id = $1)
            LIMIT 1`,
           [req.params.id, req.body.provider_id]
         );
@@ -200,6 +303,26 @@ export const assignProviderInternal = async (req: Request, res: Response): Promi
       }
 
       const assignedBooking = mapBookingRow(bRes.rows[0]);
+
+      // ── The authoritative quota gate ─────────────────────────────────────
+      //
+      // The count runs in the SAME transaction, AFTER the UPDATE and while
+      // the quota advisory lock is held. The assignment being made is
+      // excluded from the count, so the decision is
+      // `quota_used_today + 1 > limit` → reject.
+      //
+      // When the gate rejects, the transaction ROLLS BACK: the UPDATE is
+      // undone, the booking stays `pending` / `provider_searching`, and NO
+      // ledger row is written — the partner is not charged for an assignment
+      // that never committed (D19).
+      if (identity && dailyLimit > 0) {
+        await assertWithinDailyLimit(client, {
+          providerDocId: identity.providerId,
+          providerUserId: identity.userId,
+          excludeBookingId: assignedBooking.id,
+          limit: dailyLimit,
+        });
+      }
 
       // Outbox event
       const eventId = `provider.assigned:${assignedBooking.id}:${req.body.provider_id}`;
@@ -229,10 +352,63 @@ export const assignProviderInternal = async (req: Request, res: Response): Promi
         ]
       );
 
+      // Assignment history: complete audit trail for the partner-accept /
+      // auto-dispatch flow (the admin path writes its own rows). Fresh assign
+      // has no previous provider, so from_provider_id is NULL.
+      //
+      // The write is NOT error-swallowed any more: in PostgreSQL an error
+      // inside an open transaction aborts it, so the old `.catch()` never
+      // protected the assignment — it only hid the failure while the COMMIT
+      // silently became a ROLLBACK. The daily quota counts this ledger, so a
+      // missing row would mean a counted assignment without a ledger row.
+      const source: AssignmentSource =
+        req.body.source === 'auto_dispatch' ? 'auto_dispatch' : 'partner_accept';
+      if (identity) {
+        await recordAssignmentHistory(client, {
+          bookingId: assignedBooking.id,
+          fromProviderId: null,
+          toProviderId: identity.providerId,
+          source
+        });
+      } else {
+        console.warn(
+          '[ASSIGNMENT HISTORY] Could not resolve the provider identity for booking ' +
+            `${assignedBooking.id} — no assignment_history row was written.`
+        );
+      }
+
       return assignedBooking;
     });
 
     if (req.body.provider_id) {
+      // ── Slot reservation ────────────────────────────────────────────────
+      // The partner is committing this slot to the booking, so reserve it
+      // before any side effect runs. A partner already holding that slot for
+      // another booking gets the offer back instead of being double-booked.
+      const holdOutcome = await SlotHoldService.acquireForBooking(result.id);
+      if (!holdOutcome.ok && holdOutcome.reason === 'SLOT_CONFLICT') {
+        await db.query(
+          `UPDATE booking.bookings
+           SET status = 'provider_searching',
+               provider_id = NULL,
+               accepted_at = NULL,
+               version = version + 1,
+               updated_at = NOW()
+           WHERE id = $1 AND status = 'accepted'`,
+          [result.id]
+        ).catch(() => {});
+        clearBookingCache(result.id).catch(() => {});
+        expireJobRequestsForBookings([String(result.id)]).catch(() => {});
+        await logBookingActivity(result.id, 'slot_hold_conflict_rollback', 'system', undefined, {
+          provider_id: String(req.body.provider_id)
+        });
+        res.status(409).json({
+          code: 'SLOT_CONFLICT',
+          message: 'This partner is already committed for that time slot. The request was returned to dispatch.'
+        });
+        return;
+      }
+
       updateProviderStatusInternal(req.body.provider_id.toString(), true, 'busy');
       cacheAcceptedBooking(
         result.id,
@@ -240,6 +416,10 @@ export const assignProviderInternal = async (req: Request, res: Response): Promi
         result.scheduled_at || new Date(),
         18
       ).catch(() => {});
+
+      // Number masking: open the customer<->provider call session (idempotent,
+      // best-effort — the scheduler reconciles terminal bookings)
+      onBookingProviderAssigned(result.id);
 
       sendNotification(
         result.user_id,
@@ -254,6 +434,24 @@ export const assignProviderInternal = async (req: Request, res: Response): Promi
   } catch (error: any) {
     if (error.message === 'BOOKING_ASSIGNMENT_CONFLICT') {
       res.status(409).json({ message: 'Job already assigned or unavailable' });
+      return;
+    }
+    if (error.code === 'PROVIDER_DISPATCH_PAUSED') {
+      res.status(403).json({
+        code: 'PROVIDER_DISPATCH_PAUSED',
+        message: 'This partner\'s dispatch is paused by an admin, so the offer cannot be accepted.',
+      });
+      return;
+    }
+    if (error.code === 'DAILY_LIMIT_REACHED') {
+      // The transaction rolled back: the booking row, `accepted_at` and the
+      // assignment ledger are all unchanged.
+      res.status(409).json({
+        code: 'DAILY_LIMIT_REACHED',
+        message: 'This partner has reached their daily booking limit.',
+        limit: error.limit,
+        used: error.used,
+      });
       return;
     }
     res.status(500).json({ message: error.message });
@@ -283,8 +481,8 @@ export const unassignProviderInternal = async (req: Request, res: Response): Pro
            navigation_url = NULL,
            version = version + 1,
            updated_at = NOW()
-       WHERE (id::text = $1 OR legacy_mongo_id = $1 OR booking_id = $1)
-         AND (provider_id::text = $2 OR provider_id = (SELECT id FROM auth.users WHERE id::text = $2 OR legacy_mongo_id = $2 LIMIT 1))
+       WHERE (id = public.try_uuid($1) OR legacy_mongo_id = $1 OR booking_id = $1)
+         AND (provider_id = public.try_uuid($2) OR provider_id = (SELECT id FROM auth.users WHERE id = public.try_uuid($2) OR legacy_mongo_id = $2 LIMIT 1))
          AND status = 'accepted'
        RETURNING *`,
       [req.params.id, String(provider_id)]
@@ -299,6 +497,12 @@ export const unassignProviderInternal = async (req: Request, res: Response): Pro
 
     const booking = mapBookingRow(resUpdate.rows[0]);
     await clearBookingCache(booking.id).catch(() => {});
+    // The partner gave the slot back — release the reservation with it.
+    await SlotHoldService.releaseForBooking(booking.id, 'unassigned').catch((err: any) =>
+      console.error('[SLOT HOLD] release on unassign failed:', err.message)
+    );
+    // Number masking: the old provider's session must die with the assignment
+    onBookingProviderUnassigned(booking.id);
     await logBookingActivity(
       booking.id,
       'provider_unassigned_compensation',
@@ -368,6 +572,9 @@ export const cancelBooking = async (req: AuthRequest, res: Response): Promise<vo
     const bUserId = updated.user_id;
     const bProvId = updated.provider_id;
 
+    // Number masking: cancel any live call session immediately
+    onBookingCancelled(updated.id);
+
     sendNotification(
       bUserId,
       'Booking Cancelled',
@@ -388,6 +595,22 @@ export const cancelBooking = async (req: AuthRequest, res: Response): Promise<vo
 
     // Release coupon redemption
     await CouponRedemptionRepository.deleteByBookingId(updated.id).catch(() => {});
+
+    // Give the partner's reserved slot back to the pool.
+    await SlotHoldService.releaseForBooking(updated.id, `cancelled:${reason || 'customer'}`).catch((err: any) =>
+      console.error('[SLOT HOLD] release on cancel failed:', err.message)
+    );
+
+    // Amendment deltas: waive unpaid ones immediately so no collection or
+    // payout job can pick them up after the cancel; paid ones are refunded
+    // through the refund evaluation below (per-delta refund rows).
+    await BookingAmendmentRepository.waiveOpenDeltas(String(updated.id), 'booking_cancelled').catch(() => {});
+
+    // Refund evaluation for captured bookings (idempotent at refund-service).
+    if (['paid', 'completed'].includes(updated.payment_status)) {
+      triggerRefundEvaluationInternal(String(updated.id), 'CUSTOMER_CANCELLATION')
+        .catch(err => console.error('[CANCELLATION] Refund evaluation failed:', err?.message));
+    }
 
     // Auto-release provider if assigned
     if (updated.provider_id) {
@@ -437,7 +660,7 @@ export const getActiveBookingByProvider = async (req: Request, res: Response): P
     const db = getDb();
     const resActive = await db.query(
       `SELECT * FROM booking.bookings
-       WHERE (provider_id::text = $1 OR provider_id = (SELECT id FROM auth.users WHERE id::text = $1 OR legacy_mongo_id = $1 LIMIT 1))
+       WHERE (provider_id = public.try_uuid($1) OR provider_id = (SELECT id FROM auth.users WHERE id = public.try_uuid($1) OR legacy_mongo_id = $1 LIMIT 1))
          AND status IN ('accepted', 'on_the_way', 'arrived', 'waiting_start_otp', 'in_progress', 'waiting_end_otp', 'service_completed')
          AND deleted_at IS NULL
        LIMIT 1`,
@@ -459,15 +682,34 @@ export const getActiveBookingByProvider = async (req: Request, res: Response): P
 // @access  Internal
 export const updatePaymentStatusInternal = async (req: Request, res: Response): Promise<void> => {
   try {
-    const { booking_id, order_id, payment_id, payment_status } = req.body;
+    const { booking_id, order_id, payment_id, payment_status, payment_method } = req.body;
     const db = getDb();
     const TERMINAL_PAYMENT_STATES = ['paid', 'completed'];
+
+    // The settlement engine keys off booking.payment_method, so an unrecognised
+    // method must be rejected here rather than silently becoming 'online' later.
+    let resolvedMethod: string | null = null;
+    if (payment_method != null) {
+      const raw = String(payment_method).trim().toLowerCase();
+      const allowed: Record<string, string> = {
+        online: 'online',
+        prepaid: 'online',
+        cod: 'cod',
+        cash: 'cod',
+        provider_upi: 'provider_upi',
+      };
+      resolvedMethod = allowed[raw] || null;
+      if (!resolvedMethod) {
+        res.status(400).json({ message: `UNSUPPORTED_PAYMENT_METHOD: '${raw}'` });
+        return;
+      }
+    }
 
     if (order_id) {
       await db.query(
         `UPDATE booking.orders
          SET status = $1, updated_at = NOW()
-         WHERE id::text = $2 OR legacy_mongo_id = $2`,
+         WHERE id = public.try_uuid($2) OR legacy_mongo_id = $2`,
         [payment_status === 'paid' ? 'completed' : payment_status, order_id]
       );
       await db.query(
@@ -475,11 +717,12 @@ export const updatePaymentStatusInternal = async (req: Request, res: Response): 
          SET payment_status = $1,
              payment_id = COALESCE($2::uuid, payment_id),
              payment_link_status = 'linked',
+             payment_method = COALESCE($4, payment_method),
              version = version + 1,
              updated_at = NOW()
-         WHERE (order_id::text = $3 OR order_id = (SELECT id FROM booking.orders WHERE id::text = $3 OR legacy_mongo_id = $3 LIMIT 1))
+         WHERE (order_id = public.try_uuid($3) OR order_id = (SELECT id FROM booking.orders WHERE id = public.try_uuid($3) OR legacy_mongo_id = $3 LIMIT 1))
            AND payment_status NOT IN ('paid', 'completed')`,
-        [payment_status, payment_id || null, order_id]
+        [payment_status, payment_id || null, order_id, resolvedMethod]
       );
     } else if (booking_id) {
       await db.query(
@@ -487,12 +730,51 @@ export const updatePaymentStatusInternal = async (req: Request, res: Response): 
          SET payment_status = $1,
              payment_id = COALESCE($2::uuid, payment_id),
              payment_link_status = 'linked',
+             payment_method = COALESCE($4, payment_method),
              version = version + 1,
              updated_at = NOW()
-         WHERE (id::text = $3 OR legacy_mongo_id = $3 OR booking_id = $3)
+         WHERE (id = public.try_uuid($3) OR legacy_mongo_id = $3 OR booking_id = $3)
            AND payment_status NOT IN ('paid', 'completed')`,
-        [payment_status, payment_id || null, booking_id]
+        [payment_status, payment_id || null, booking_id, resolvedMethod]
       );
+    }
+
+    // Money is in: the reservation becomes a booked slot (Diagram step
+    // "Confirm booking + outbox event" → "Finalize held slot").
+    if (TERMINAL_PAYMENT_STATES.includes(String(payment_status))) {
+      let holdBookingId: string | null = booking_id ? String(booking_id) : null;
+      if (!holdBookingId && order_id) {
+        const ordRes = await db.query(
+          `SELECT id FROM booking.bookings WHERE order_id = public.try_uuid($1) LIMIT 1`,
+          [String(order_id)]
+        );
+        holdBookingId = ordRes.rows[0]?.id || null;
+      }
+
+      if (holdBookingId) {
+        try {
+          const booked = await SlotHoldService.finalizeForBooking(holdBookingId);
+          if (!booked) {
+            // The hold had already lapsed. Money arrived late, so re-reserve
+            // and immediately book the slot rather than leaving the booking
+            // without a reservation.
+            const reacquired = await SlotHoldService.acquireForBooking(holdBookingId);
+            if (reacquired.ok) {
+              await SlotHoldService.finalizeForBooking(holdBookingId);
+            } else {
+              console.warn(`[SLOT HOLD] late payment could not re-book slot for ${holdBookingId}:`, reacquired.reason);
+              await sendAdminNotification(
+                'Slot Conflict After Payment',
+                `Payment cleared for booking ${holdBookingId} but the slot could no longer be reserved. Please resolve manually.`,
+                'payment_alert',
+                { booking_id: holdBookingId }
+              ).catch(() => {});
+            }
+          }
+        } catch (err: any) {
+          console.error('[SLOT HOLD] finalize on payment failed:', err.message);
+        }
+      }
     }
 
     res.status(200).json({ success: true, message: 'Payment status updated' });

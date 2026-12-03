@@ -16,7 +16,8 @@ export const getCouponUsages = async (req: Request, res: Response): Promise<void
     const usages = await CouponUsageRepository.getCouponUsages(String(couponId), page, limit);
     res.json(usages);
   } catch (error: any) {
-    res.status(500).json({ message: error.message });
+    console.error('[COUPON_SERVICE] request failed:', error);
+    res.status(500).json({ message: 'Internal Server Error' });
   }
 };
 
@@ -28,7 +29,8 @@ export const getCouponUsageStats = async (req: Request, res: Response): Promise<
     const stats = await CouponUsageRepository.getCouponUsageStats();
     res.json(stats);
   } catch (error: any) {
-    res.status(500).json({ message: error.message });
+    console.error('[COUPON_SERVICE] request failed:', error);
+    res.status(500).json({ message: 'Internal Server Error' });
   }
 };
 
@@ -45,7 +47,8 @@ export const getCouponDailyUsage = async (req: Request, res: Response): Promise<
     const dailyUsage = await CouponUsageRepository.getCouponDailyUsage(String(couponId));
     res.json(dailyUsage);
   } catch (error: any) {
-    res.status(500).json({ message: error.message });
+    console.error('[COUPON_SERVICE] request failed:', error);
+    res.status(500).json({ message: 'Internal Server Error' });
   }
 };
 
@@ -62,6 +65,7 @@ export const deleteCouponUsages = async (req: Request, res: Response): Promise<v
     await CouponUsageRepository.deleteCouponUsages(String(couponId));
     res.json({ message: 'Coupon usages deleted' });
   } catch (error: any) {
-    res.status(500).json({ message: error.message });
+    console.error('[COUPON_SERVICE] request failed:', error);
+    res.status(500).json({ message: 'Internal Server Error' });
   }
 };

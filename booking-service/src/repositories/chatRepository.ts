@@ -97,10 +97,10 @@ export class ChatRepository {
        LEFT JOIN booking.bookings b ON b.id = c.booking_id
        LEFT JOIN auth.users cu ON cu.id = b.user_id
        LEFT JOIN auth.users pr ON pr.id = b.provider_id
-       WHERE c.id::text = $1
+       WHERE c.id = public.try_uuid($1)
           OR c.legacy_mongo_id = $1
           OR b.booking_id = $1
-          OR b.id::text = $1
+          OR b.id = public.try_uuid($1)
        LIMIT 1`,
       [identifier]
     );
@@ -135,6 +135,66 @@ export class ChatRepository {
     };
   }
 
+  /**
+   * Whether this user may read or post in the conversation: the customer or
+   * the currently assigned professional of the booking it hangs off. A
+   * conversation with no booking falls back to its participant rows.
+   */
+  static async isParticipant(conversationId: string, rawUserId: string): Promise<boolean> {
+    if (!conversationId || !rawUserId) return false;
+    const res = await this.pool.query(
+      `WITH me AS (
+         SELECT id FROM auth.users WHERE id = public.try_uuid($2) OR legacy_mongo_id = $2 LIMIT 1
+       )
+       SELECT 1
+         FROM booking.conversations c
+         LEFT JOIN booking.bookings b ON b.id = c.booking_id
+        WHERE c.id = public.try_uuid($1)
+          AND (
+            (b.id IS NOT NULL AND (b.user_id = (SELECT id FROM me) OR b.provider_id = (SELECT id FROM me)))
+            OR (b.id IS NULL AND EXISTS (
+              SELECT 1 FROM booking.conversation_participants cp
+               WHERE cp.conversation_id = c.id
+                 AND cp.user_id = (SELECT id FROM me)
+                 AND cp.left_at IS NULL
+            ))
+          )
+        LIMIT 1`,
+      [conversationId, rawUserId]
+    );
+    return (res.rowCount ?? 0) > 0;
+  }
+
+  /**
+   * The booking a first message may open a thread against, but only when the
+   * caller is its customer or its assigned professional. Null otherwise.
+   */
+  static async findBookingForParty(
+    bookingRef: string,
+    rawUserId: string
+  ): Promise<{ id: string; user_id: string; provider_id: string | null } | null> {
+    if (!bookingRef || !rawUserId) return null;
+    const res = await this.pool.query(
+      `WITH me AS (
+         SELECT id FROM auth.users WHERE id = public.try_uuid($2) OR legacy_mongo_id = $2 LIMIT 1
+       )
+       SELECT b.id, b.user_id, b.provider_id
+         FROM booking.bookings b
+        WHERE (b.id = public.try_uuid($1) OR b.legacy_mongo_id = $1 OR b.booking_id = $1)
+          AND b.deleted_at IS NULL
+          AND (b.user_id = (SELECT id FROM me) OR b.provider_id = (SELECT id FROM me))
+        LIMIT 1`,
+      [bookingRef, rawUserId]
+    );
+    const row = res.rows[0];
+    if (!row) return null;
+    return {
+      id: String(row.id),
+      user_id: String(row.user_id),
+      provider_id: row.provider_id ? String(row.provider_id) : null,
+    };
+  }
+
   static async findOrCreateConversation(
     bookingId?: string,
     customerId?: string,
@@ -149,7 +209,7 @@ export class ChatRepository {
       `INSERT INTO booking.conversations (
          booking_id, status
        ) VALUES (
-         (SELECT id FROM booking.bookings WHERE id::text = $1 OR legacy_mongo_id = $1 OR booking_id = $1 LIMIT 1),
+         (SELECT id FROM booking.bookings WHERE id = public.try_uuid($1::text) OR legacy_mongo_id = $1 OR booking_id = $1 LIMIT 1),
          'active'
        ) RETURNING id`,
       [bookingId || null]
@@ -161,7 +221,7 @@ export class ChatRepository {
         `INSERT INTO booking.conversation_participants (conversation_id, user_id, participant_type)
          VALUES (
            $1,
-           (SELECT id FROM auth.users WHERE id::text = $2 OR legacy_mongo_id = $2 LIMIT 1),
+           (SELECT id FROM auth.users WHERE id = public.try_uuid($2) OR legacy_mongo_id = $2 LIMIT 1),
            'customer'
          ) ON CONFLICT DO NOTHING`,
         [convId, customerId]
@@ -173,7 +233,7 @@ export class ChatRepository {
         `INSERT INTO booking.conversation_participants (conversation_id, user_id, participant_type)
          VALUES (
            $1,
-           (SELECT id FROM auth.users WHERE id::text = $2 OR legacy_mongo_id = $2 LIMIT 1),
+           (SELECT id FROM auth.users WHERE id = public.try_uuid($2) OR legacy_mongo_id = $2 LIMIT 1),
            'provider'
          ) ON CONFLICT DO NOTHING`,
         [convId, providerId]
@@ -205,7 +265,7 @@ export class ChatRepository {
        ) VALUES (
          $1,
          COALESCE(
-           (SELECT id FROM auth.users WHERE id::text = $2 OR legacy_mongo_id = $2 LIMIT 1),
+           (SELECT id FROM auth.users WHERE id = public.try_uuid($2) OR legacy_mongo_id = $2 LIMIT 1),
            '00000000-0000-0000-0000-000000000000'::uuid
          ),
          $3,
@@ -266,7 +326,9 @@ export class ChatRepository {
        LEFT JOIN booking.bookings b ON b.id = c.booking_id
        LEFT JOIN auth.users cu ON cu.id = b.user_id
        LEFT JOIN auth.users pr ON pr.id = b.provider_id
-       WHERE cp.user_id::text = $1 OR cp.user_id = (SELECT id FROM auth.users WHERE legacy_mongo_id = $1 LIMIT 1)
+       WHERE (cp.user_id = public.try_uuid($1) OR cp.user_id = (SELECT id FROM auth.users WHERE legacy_mongo_id = $1 LIMIT 1))
+         AND cp.left_at IS NULL
+         AND (b.id IS NULL OR b.user_id = cp.user_id OR b.provider_id = cp.user_id)
        ORDER BY c.updated_at DESC`,
       [userId]
     );
@@ -388,14 +450,14 @@ export class ChatRepository {
 
   static async updateStatus(conversationId: string, status: string): Promise<void> {
     await this.pool.query(
-      `UPDATE booking.conversations SET status = $1, updated_at = NOW() WHERE id::text = $2 OR legacy_mongo_id = $2`,
+      `UPDATE booking.conversations SET status = $1, updated_at = NOW() WHERE id = public.try_uuid($2) OR legacy_mongo_id = $2`,
       [status, conversationId]
     );
   }
 
   static async deleteMessage(messageId: string): Promise<void> {
     await this.pool.query(
-      `UPDATE booking.chat_messages SET message = '[Message deleted by Admin Moderation]' WHERE id::text = $1 OR legacy_mongo_id = $1`,
+      `UPDATE booking.chat_messages SET message = '[Message deleted by Admin Moderation]' WHERE id = public.try_uuid($1) OR legacy_mongo_id = $1`,
       [messageId]
     );
   }

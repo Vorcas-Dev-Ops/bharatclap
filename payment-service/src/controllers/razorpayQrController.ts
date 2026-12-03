@@ -1,12 +1,38 @@
 import { Request, Response } from 'express';
 import crypto from 'crypto';
-import { Money } from '@bharatclap/shared';
+import { Money, resolveWebhookSecret, describeWebhookSecretFailure } from '@bharatclap/shared';
 import razorpay from '../config/razorpay';
 import { RazorpayQrRepository } from '../repositories/razorpayQrRepository';
-import { PaymentRepository } from '../repositories/paymentRepository';
+import { PaymentRepository, PaymentStateError } from '../repositories/paymentRepository';
 import { AuthRequest } from '../middleware/authMiddleware';
 import { getBookingsBatch, sendNotification } from '../utils/internalApi';
 import axios from 'axios';
+import {
+  CaptureVerificationError,
+  fetchGatewayCapture,
+} from '../services/capturedPaymentVerification';
+
+const bookingCustomerId = (booking: any): string | null => {
+  const value = booking?.user_id?._id || booking?.user_id || booking?.customer_id;
+  return value == null || String(value).trim().length === 0 ? null : String(value);
+};
+
+const resolveQrCustomerId = async (qrRecord: any): Promise<string> => {
+  const bookings = await getBookingsBatch([String(qrRecord.booking_id)]);
+  const customerId = bookingCustomerId(bookings?.[0]);
+  if (!customerId) {
+    throw new PaymentStateError('QR payment customer could not be resolved');
+  }
+  const notedCustomer = qrRecord?.notes?.customer_id;
+  if (
+    notedCustomer != null &&
+    String(notedCustomer).trim().length > 0 &&
+    String(notedCustomer) !== customerId
+  ) {
+    throw new PaymentStateError('QR payment customer does not match the booking owner');
+  }
+  return customerId;
+};
 
 // 1. Create Server-Authoritative Dynamic Amount-Specific Razorpay UPI QR
 export const createRazorpayBookingQr = async (req: AuthRequest, res: Response): Promise<void> => {
@@ -33,16 +59,20 @@ export const createRazorpayBookingQr = async (req: AuthRequest, res: Response): 
       return;
     }
 
-    // Verify customer owns booking
-    const bookingUserId = targetBooking.user_id?._id || targetBooking.user_id || targetBooking.customer_id;
-    if (bookingUserId && String(bookingUserId) !== String(user_id)) {
+    // Verify customer owns booking. Missing ownership data fails closed.
+    const bookingUserId = bookingCustomerId(targetBooking);
+    if (!bookingUserId || bookingUserId !== String(user_id)) {
       res.status(403).json({ message: 'Forbidden: Not authorized for this booking' });
       return;
     }
 
-    // Verify booking is unpaid
-    if (targetBooking.payment_status === 'completed' || targetBooking.payment_status === 'paid' || targetBooking.status === 'completed') {
-      res.status(409).json({ message: 'Booking has already been paid' });
+    const canonicalBookingId = String(targetBooking.id || targetBooking._id || booking_id);
+
+    // Service completion is not payment proof. Only a captured payment row
+    // can block another checkout attempt.
+    const existingPaid = await PaymentRepository.findExistingPaid(canonicalBookingId);
+    if (existingPaid) {
+      res.status(409).json({ message: 'A captured payment already exists for this booking' });
       return;
     }
 
@@ -57,7 +87,7 @@ export const createRazorpayBookingQr = async (req: AuthRequest, res: Response): 
     const amountPaise = Money.toPaise(payableMoney);
 
     // Check existing active PENDING QR for this booking
-    const existingActiveQr = await RazorpayQrRepository.findActiveByBookingId(booking_id);
+    const existingActiveQr = await RazorpayQrRepository.findActiveByBookingId(canonicalBookingId);
 
     if (existingActiveQr) {
       if (new Date() > new Date(existingActiveQr.expires_at)) {
@@ -110,7 +140,7 @@ export const createRazorpayBookingQr = async (req: AuthRequest, res: Response): 
       close_by: closeByEpochSeconds,
       description: `Payment for BharatClap Booking #${bookingCode}`,
       notes: {
-        booking_id: String(booking_id),
+        booking_id: canonicalBookingId,
         customer_id: String(user_id),
       },
     } as any);
@@ -120,7 +150,7 @@ export const createRazorpayBookingQr = async (req: AuthRequest, res: Response): 
 
     const qrRecord = await RazorpayQrRepository.createQr({
       providerId: targetBooking.provider_id || String(user_id),
-      bookingId: booking_id,
+      bookingId: canonicalBookingId,
       razorpayQrId,
       amountPaise,
       currency: 'INR',
@@ -135,7 +165,7 @@ export const createRazorpayBookingQr = async (req: AuthRequest, res: Response): 
         },
       ],
       notes: {
-        booking_id: String(booking_id),
+        booking_id: canonicalBookingId,
         customer_id: String(user_id),
       },
     });
@@ -162,11 +192,27 @@ export const createRazorpayBookingQr = async (req: AuthRequest, res: Response): 
 };
 
 // 2. Poll Razorpay QR Payment Status (UX Polling Endpoint)
-export const getRazorpayQrStatus = async (req: Request, res: Response): Promise<void> => {
+export const getRazorpayQrStatus = async (req: AuthRequest, res: Response): Promise<void> => {
   try {
     const bookingId = req.params.bookingId as string;
+    const userId = req.user?._id;
+    if (!userId) {
+      res.status(401).json({ message: 'Not authorized' });
+      return;
+    }
 
-    const qrRecord = await RazorpayQrRepository.findActiveByBookingId(bookingId);
+    const bookings = await getBookingsBatch([bookingId]);
+    const targetBooking = bookings?.[0];
+    const bookingUserId = bookingCustomerId(targetBooking);
+    if (!targetBooking || !bookingUserId || bookingUserId !== String(userId)) {
+      res.status(403).json({ message: 'Forbidden: Not authorized for this booking' });
+      return;
+    }
+    const canonicalBookingId = String(targetBooking.id || targetBooking._id || bookingId);
+
+    // Terminal states must remain readable so the client can stop polling and
+    // show PAID / EXPIRED / MISMATCH instead of a misleading empty 404.
+    const qrRecord = await RazorpayQrRepository.findLatestByBookingId(canonicalBookingId);
     if (!qrRecord) {
       res.status(404).json({ message: 'No payment QR found for this booking' });
       return;
@@ -191,7 +237,10 @@ export const getRazorpayQrStatus = async (req: Request, res: Response): Promise<
       status: qrRecord.status,
       amount_paise: qrRecord.amount_paise,
       display_amount_rupees: (qrRecord.amount_paise / 100).toFixed(2),
+      currency: qrRecord.currency,
       razorpay_qr_id: qrRecord.razorpay_qr_id,
+      qr_payload: qrRecord.qr_payload,
+      expires_at: qrRecord.expires_at,
     });
   } catch (error: any) {
     res.status(500).json({ message: 'Failed fetching QR status', error: error?.message });
@@ -201,19 +250,23 @@ export const getRazorpayQrStatus = async (req: Request, res: Response): Promise<
 // 3. Authoritative Razorpay Webhook Handler (qr_code.credited)
 export const handleRazorpayQrWebhook = async (req: Request, res: Response): Promise<void> => {
   try {
-    const webhookSecret = process.env.RAZORPAY_WEBHOOK_SECRET || process.env.RAZORPAY_KEY_SECRET;
+    // One shared resolver: a missing secret and a '<...>' placeholder both fail
+    // closed. A committed placeholder would let anybody forge a QR webhook.
+    const secret = resolveWebhookSecret(process.env, ['RAZORPAY_WEBHOOK_SECRET']);
     const signature = req.headers['x-razorpay-signature'] as string;
-    const eventIdHeader = (req.headers['x-razorpay-event-id'] as string) || req.body?.event_id || req.body?.payload?.payment?.entity?.id;
+    const eventIdHeader = (req.headers['x-razorpay-event-id'] as string) || req.body?.event_id;
 
-    if (!webhookSecret) {
-      console.error('[WEBHOOK SECURITY] RAZORPAY_WEBHOOK_SECRET is not configured on server');
+    if (!secret.ok) {
+      console.error(
+        `[WEBHOOK SECURITY] ${describeWebhookSecretFailure(secret)} - the QR webhook refuses to run`
+      );
       res.status(500).json({ message: 'Webhook misconfigured' });
       return;
     }
+    const webhookSecret = secret.secret as string;
 
-    if (!signature) {
-      console.warn('[WEBHOOK SECURITY] Webhook received without signature header');
-      res.status(400).json({ message: 'Missing webhook signature' });
+    if (!signature || !eventIdHeader) {
+      res.status(400).json({ message: 'Missing webhook signature or event ID' });
       return;
     }
 
@@ -231,127 +284,175 @@ export const handleRazorpayQrWebhook = async (req: Request, res: Response): Prom
 
     if (sigBuf.length !== expectedBuf.length || !crypto.timingSafeEqual(sigBuf, expectedBuf)) {
       console.warn('[WEBHOOK SECURITY] Signature verification failed on Razorpay QR webhook');
-      if (eventIdHeader) {
-        await PaymentRepository.upsertWebhookLog({
-          eventId: eventIdHeader,
-          eventType: req.body?.event || 'unknown',
-          signatureValid: false,
-          payload: req.body,
-        }).catch(() => {});
-      }
+      await PaymentRepository.upsertWebhookLog({
+        eventId: eventIdHeader,
+        eventType: req.body?.event || 'unknown',
+        signatureValid: false,
+        payload: req.body,
+      }).catch(() => {});
 
       res.status(400).json({ message: 'Invalid webhook signature' });
       return;
     }
 
     // 2. Webhook Event ID Idempotency Check
-    if (eventIdHeader) {
-      const { isDuplicate } = await PaymentRepository.upsertWebhookLog({
-        eventId: eventIdHeader,
-        eventType: req.body?.event || 'qr_event',
-        signatureValid: true,
-        payload: req.body,
-      });
-
-      if (isDuplicate) {
-        console.log(`[WEBHOOK IDEMPOTENCY] Event ${eventIdHeader} already processed. Returning 200 OK.`);
-        res.status(200).json({ success: true, message: 'Event already processed' });
-        return;
-      }
+    const { isDuplicate } = await PaymentRepository.upsertWebhookLog({
+      eventId: eventIdHeader,
+      eventType: req.body?.event || 'qr_event',
+      signatureValid: true,
+      payload: req.body,
+    });
+    if (isDuplicate) {
+      res.status(200).json({ success: true, message: 'Event already processed' });
+      return;
     }
 
     const event = req.body.event;
     const qrEntity = req.body.payload?.qr_code?.entity;
     const paymentEntity = req.body.payload?.payment?.entity;
 
-    // Process qr_code.credited or payment.captured
-    if (event === 'qr_code.credited' || event === 'payment.captured' || event === 'payment_link.paid') {
-      const razorpayQrId = qrEntity?.id || paymentEntity?.notes?.razorpay_qr_id;
-      const razorpayPaymentId = paymentEntity?.id || `pay_${Date.now()}`;
-      const creditedAmountPaise = parseInt(String(paymentEntity?.amount || qrEntity?.payment_amount || 0), 10);
+    if (event !== 'qr_code.credited' && event !== 'payment.captured') {
+      await PaymentRepository.updateWebhookResult(eventIdHeader, 'ignored_event');
+      res.status(200).json({ success: true, message: 'Event ignored' });
+      return;
+    }
 
-      // 3. QR ID Pinning: Key lookup by razorpay_qr_id
-      let qrRecord = razorpayQrId ? await RazorpayQrRepository.findByRazorpayQrId(razorpayQrId) : null;
+    const submittedPaymentId = paymentEntity?.id || qrEntity?.payment_id;
+    if (!submittedPaymentId) {
+      await PaymentRepository.moveToDlq(eventIdHeader, 'MISSING_PAYMENT_ID', req.body);
+      await PaymentRepository.updateWebhookResult(eventIdHeader, 'dlq_missing_payment_id');
+      res.status(400).json({ message: 'A real Razorpay payment ID is required' });
+      return;
+    }
 
-      if (!qrRecord && paymentEntity?.notes?.booking_id) {
-        qrRecord = await RazorpayQrRepository.findActiveByBookingId(paymentEntity.notes.booking_id);
-      }
+    // Reconcile the signed event with the gateway before any local capture.
+    const capture = await fetchGatewayCapture({ paymentId: String(submittedPaymentId) }, razorpay);
+    const razorpayPaymentId = capture.payment.id;
+    const paymentNotes = capture.payment.notes || {};
+    const razorpayQrId = qrEntity?.id || paymentNotes.razorpay_qr_id;
 
-      if (!qrRecord) {
-        console.warn('[WEBHOOK WARNING] No matching RazorpayPaymentQr record found for QR ID:', razorpayQrId);
-        res.status(200).json({ message: 'Webhook received but no matching pending QR record found' });
-        return;
-      }
+    let qrRecord = razorpayQrId
+      ? await RazorpayQrRepository.findByRazorpayQrId(String(razorpayQrId))
+      : null;
+    if (!qrRecord && paymentNotes.booking_id) {
+      qrRecord = await RazorpayQrRepository.findActiveByBookingId(String(paymentNotes.booking_id));
+    }
+    if (!qrRecord) {
+      await PaymentRepository.moveToDlq(eventIdHeader, 'UNRECOGNIZED_QR', req.body);
+      await PaymentRepository.updateWebhookResult(eventIdHeader, 'dlq_unrecognized_qr');
+      res.status(200).json({ success: false, message: 'No matching server-created QR record' });
+      return;
+    }
+    if (razorpayQrId && String(razorpayQrId) !== qrRecord.razorpay_qr_id) {
+      res.status(409).json({ message: 'QR payment binding mismatch' });
+      return;
+    }
+    if (paymentNotes.booking_id && String(paymentNotes.booking_id) !== qrRecord.booking_id) {
+      res.status(409).json({ message: 'QR payment booking binding mismatch' });
+      return;
+    }
 
-      // 4. Amount Integrity & Reconciliation Check
-      if (creditedAmountPaise !== qrRecord.amount_paise) {
-        console.error('[SECURITY MISMATCH] Credited amount does not match expected QR amount_paise:', {
-          creditedAmountPaise,
-          expectedAmountPaise: qrRecord.amount_paise,
-          razorpayQrId,
-        });
-
-        await RazorpayQrRepository.updateQr(qrRecord.id, {
-          status: 'MISMATCH',
-          auditEntry: {
-            status: 'MISMATCH',
-            timestamp: new Date().toISOString(),
-            note: `Amount mismatch: Credited ${creditedAmountPaise} paise vs Expected ${qrRecord.amount_paise} paise`,
-          },
-        });
-
-        res.status(400).json({ message: 'Amount mismatch reconciliation failure' });
-        return;
-      }
-
-      // 5. Successful Payment Verification Transition
+    const creditedAmountPaise = Number(capture.payment.amount);
+    if (!Number.isSafeInteger(creditedAmountPaise) || creditedAmountPaise !== qrRecord.amount_paise) {
       await RazorpayQrRepository.updateQr(qrRecord.id, {
-        status: 'PAID',
+        status: 'MISMATCH',
         auditEntry: {
-          status: 'PAID',
+          status: 'MISMATCH',
           timestamp: new Date().toISOString(),
-          note: `Payment verified via webhook event ${event}`,
+          note: `Amount mismatch: Credited ${creditedAmountPaise} paise vs Expected ${qrRecord.amount_paise} paise`,
         },
       });
+      await PaymentRepository.updateWebhookResult(eventIdHeader, 'amount_mismatch');
+      res.status(400).json({ message: 'Amount mismatch reconciliation failure' });
+      return;
+    }
+    if (qrRecord.status === 'PAID' && qrRecord.payment_id && qrRecord.payment_id !== razorpayPaymentId) {
+      res.status(409).json({ message: 'QR is already bound to another payment' });
+      return;
+    }
 
-      // Upsert Payment entry in PostgreSQL
-      const payment = await PaymentRepository.upsertPaymentByRazorpayPaymentId({
-        razorpayPaymentId,
+    const customerId = await resolveQrCustomerId(qrRecord);
+    const amount = Money.fromPaise(creditedAmountPaise).toNumber();
+    const existingPayment = await PaymentRepository.findByRazorpayPaymentId(razorpayPaymentId);
+    if (existingPayment) {
+      const bindingMatches =
+        existingPayment.booking_id === qrRecord.booking_id &&
+        Money.toPaise(Money.from(existingPayment.amount)) === Money.toPaise(Money.from(amount)) &&
+        String(existingPayment.currency || 'INR').toUpperCase() === 'INR' &&
+        (!capture.payment.order_id || !existingPayment.razorpay_order_id ||
+          existingPayment.razorpay_order_id === capture.payment.order_id);
+      if (!bindingMatches) {
+        res.status(409).json({ message: 'Razorpay payment is already bound to another booking or amount' });
+        return;
+      }
+    }
+
+    // Legacy QR rows could credit the provider user. Repair only within the
+    // same server-pinned booking; cross-booking reassignment is forbidden.
+    const ownedPayment = existingPayment && existingPayment.user_id !== customerId
+      ? await PaymentRepository.reassignQrPaymentCustomer(existingPayment.id, customerId, qrRecord.booking_id)
+      : existingPayment;
+    if (existingPayment && !ownedPayment) {
+      throw new Error('QR payment customer ownership could not be reconciled');
+    }
+
+    const payment = await PaymentRepository.upsertPaymentByRazorpayPaymentId({
+      razorpayPaymentId,
+      razorpayOrderId: capture.payment.order_id || undefined,
+      bookingId: qrRecord.booking_id,
+      userId: customerId,
+      amount,
+      currency: 'INR',
+      paymentMethod: 'online',
+      paymentStatus: 'Captured',
+      gatewayResponse: capture,
+      note: `Payment verified via webhook ${event}`,
+    });
+
+    await PaymentRepository.createOutboxEvent({
+      eventId: `payment.completed:${payment.id}`,
+      eventType: 'PaymentCompleted',
+      payload: {
+        paymentId: payment.id,
         bookingId: qrRecord.booking_id,
-        userId: qrRecord.provider_id,
-        amount: qrRecord.amount_paise / 100,
-        paymentMethod: 'online',
-        paymentStatus: 'Captured',
-        note: `Payment verified via webhook ${event}`,
+        userId: customerId,
+        amount,
+      },
+    });
+
+    const alreadyProcessed = qrRecord.status === 'PAID' && qrRecord.payment_id === razorpayPaymentId;
+    await RazorpayQrRepository.updateQr(qrRecord.id, {
+      status: 'PAID',
+      paymentId: razorpayPaymentId,
+      auditEntry: {
+        status: 'PAID',
+        timestamp: new Date().toISOString(),
+        note: `Payment verified via webhook event ${event}`,
+      },
+    });
+
+    try {
+      const BOOKING_URL = process.env.BOOKING_SERVICE_URL || 'http://127.0.0.1:5004';
+      await axios.post(`${BOOKING_URL}/api/bookings/internal/update-payment-status`, {
+        booking_id: qrRecord.booking_id,
+        payment_id: payment.id,
+        payment_status: 'completed',
+        payment_method: 'PROVIDER_UPI',
+        razorpay_qr_id: qrRecord.razorpay_qr_id,
+      }, {
+        headers: { 'x-internal-service-key': process.env.INTERNAL_SERVICE_KEY || '' },
+        timeout: 5000,
       });
+    } catch (syncErr: any) {
+      console.error('[BOOKING SYNC ERROR] Failed syncing booking payment status:', syncErr?.message);
+    }
 
-      // 6. Reliable Outbox Synchronization to Booking Service
-      try {
-        const BOOKING_URL = process.env.BOOKING_SERVICE_URL || 'http://127.0.0.1:5004';
-        await axios.post(`${BOOKING_URL}/api/bookings/internal/update-payment-status`, {
-          booking_id: qrRecord.booking_id,
-          payment_id: payment._id,
-          payment_status: 'completed',
-          payment_method: 'PROVIDER_UPI',
-          razorpay_qr_id: qrRecord.razorpay_qr_id,
-        }, {
-          headers: { 'x-internal-service-key': process.env.INTERNAL_SERVICE_KEY || '' },
-          timeout: 5000,
-        });
-        console.log(`[BOOKING SYNC] Successfully synced PAID status for booking ${qrRecord.booking_id}`);
-      } catch (syncErr: any) {
-        console.error('[BOOKING SYNC ERROR] Failed syncing booking payment status:', syncErr?.message);
-      }
-
-      if (eventIdHeader) {
-        await PaymentRepository.updateWebhookResult(eventIdHeader, 'success');
-      }
-
-      // Notify customer
+    await PaymentRepository.updateWebhookResult(eventIdHeader, 'success');
+    if (!alreadyProcessed) {
       sendNotification(
-        qrRecord.provider_id,
+        customerId,
         'Payment Successful',
-        `Your payment of ₹${(qrRecord.amount_paise / 100).toFixed(2)} for booking has been verified.`,
+        `Your payment of ${Money.fromPaise(creditedAmountPaise).toDisplay()} for booking has been verified.`,
         'payment_alert',
         { booking_id: qrRecord.booking_id }
       ).catch(() => {});
@@ -359,8 +460,16 @@ export const handleRazorpayQrWebhook = async (req: Request, res: Response): Prom
 
     res.status(200).json({ success: true, message: 'Webhook processed successfully' });
   } catch (error: any) {
+    if (error instanceof CaptureVerificationError) {
+      res.status(error.statusCode).json({ success: false, code: error.code, message: error.message });
+      return;
+    }
+    if (error instanceof PaymentStateError) {
+      res.status(409).json({ success: false, code: 'PAYMENT_BINDING_MISMATCH', message: error.message });
+      return;
+    }
     console.error('[WEBHOOK ERROR] Webhook handling error:', error);
-    res.status(500).json({ message: 'Webhook processing failed', error: error?.message });
+    res.status(500).json({ message: 'Webhook processing failed' });
   }
 };
 

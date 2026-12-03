@@ -1,5 +1,6 @@
 import { Request, Response } from 'express';
 import { SearchService } from '../services/search.service';
+import { sendInternalServerError } from '../utils/errorResponse';
 
 export class SearchController {
   static async globalSearch(req: Request, res: Response): Promise<void> {
@@ -15,13 +16,7 @@ export class SearchController {
         data
       });
     } catch (err: any) {
-      res.status(500).json({
-        success: false,
-        message: err?.message || 'Search failed',
-        errorCode: 'SEARCH_ERROR',
-        correlationId: (req as any).correlationId || `corr_${Date.now()}`,
-        timestamp: new Date().toISOString(),
-      });
+      sendInternalServerError(req, res, 'Search failed', err, 'SEARCH_ERROR');
     }
   }
 }

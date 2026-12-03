@@ -10,7 +10,15 @@ import axios from 'axios';
 import crypto from 'crypto';
 import jwt from 'jsonwebtoken';
 import { sendMsg91SmsOtp, sendMsg91EmailOtp, verifyMsg91Otp } from '../../utils/msg91';
+import { hashOtp } from '../../utils/otpHash';
+import { sendTransactionalEmail } from '../../utils/internalApi';
+
+// Re-exported so existing importers keep working; the single definition and its
+// fail-closed pepper now live in utils/otpHash (no insecure fallback).
+export { hashOtp };
+import { dispatchOtpDelivery, OtpDeliveryStatus } from '../../services/otpDeliveryService';
 import { issueSession, sessionResponse } from '../../services/sessionService';
+import { buildAccountState, resolveAccountState, AccountPortal } from '../../services/accountStateService';
 
 // Helper to dynamically get nodemailer transport using current environment variables
 const getTransporter = () => nodemailer.createTransport({
@@ -21,12 +29,7 @@ const getTransporter = () => nodemailer.createTransport({
   },
 });
 
-const OTP_PEPPER = process.env.OTP_PEPPER || 'bharatclap_secure_otp_pepper_2026';
 const ALLOWED_PURPOSES = ['LOGIN_REGISTRATION', 'PHONE_CHANGE', 'PASSWORD_RESET', 'ACCOUNT_DELETION'];
-
-export function hashOtp(otp: string, identifier: string): string {
-  return crypto.createHmac('sha256', OTP_PEPPER).update(`${identifier}:${otp}`).digest('hex');
-}
 
 import { normalizeIdentifier, normalizeCanonicalPhone } from '../../utils/phoneUtils';
 export { normalizeIdentifier, normalizeCanonicalPhone };
@@ -68,7 +71,12 @@ export const sendOtp = async (req: Request, res: Response): Promise<void> => {
     }
 
     if (mode === 'forgot-password' && !existingUser) {
-      res.status(404).json({ message: 'No account found with this identifier.' });
+      // Anti-enumeration: identical outcome whether or not the identifier is
+      // registered. A caller cannot use this endpoint to discover accounts.
+      res.status(200).json({
+        message: `If an account exists for this ${useEmail ? 'email' : 'phone number'}, a reset code has been sent.`,
+        delivery: 'skipped',
+      });
       return;
     }
 
@@ -103,13 +111,21 @@ export const sendOtp = async (req: Request, res: Response): Promise<void> => {
     const otpHash = hashOtp(otpCode, identifier);
     const expiresAt = new Date(Date.now() + 5 * 60 * 1000); // 5 minutes
 
-    await OtpRepository.createChallenge({
+    const challenge = await OtpRepository.createChallenge({
       identifier,
       purpose,
       otpHash,
       role: role || 'customer',
       expiresAt,
+      correlationId: String((req as any).correlationId || req.headers['x-correlation-id'] || crypto.randomUUID()),
     });
+
+    // The challenge is persisted before any provider is contacted, so a slow
+    // external gateway can never cost the user their request. What it can no
+    // longer do is disappear: dispatchOtpDelivery observes the send for a bounded
+    // window, retries once when the failure looks transient, and writes the real
+    // outcome (status, MSG91 request_id, error code) onto the challenge row.
+    let delivery: OtpDeliveryStatus;
 
     if (useEmail) {
       const mailOptions = {
@@ -130,44 +146,48 @@ export const sendOtp = async (req: Request, res: Response): Promise<void> => {
         `,
       };
 
-      let sentViaMsg91 = false;
-      // 1. Try MSG91 Email API if MSG91_EMAIL_TEMPLATE_ID is configured
-      if (process.env.MSG91_AUTHKEY && process.env.MSG91_EMAIL_TEMPLATE_ID) {
-        const msg91Res = await sendMsg91EmailOtp(identifier, otpCode);
-        if (msg91Res.success) {
-          sentViaMsg91 = true;
-          console.log(`[SUCCESS] Email OTP sent via MSG91 to ${identifier}`);
-        } else {
-          console.warn('[MSG91 EMAIL] Delivery failed, trying SMTP fallback:', msg91Res.error);
-        }
-      }
-
-      // 2. Fallback to SMTP if MSG91 Email not used
-      if (!sentViaMsg91) {
-        if (process.env.SMTP_EMAIL && process.env.SMTP_PASSWORD) {
-          try {
-            await getTransporter().sendMail(mailOptions);
-            console.log(`[SUCCESS] Email OTP sent via SMTP to ${identifier}`);
-          } catch (emailError: any) {
-            console.error('[SMTP ERROR] Failed to send email OTP:', emailError?.message || emailError);
-          }
-        } else {
-          console.log(`[MOCK EMAIL] Configure MSG91_EMAIL_TEMPLATE_ID or SMTP in .env. OTP dispatched to ${identifier}`);
-        }
-      }
-
       if (process.env.NODE_ENV !== 'production') {
         console.log(`[DEV OTP CODE] Code for ${identifier}: ${otpCode}`);
       }
+
+      delivery = await dispatchOtpDelivery({
+        challengeId: challenge.id,
+        identifier,
+        channel: 'email',
+        send: () => sendMsg91EmailOtp(identifier, otpCode),
+        fallback: async () => {
+          // MSG91 transactional email needs a template and a verified domain.
+          // Without them SMTP is the real transport, and its own failure has to
+          // be recorded rather than logged as a success.
+          if (process.env.SMTP_EMAIL && process.env.SMTP_PASSWORD) {
+            await getTransporter().sendMail(mailOptions);
+            return;
+          }
+          throw new Error('No email transport configured (MSG91_EMAIL_TEMPLATE_ID or SMTP_EMAIL missing)');
+        },
+      });
     } else {
-      // SMS OTP via MSG91 API v5
-      await sendMsg91SmsOtp(identifier, otpCode);
+      // SMS OTP via MSG91 API v5, with the delivery outcome recorded.
       if (process.env.NODE_ENV !== 'production') {
         console.log(`[DEV OTP SMS] Code for ${identifier}: ${otpCode}`);
       }
+      delivery = await dispatchOtpDelivery({
+        challengeId: challenge.id,
+        identifier,
+        channel: 'sms',
+        send: () => sendMsg91SmsOtp(identifier, otpCode),
+      });
     }
 
-    res.status(200).json({ message: 'OTP sent successfully' });
+    res.status(200).json({
+      // 'failed' is the case that used to be reported as a success. Everything
+      // else still says the same thing, so no client has to change.
+      message: delivery === 'failed'
+        ? 'We could not deliver the OTP just now. Please try again in a moment.'
+        : 'OTP sent successfully',
+      delivery,
+    });
+    return;
   } catch (error: any) {
     res.status(500).json({ message: error.message });
   }
@@ -178,7 +198,7 @@ export const sendOtp = async (req: Request, res: Response): Promise<void> => {
 // @access  Public
 export const verifyOtp = async (req: Request, res: Response): Promise<void> => {
   try {
-    const { identifier: rawIdentifier, otp, useEmail, purpose: rawPurpose } = req.body;
+    const { identifier: rawIdentifier, otp, useEmail, purpose: rawPurpose, portal: rawPortal } = req.body;
 
     const safeIdentifier = normalizeIdentifier(String(rawIdentifier || ''), Boolean(useEmail));
     const safeOtp = String(otp || '').trim();
@@ -231,12 +251,19 @@ export const verifyOtp = async (req: Request, res: Response): Promise<void> => {
       // 4. Correct-OTP Atomic CAS Claim
       await OtpRepository.consume(otpRecord.id);
 
+      // Which app is calling? The OTP challenge records the portal it was
+      // requested from, so the state we return matches the app in front of it.
+      const portal: AccountPortal =
+        (String(rawPortal || '').toLowerCase() === 'provider' || otpRecord.role === 'provider')
+          ? 'provider'
+          : 'customer';
+
       let existingUser = useEmail
         ? await UserRepository.findByEmail(safeIdentifier)
         : await UserRepository.findByPhone(safeIdentifier);
 
       // Auto-register customer if first-time OTP verification
-      if (!existingUser && (!otpRecord.role || otpRecord.role === 'customer')) {
+      if (!existingUser && portal === 'customer') {
         let referralCode = '';
         let isUnique = false;
         while (!isUnique) {
@@ -263,9 +290,21 @@ export const verifyOtp = async (req: Request, res: Response): Promise<void> => {
           return;
         }
 
-        // Portal check: if OTP was requested from the provider page, reject non-providers
+        // Portal check: if OTP was requested from the partner app, reject non-providers
         if (otpRecord.role === 'provider' && existingUser.role !== 'provider') {
-          res.status(403).json({ message: 'This account is not a provider account.' });
+          res.status(403).json({
+            message: 'This phone number is registered as a customer account. Please use the BharatClap customer app to sign in. To become a partner, contact support.',
+          });
+          return;
+        }
+
+        // Reverse portal check: a provider phone must not open the customer app.
+        // (One phone maps to exactly one auth.users row, so there is no such
+        // thing as a separate customer account for the same number.)
+        if (portal === 'customer' && existingUser.role !== 'customer') {
+          res.status(403).json({
+            message: 'This phone number is registered as a service provider. Please use the BharatClap Partner app to sign in.',
+          });
           return;
         }
 
@@ -274,9 +313,11 @@ export const verifyOtp = async (req: Request, res: Response): Promise<void> => {
         await UserRepository.recordLogin(existingUser.id);
 
         const tokenBody = await issueSession(req, res, existingUser);
+        const accountState = await resolveAccountState(String(existingUser.id), portal).catch(() => null);
         res.status(200).json({
           message: 'OTP verified successfully (Login)',
           ...sessionResponse(existingUser, tokenBody),
+          accountState,
         });
         return;
       } else {
@@ -297,6 +338,7 @@ export const verifyOtp = async (req: Request, res: Response): Promise<void> => {
         res.status(200).json({
           message: 'OTP verified successfully (New User)',
           verificationToken,
+          accountState: buildAccountState({ role: portal, exists: false }),
           user: {
             _id: "pending_verification",
             id: "pending_verification",
@@ -339,7 +381,12 @@ export const forgotPassword = async (req: Request, res: Response): Promise<void>
       : await UserRepository.findByPhone(identifier);
 
     if (!user) {
-      res.status(404).json({ message: `User with this ${isEmail ? 'email' : 'phone number'} does not exist.` });
+      // Anti-enumeration: never confirm whether the identifier is registered.
+      // The response and status are identical to the success path below.
+      res.status(200).json({
+        message: `If an account exists for this ${isEmail ? 'email' : 'phone number'}, a reset code has been sent.`,
+        delivery: 'skipped',
+      });
       return;
     }
 
@@ -347,13 +394,18 @@ export const forgotPassword = async (req: Request, res: Response): Promise<void>
     const otpHash = hashOtp(otpCode, identifier);
     const expiresAt = new Date(Date.now() + 5 * 60 * 1000);
 
-    await OtpRepository.createChallenge({
+    const challenge = await OtpRepository.createChallenge({
       identifier,
       purpose: 'PASSWORD_RESET',
       otpHash,
       role: user.role || 'customer',
       expiresAt,
+      correlationId: String((req as any).correlationId || req.headers['x-correlation-id'] || crypto.randomUUID()),
     });
+
+    // Same accounting as sign-up/login OTP: the reset code is worthless if the
+    // only evidence that it was sent is a console line that already scrolled by.
+    let delivery: OtpDeliveryStatus;
 
     if (isEmail) {
       const mailOptions = {
@@ -374,39 +426,43 @@ export const forgotPassword = async (req: Request, res: Response): Promise<void>
         `,
       };
 
-      let sentViaMsg91 = false;
-      if (process.env.MSG91_AUTHKEY && process.env.MSG91_EMAIL_TEMPLATE_ID) {
-        const msg91Res = await sendMsg91EmailOtp(identifier, otpCode);
-        if (msg91Res.success) {
-          sentViaMsg91 = true;
-          console.log(`[SUCCESS] Reset OTP sent via MSG91 to ${identifier}`);
-        }
-      }
-
-      if (!sentViaMsg91) {
-        if (process.env.SMTP_EMAIL && process.env.SMTP_PASSWORD) {
-          try {
-            await getTransporter().sendMail(mailOptions);
-            console.log(`[SUCCESS] Email OTP sent to ${identifier}`);
-          } catch (emailError: any) {
-            console.error('[SMTP ERROR] Failed to send reset password email:', emailError?.message || emailError);
-          }
-        } else {
-          console.log(`[MOCK EMAIL] Password reset OTP dispatched to ${identifier}: ${otpCode}`);
-        }
-      }
-
       if (process.env.NODE_ENV !== 'production') {
         console.log(`[DEV OTP RESET CODE] Code for ${identifier}: ${otpCode}`);
       }
+
+      delivery = await dispatchOtpDelivery({
+        challengeId: challenge.id,
+        identifier,
+        channel: 'email',
+        send: () => sendMsg91EmailOtp(identifier, otpCode),
+        fallback: async () => {
+          if (process.env.SMTP_EMAIL && process.env.SMTP_PASSWORD) {
+            await getTransporter().sendMail(mailOptions);
+            return;
+          }
+          throw new Error('No email transport configured (MSG91_EMAIL_TEMPLATE_ID or SMTP_EMAIL missing)');
+        },
+      });
     } else {
-      await sendMsg91SmsOtp(identifier, otpCode);
+      // SMS OTP via MSG91 API v5, with the delivery outcome recorded.
       if (process.env.NODE_ENV !== 'production') {
         console.log(`[DEV OTP SMS RESET CODE] Code for ${identifier}: ${otpCode}`);
       }
+      delivery = await dispatchOtpDelivery({
+        challengeId: challenge.id,
+        identifier,
+        channel: 'sms',
+        send: () => sendMsg91SmsOtp(identifier, otpCode),
+      });
     }
 
-    res.status(200).json({ message: `OTP sent to your ${isEmail ? 'email' : 'phone number'}` });
+    res.status(200).json({
+      message: delivery === 'failed'
+        ? 'We could not deliver the reset code just now. Please try again in a moment.'
+        : `OTP sent to your ${isEmail ? 'email' : 'phone number'}`,
+      delivery,
+    });
+    return;
   } catch (error: any) {
     res.status(500).json({ message: error.message });
   }
@@ -545,6 +601,22 @@ export const resetPassword = async (req: Request, res: Response): Promise<void> 
     const salt = await bcrypt.genSalt(10);
     const passwordHash = await bcrypt.hash(password, salt);
     await UserRepository.update(user.id, { password_hash: passwordHash });
+
+    // Security confirmation (P1-5). Fire-and-forget through the central email
+    // pipeline so a notification outage can never fail a completed reset. Only
+    // sent when the account has an email; the idempotency key is bucketed to the
+    // minute so a double-submit within the same minute collapses into one mail.
+    if (user.email) {
+      const minuteBucket = Math.floor(Date.now() / 60000);
+      void sendTransactionalEmail({
+        to: user.email,
+        subject: 'Your BharatClap password was changed',
+        templateKey: 'passwordChanged',
+        templateData: { fullName: user.name || '' },
+        idempotencyKey: `password-change:${user.id}:${minuteBucket}`,
+        metadata: { event: 'password_changed', userId: user.id },
+      });
+    }
 
     res.status(200).json({ message: 'Password reset successful. You can now log in.' });
   } catch (error: any) {

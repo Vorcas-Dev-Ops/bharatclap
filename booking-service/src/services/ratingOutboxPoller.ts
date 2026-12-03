@@ -2,7 +2,24 @@ import axios from 'axios';
 import { OutboxRepository } from '../repositories/outboxRepository';
 import { getDb } from '../config/db';
 
+const MAX_ATTEMPTS = 10;
+
 let isProcessing = false;
+
+// rating_outbox.status only admits PENDING / PROCESSING / PUBLISHED / DLQ. A
+// failed delivery goes back to PENDING so the next tick retries it, and to DLQ
+// once it has used up its attempts (fetchPendingRatings counts each pick-up).
+const requeueOrPark = async (entry: any): Promise<void> => {
+  const next = Number(entry.attempts) >= MAX_ATTEMPTS ? 'DLQ' : 'PENDING';
+  try {
+    await getDb().query(
+      `UPDATE booking.rating_outbox SET status = $2, updated_at = NOW() WHERE id = $1`,
+      [entry.id, next]
+    );
+  } catch (err: any) {
+    console.error(`[RATING OUTBOX] Could not requeue ${entry.id}:`, err.message);
+  }
+};
 
 export const processRatingOutbox = async () => {
   if (isProcessing) return;
@@ -17,7 +34,6 @@ export const processRatingOutbox = async () => {
 
     const providerServiceUrl = process.env.PROVIDER_SERVICE_URL || 'http://127.0.0.1:5003';
     const internalKey = process.env.INTERNAL_SERVICE_KEY || '';
-    const db = getDb();
 
     for (const entry of pending) {
       try {
@@ -27,6 +43,9 @@ export const processRatingOutbox = async () => {
             providerId: String(entry.provider_id),
             rating: entry.rating,
             reviewId: String(entry.id),
+            // rating_events is keyed on the booking, not the outbox row. Without
+            // this the insert tripped its NOT NULL and the event log stayed empty.
+            bookingId: String(entry.booking_id),
           },
           {
             headers: { 'x-internal-service-key': internalKey },
@@ -38,10 +57,10 @@ export const processRatingOutbox = async () => {
           await OutboxRepository.markRatingPublished(entry.id);
           console.log(`[RATING OUTBOX] ✅ Rating delivered for ${entry.id}`);
         } else {
-          await db.query(`UPDATE booking.rating_outbox SET status = 'FAILED', updated_at = NOW() WHERE id = $1`, [entry.id]);
+          await requeueOrPark(entry);
         }
       } catch (err: any) {
-        await db.query(`UPDATE booking.rating_outbox SET status = 'FAILED', updated_at = NOW() WHERE id = $1`, [entry.id]);
+        await requeueOrPark(entry);
         console.error(`[RATING OUTBOX] ⚠️ Retry failed for review ${entry.id}:`, err.message);
       }
     }

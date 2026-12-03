@@ -7,7 +7,12 @@ import { setupLifecycle } from "./utils/lifecycle";
 
 import { reconcilePendingPaymentsWorker } from "./controllers/paymentController";
 import { startPaymentEventOutboxPoller } from "./services/paymentEventOutboxPoller";
-import { eventBus } from "@bharatclap/shared";
+import { eventBus, validateEnv } from "@bharatclap/shared";
+
+// Fail fast on an invalid environment: an unknown NODE_ENV, a container that
+// does not state one, or a missing production secret must abort the boot
+// instead of silently running with development behaviour.
+validateEnv({ serviceName: 'payment-service' });
 
 const REDIS_URL = process.env.REDIS_URL || 'redis://127.0.0.1:6379';
 let paymentEventOutboxTimer: NodeJS.Timeout | null = null;

@@ -22,6 +22,11 @@ export interface CampaignEntity {
   delivered_count: number;
   opened_count: number;
   created_by?: string;
+  created_by_id?: string;
+  idempotency_key?: string;
+  expires_at?: Date | null;
+  delivery_summary?: any;
+  failure_reason?: string;
   created_at: Date;
   updated_at: Date;
 }
@@ -62,6 +67,11 @@ const mapCampaignRow = (r: any): CampaignEntity => ({
   delivered_count: Number(r.delivered_count) || 0,
   opened_count: Number(r.opened_count) || 0,
   created_by: r.created_by || 'Admin',
+  created_by_id: r.created_by_id ? String(r.created_by_id) : undefined,
+  idempotency_key: r.idempotency_key || undefined,
+  expires_at: r.expires_at ? new Date(r.expires_at) : null,
+  delivery_summary: r.delivery_summary || {},
+  failure_reason: r.failure_reason || undefined,
   created_at: new Date(r.created_at),
   updated_at: new Date(r.updated_at),
 });
@@ -80,6 +90,49 @@ const mapTemplateRow = (r: any): TemplateEntity => ({
   created_at: new Date(r.created_at),
   updated_at: new Date(r.updated_at),
 });
+
+/**
+ * Shared audience predicate used by BOTH estimateAudience and streamAudience, so
+ * the operator's preview can never disagree with what is actually sent.
+ */
+function buildAudienceWhere(
+  role: 'customer' | 'provider',
+  filter?: any
+): { whereSql: string; values: any[] } {
+  const conditions: string[] = [];
+  const values: any[] = [];
+
+  if (role === 'customer') {
+    conditions.push(`u.role = 'customer'`);
+    if (filter?.city) {
+      values.push(`%${filter.city}%`);
+      conditions.push(`EXISTS (SELECT 1 FROM auth.addresses a WHERE a.user_id = u.id AND a.city ILIKE $${values.length})`);
+    }
+    if (filter?.status === 'inactive') {
+      conditions.push(`u.created_at < NOW() - INTERVAL '30 days'`);
+    } else if (filter?.status === 'new') {
+      conditions.push(`u.created_at >= NOW() - INTERVAL '7 days'`);
+    }
+    return { whereSql: conditions.join(' AND '), values };
+  }
+
+  // Providers: never notify soft-deleted or blocked partners, and only those
+  // that actually have an auth.users row (the fan-out joins through it).
+  conditions.push(`p.deleted_at IS NULL`);
+  conditions.push(`COALESCE(p.status, '') <> 'blocked'`);
+  if (filter?.city) {
+    values.push(`%${filter.city}%`);
+    conditions.push(`EXISTS (SELECT 1 FROM auth.addresses a WHERE a.user_id = p.user_id AND a.city ILIKE $${values.length})`);
+  }
+  if (filter?.status === 'active') {
+    conditions.push(`p.status = 'approved'`);
+  } else if (filter?.status === 'online') {
+    conditions.push(`p.is_online = true`);
+  } else if (filter?.status === 'offline') {
+    conditions.push(`p.is_online = false`);
+  }
+  return { whereSql: conditions.join(' AND '), values };
+}
 
 export class CampaignRepository {
   private static get pool(): Pool {
@@ -102,14 +155,17 @@ export class CampaignRepository {
     scheduled_at?: string | Date | null;
     recipients_count?: number;
     created_by?: string;
+    created_by_id?: string;
+    idempotency_key?: string;
+    expires_at?: string | Date | null;
   }): Promise<CampaignEntity> {
     const scheduled = data.scheduled_at ? new Date(data.scheduled_at) : null;
     const res = await this.pool.query(
       `INSERT INTO notification.campaigns (
         title, message, app, audience_type, audience_filter,
         type, action_type, action_value, image_url, sound_enabled, sound, status,
-        scheduled_at, recipients_count, created_by
-      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
+        scheduled_at, recipients_count, created_by, created_by_id, idempotency_key, expires_at
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
       RETURNING *`,
       [
         data.title,
@@ -127,9 +183,32 @@ export class CampaignRepository {
         scheduled,
         data.recipients_count || 0,
         data.created_by || 'Admin',
+        data.created_by_id || null,
+        data.idempotency_key || null,
+        data.expires_at ? new Date(data.expires_at) : null,
       ]
     );
     return mapCampaignRow(res.rows[0]);
+  }
+
+  static async findByIdempotencyKey(key: string): Promise<CampaignEntity | null> {
+    const res = await this.pool.query(
+      `SELECT * FROM notification.campaigns WHERE idempotency_key = $1 LIMIT 1`,
+      [key]
+    );
+    return res.rows[0] ? mapCampaignRow(res.rows[0]) : null;
+  }
+
+  /** Most recent campaign for a given app/title/message — used for the send cooldown. */
+  static async findRecentDuplicate(app: string, title: string, message: string, windowSeconds: number): Promise<CampaignEntity | null> {
+    const res = await this.pool.query(
+      `SELECT * FROM notification.campaigns
+       WHERE app = $1 AND title = $2 AND message = $3
+         AND created_at > NOW() - ($4 || ' seconds')::interval
+       ORDER BY created_at DESC LIMIT 1`,
+      [app, title, message, String(windowSeconds)]
+    );
+    return res.rows[0] ? mapCampaignRow(res.rows[0]) : null;
   }
 
   static async getCampaigns(params: {
@@ -174,7 +253,7 @@ export class CampaignRepository {
 
   static async getCampaignById(id: string): Promise<CampaignEntity | null> {
     const res = await this.pool.query(
-      `SELECT * FROM notification.campaigns WHERE id::text = $1 LIMIT 1`,
+      `SELECT * FROM notification.campaigns WHERE id = public.try_uuid($1) LIMIT 1`,
       [id]
     );
     return res.rows[0] ? mapCampaignRow(res.rows[0]) : null;
@@ -187,18 +266,19 @@ export class CampaignRepository {
     const allowed = [
       'title', 'message', 'app', 'audience_type', 'audience_filter',
       'type', 'action_type', 'action_value', 'image_url', 'sound_enabled', 'sound', 'status',
-      'scheduled_at', 'sent_at', 'recipients_count', 'delivered_count', 'opened_count'
+      'scheduled_at', 'sent_at', 'recipients_count', 'delivered_count', 'opened_count',
+      'expires_at', 'delivery_summary', 'failure_reason'
     ];
 
     for (const [k, v] of Object.entries(updates)) {
       if (allowed.includes(k) && v !== undefined) {
-        values.push(k.includes('filter') ? JSON.stringify(v) : v);
+        values.push(k.includes('filter') || k === 'delivery_summary' ? JSON.stringify(v) : v);
         fields.push(`${k} = $${values.length}`);
       }
     }
 
     const res = await this.pool.query(
-      `UPDATE notification.campaigns SET ${fields.join(', ')} WHERE id::text = $1 RETURNING *`,
+      `UPDATE notification.campaigns SET ${fields.join(', ')} WHERE id = public.try_uuid($1) RETURNING *`,
       values
     );
     return res.rows[0] ? mapCampaignRow(res.rows[0]) : null;
@@ -206,12 +286,16 @@ export class CampaignRepository {
 
   static async deleteCampaign(id: string): Promise<boolean> {
     const res = await this.pool.query(
-      `DELETE FROM notification.campaigns WHERE id::text = $1`,
+      `DELETE FROM notification.campaigns WHERE id = public.try_uuid($1)`,
       [id]
     );
     return (res.rowCount ?? 0) > 0;
   }
 
+  /**
+   * Estimated number of users reached. Uses exactly the same predicates as
+   * streamAudience so the operator's preview and the real fan-out cannot diverge.
+   */
   static async estimateAudience(app: string, audience_type: string, filter?: any): Promise<number> {
     if (audience_type === 'specific') {
       const ids = filter?.specific_ids || filter?.target_ids || [];
@@ -222,40 +306,21 @@ export class CampaignRepository {
     let providerCount = 0;
 
     if (app === 'customer' || app === 'both') {
-      const conditions: string[] = ["u.role = 'customer'"];
-      const values: any[] = [];
-      if (filter?.city) {
-        values.push(`%${filter.city}%`);
-        conditions.push(`EXISTS (SELECT 1 FROM auth.addresses a WHERE a.user_id = u.id AND a.city ILIKE $${values.length})`);
-      }
-      if (filter?.status === 'inactive') {
-        conditions.push(`u.created_at < NOW() - INTERVAL '30 days'`);
-      } else if (filter?.status === 'new') {
-        conditions.push(`u.created_at >= NOW() - INTERVAL '7 days'`);
-      }
+      const { whereSql, values } = buildAudienceWhere('customer', filter);
       const cRes = await this.pool.query(
-        `SELECT COUNT(*)::int AS count FROM auth.users u WHERE ${conditions.join(' AND ')}`,
+        `SELECT COUNT(*)::int AS count FROM auth.users u WHERE ${whereSql}`,
         values
       );
       customerCount = cRes.rows[0]?.count || 0;
     }
 
     if (app === 'provider' || app === 'both') {
-      const conditions: string[] = ["1 = 1"];
-      const values: any[] = [];
-      if (filter?.city) {
-        values.push(`%${filter.city}%`);
-        conditions.push(`EXISTS (SELECT 1 FROM auth.addresses a WHERE a.user_id = p.user_id AND a.city ILIKE $${values.length})`);
-      }
-      if (filter?.status === 'active') {
-        conditions.push(`p.status = 'approved'`);
-      } else if (filter?.status === 'online') {
-        conditions.push(`p.is_online = true`);
-      } else if (filter?.status === 'offline') {
-        conditions.push(`p.is_online = false`);
-      }
+      const { whereSql, values } = buildAudienceWhere('provider', filter);
       const pRes = await this.pool.query(
-        `SELECT COUNT(*)::int AS count FROM provider.providers p WHERE ${conditions.join(' AND ')}`,
+        `SELECT COUNT(*)::int AS count
+         FROM provider.providers p
+         JOIN auth.users u ON p.user_id = u.id
+         WHERE ${whereSql}`,
         values
       );
       providerCount = pRes.rows[0]?.count || 0;
@@ -264,71 +329,105 @@ export class CampaignRepository {
     return customerCount + providerCount;
   }
 
+  /**
+   * Streams recipients in keyset-paginated chunks so a nationwide broadcast never
+   * materialises the whole population in memory, and so a large fan-out can be
+   * resumed/reported chunk by chunk.
+   *
+   * recipient id is the auth.users id for BOTH roles (providers included) so that
+   * /track-open can match delivery rows for partners as well.
+   */
+  static async streamAudience(
+    app: string,
+    audience_type: string,
+    filter: any,
+    onChunk: (chunk: Array<{ id: string; role: 'customer' | 'provider' }>) => Promise<void>,
+    chunkSize: number = 1000
+  ): Promise<number> {
+    let total = 0;
+
+    if (audience_type === 'specific') {
+      const ids: string[] = filter?.specific_ids || filter?.target_ids || [];
+      if (!Array.isArray(ids) || ids.length === 0) return 0;
+      const res = await this.pool.query(
+        `SELECT u.id, CASE WHEN u.role = 'provider' THEN 'provider' ELSE 'customer' END AS role
+         FROM auth.users u
+         WHERE u.id::text = ANY($1::text[]) OR u.legacy_mongo_id = ANY($1::text[])`,
+        [ids.map(String)]
+      );
+      for (let i = 0; i < res.rows.length; i += chunkSize) {
+        const slice = res.rows.slice(i, i + chunkSize).map(r => ({
+          id: String(r.id),
+          role: r.role as 'customer' | 'provider',
+        }));
+        await onChunk(slice);
+        total += slice.length;
+      }
+      return total;
+    }
+
+    const planned: Array<{ role: 'customer' | 'provider'; whereSql: string; values: any[] }> = [];
+
+    if (app === 'customer' || app === 'both') {
+      const { whereSql, values } = buildAudienceWhere('customer', filter);
+      planned.push({ role: 'customer', whereSql, values });
+    }
+    if (app === 'provider' || app === 'both') {
+      const { whereSql, values } = buildAudienceWhere('provider', filter);
+      planned.push({ role: 'provider', whereSql, values });
+    }
+
+    for (const branch of planned) {
+      let afterId: string | null = null;
+      for (;;) {
+        const params = [...branch.values];
+        let keyset = '';
+        if (afterId) {
+          params.push(afterId);
+          keyset = ` AND u.id > $${params.length}::uuid`;
+        }
+        params.push(chunkSize);
+        const limitIdx = params.length;
+
+        const fromSql = branch.role === 'customer'
+          ? `FROM auth.users u WHERE ${branch.whereSql}${keyset}`
+          : `FROM provider.providers p JOIN auth.users u ON p.user_id = u.id WHERE ${branch.whereSql}${keyset}`;
+
+        const res = await this.pool.query(
+          `SELECT u.id ${fromSql} ORDER BY u.id LIMIT $${limitIdx}`,
+          params
+        );
+
+        if (res.rows.length === 0) break;
+
+        const chunk = res.rows.map(r => ({ id: String(r.id), role: branch.role }));
+        await onChunk(chunk);
+        total += chunk.length;
+        afterId = String(res.rows[res.rows.length - 1].id);
+        if (res.rows.length < chunkSize) break;
+      }
+    }
+
+    return total;
+  }
+
+  /** Backwards-compatible helper: collects the audience (small audiences only). */
   static async getAudienceRecipients(
     app: string,
     audience_type: string,
     filter?: any
-  ): Promise<Array<{ id: string; role: 'customer' | 'provider'; token?: string }>> {
-    const recipients: Array<{ id: string; role: 'customer' | 'provider'; token?: string }> = [];
-
-    if (app === 'customer' || app === 'both') {
-      const conditions: string[] = ["u.role = 'customer'"];
-      const values: any[] = [];
-      if (filter?.city) {
-        values.push(`%${filter.city}%`);
-        conditions.push(`EXISTS (SELECT 1 FROM auth.addresses a WHERE a.user_id = u.id AND a.city ILIKE $${values.length})`);
-      }
-      if (filter?.status === 'inactive') {
-        conditions.push(`u.created_at < NOW() - INTERVAL '30 days'`);
-      } else if (filter?.status === 'new') {
-        conditions.push(`u.created_at >= NOW() - INTERVAL '7 days'`);
-      }
-      const cRes = await this.pool.query(
-        `SELECT u.id, dt.token 
-         FROM auth.users u
-         LEFT JOIN notification.device_tokens dt ON u.id = dt.user_id AND dt.is_active = true
-         WHERE ${conditions.join(' AND ')}`,
-        values
-      );
-      cRes.rows.forEach(r => {
-        recipients.push({ id: String(r.id), role: 'customer', token: r.token });
-      });
-    }
-
-    if (app === 'provider' || app === 'both') {
-      const conditions: string[] = ["1 = 1"];
-      const values: any[] = [];
-      if (filter?.city) {
-        values.push(`%${filter.city}%`);
-        conditions.push(`EXISTS (SELECT 1 FROM auth.addresses a WHERE a.user_id = p.user_id AND a.city ILIKE $${values.length})`);
-      }
-      if (filter?.status === 'active') {
-        conditions.push(`p.status = 'approved'`);
-      } else if (filter?.status === 'online') {
-        conditions.push(`p.is_online = true`);
-      } else if (filter?.status === 'offline') {
-        conditions.push(`p.is_online = false`);
-      }
-      const pRes = await this.pool.query(
-        `SELECT p.id, dt.token 
-         FROM provider.providers p
-         JOIN auth.users u ON p.user_id = u.id
-         LEFT JOIN notification.device_tokens dt ON u.id = dt.user_id AND dt.is_active = true
-         WHERE ${conditions.join(' AND ')}`,
-        values
-      );
-      pRes.rows.forEach(r => {
-        recipients.push({ id: String(r.id), role: 'provider', token: r.token });
-      });
-    }
-
+  ): Promise<Array<{ id: string; role: 'customer' | 'provider' }>> {
+    const recipients: Array<{ id: string; role: 'customer' | 'provider' }> = [];
+    await this.streamAudience(app, audience_type, filter, async (chunk) => {
+      recipients.push(...chunk);
+    });
     return recipients;
   }
 
   static async recordDeliveries(
     campaignId: string,
-    recipients: Array<{ id: string; role: string; token?: string }>,
-    initialStatus: string = 'sent'
+    recipients: Array<{ id: string; role: string }>,
+    initialStatus: string = 'queued'
   ): Promise<number> {
     if (!recipients || recipients.length === 0) return 0;
 
@@ -366,7 +465,7 @@ export class CampaignRepository {
     await this.pool.query(
       `UPDATE notification.notification_deliveries 
        SET status = $1, ${timestampCol} failure_reason = $2 
-       WHERE campaign_id::text = $3 AND recipient_id::text = $4`,
+       WHERE campaign_id = public.try_uuid($3) AND recipient_id = public.try_uuid($4)`,
       [status, failureReason || null, campaignId, recipientId]
     );
   }
@@ -375,13 +474,32 @@ export class CampaignRepository {
     await this.pool.query(
       `UPDATE notification.campaigns
        SET 
-         recipients_count = (SELECT COUNT(*)::int FROM notification.notification_deliveries WHERE campaign_id::text = $1),
-         delivered_count = (SELECT COUNT(*)::int FROM notification.notification_deliveries WHERE campaign_id::text = $1 AND status IN ('delivered', 'sent', 'opened')),
-         opened_count = (SELECT COUNT(*)::int FROM notification.notification_deliveries WHERE campaign_id::text = $1 AND status = 'opened'),
+         recipients_count = (SELECT COUNT(*)::int FROM notification.notification_deliveries WHERE campaign_id = public.try_uuid($1)),
+         delivered_count = (SELECT COUNT(*)::int FROM notification.notification_deliveries WHERE campaign_id = public.try_uuid($1) AND status IN ('delivered', 'opened')),
+         opened_count = (SELECT COUNT(*)::int FROM notification.notification_deliveries WHERE campaign_id = public.try_uuid($1) AND status = 'opened'),
          updated_at = NOW()
-       WHERE id::text = $1`,
+       WHERE id = public.try_uuid($1)`,
       [campaignId]
     );
+  }
+
+  /** Flips a campaign's delivery rows between states (queued -> delivered/failed). */
+  static async transitionDeliveries(
+    campaignId: string,
+    from: 'queued' | 'sent',
+    to: 'delivered' | 'failed' | 'opened',
+    failureReason?: string
+  ): Promise<number> {
+    const res = await this.pool.query(
+      `UPDATE notification.notification_deliveries
+       SET status = $2::varchar,
+           delivered_at = CASE WHEN $2::varchar IN ('delivered', 'opened') THEN NOW() ELSE delivered_at END,
+           opened_at = CASE WHEN $2::varchar = 'opened' THEN NOW() ELSE opened_at END,
+           failure_reason = CASE WHEN $2::varchar = 'failed' THEN $3 ELSE failure_reason END
+       WHERE campaign_id = public.try_uuid($1) AND status = $4`,
+      [campaignId, to, failureReason || null, from]
+    );
+    return res.rowCount || 0;
   }
 
   static async claimDueScheduledCampaigns(): Promise<CampaignEntity[]> {
@@ -421,20 +539,48 @@ export class CampaignRepository {
     const res = await this.pool.query(
       `UPDATE notification.campaigns 
        SET status = 'cancelled', updated_at = NOW() 
-       WHERE id::text = $1 AND status = 'scheduled'`,
+       WHERE id = public.try_uuid($1) AND status = 'scheduled'`,
       [id]
     );
     return (res.rowCount ?? 0) > 0;
   }
 
   static async registerDeviceToken(userId: string, role: string, token: string, deviceType: string = 'android'): Promise<void> {
-    await this.pool.query(
+    // device_tokens.user_id is a FK to auth.users(id), while the JWT subject may
+    // be a legacy Mongo id (or a provider id), so it has to be resolved first.
+    const res = await this.pool.query(
       `INSERT INTO notification.device_tokens (user_id, role, token, device_type, is_active, last_active_at)
-       VALUES ($1, $2, $3, $4, true, NOW())
-       ON CONFLICT (token) DO UPDATE 
+       SELECT uid, $2::varchar, $3, $4, true, NOW()
+       FROM (
+         SELECT COALESCE(
+           (SELECT id FROM auth.users WHERE id = public.try_uuid($1)::text OR legacy_mongo_id = $1::text LIMIT 1),
+           (SELECT user_id FROM provider.providers WHERE id = public.try_uuid($1)::text OR legacy_mongo_id = $1::text LIMIT 1)
+         ) AS uid
+       ) resolved
+       WHERE uid IS NOT NULL
+       ON CONFLICT (token) DO UPDATE
        SET user_id = EXCLUDED.user_id, role = EXCLUDED.role, is_active = true, last_active_at = NOW()`,
       [userId, role, token, deviceType]
     );
+
+    if ((res.rowCount ?? 0) === 0) {
+      throw new Error('Unable to resolve the authenticated user for this device token');
+    }
+  }
+
+  /** Active push tokens for one person, used by "send test" and direct pushes. */
+  static async getActiveDeviceTokens(userId: string, role?: string): Promise<string[]> {
+    const res = await this.pool.query(
+      `SELECT token FROM notification.device_tokens
+       WHERE is_active = TRUE
+         AND ($2::varchar IS NULL OR role = $2::varchar)
+         AND user_id = COALESCE(
+           (SELECT id FROM auth.users WHERE id = public.try_uuid($1)::text OR legacy_mongo_id = $1::text LIMIT 1),
+           (SELECT user_id FROM provider.providers WHERE id = public.try_uuid($1)::text OR legacy_mongo_id = $1::text LIMIT 1)
+         )`,
+      [userId, role || null]
+    );
+    return res.rows.map((row) => row.token as string);
   }
 
   static async deactivateDeviceToken(token: string): Promise<void> {
@@ -534,7 +680,7 @@ export class CampaignRepository {
     }
 
     const res = await this.pool.query(
-      `UPDATE notification.templates SET ${fields.join(', ')} WHERE id::text = $1 RETURNING *`,
+      `UPDATE notification.templates SET ${fields.join(', ')} WHERE id = public.try_uuid($1) RETURNING *`,
       values
     );
     return res.rows[0] ? mapTemplateRow(res.rows[0]) : null;
@@ -542,7 +688,7 @@ export class CampaignRepository {
 
   static async deleteTemplate(id: string): Promise<boolean> {
     const res = await this.pool.query(
-      `DELETE FROM notification.templates WHERE id::text = $1`,
+      `DELETE FROM notification.templates WHERE id = public.try_uuid($1)`,
       [id]
     );
     return (res.rowCount ?? 0) > 0;

@@ -96,7 +96,7 @@ export class OfferRepository {
   static async findById(id: string): Promise<OfferEntity | null> {
     if (!id) return null;
     const res = await this.pool.query(
-      `SELECT * FROM catalog.offers WHERE id::text = $1 OR legacy_mongo_id = $1 LIMIT 1`,
+      `SELECT * FROM catalog.offers WHERE id = public.try_uuid($1) OR legacy_mongo_id = $1 LIMIT 1`,
       [id]
     );
     return res.rows[0] ? mapOfferRow(res.rows[0]) : null;
@@ -165,7 +165,7 @@ export class OfferRepository {
     }
 
     const res = await this.pool.query(
-      `UPDATE catalog.offers SET ${setClauses.join(', ')} WHERE id::text = $1 OR legacy_mongo_id = $1 RETURNING *`,
+      `UPDATE catalog.offers SET ${setClauses.join(', ')} WHERE id = public.try_uuid($1) OR legacy_mongo_id = $1 RETURNING *`,
       values
     );
     return res.rows[0] ? mapOfferRow(res.rows[0]) : null;
@@ -173,7 +173,7 @@ export class OfferRepository {
 
   static async delete(id: string): Promise<boolean> {
     const res = await this.pool.query(
-      `DELETE FROM catalog.offers WHERE id::text = $1 OR legacy_mongo_id = $1`,
+      `DELETE FROM catalog.offers WHERE id = public.try_uuid($1) OR legacy_mongo_id = $1`,
       [id]
     );
     return (res.rowCount ?? 0) > 0;

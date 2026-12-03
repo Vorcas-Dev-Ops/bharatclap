@@ -4,6 +4,8 @@ import { getDb } from '../../config/db';
 import { BookingRepository, mapBookingRow } from '../../repositories/bookingRepository';
 import { PaymentCollectionAuditRepository } from '../../repositories/paymentCollectionAuditRepository';
 import { CouponRedemptionRepository } from '../../repositories/couponRedemptionRepository';
+import { BookingAmendmentRepository } from '../../repositories/bookingAmendmentRepository';
+import { getInternalServiceKey } from '@bharatclap/shared';
 import axios from 'axios';
 import {
   getUsersBatch,
@@ -16,10 +18,70 @@ import {
 
 const HIGH_VALUE_THRESHOLD = Number(process.env.HIGH_VALUE_CASH_CONFIRMATION_THRESHOLD) || 2000;
 
+/**
+ * A booking-scoped payment action has to prove WHO the caller is.
+ *
+ * The booking id in the URL is the short, human-readable code (BC-12345) -
+ * BookingRepository.findById resolves `booking_id = $1` - so it is guessable
+ * and enumerable. Without an ownership check, any authenticated principal
+ * (a customer, a provider of a different booking) could act on somebody
+ * else's booking: read its customer details, create a payment link in the
+ * customer's name, expire their live link, or raise a payment dispute.
+ *
+ * The three parties on a booking are the customer, the assigned provider and
+ * an admin, so the guard resolves the caller to exactly one of them.
+ */
+type BookingActor = 'customer' | 'provider' | 'admin';
+
+const isAdminActor = (req: AuthRequest): boolean => {
+  const role = (req.user?.role || '').toLowerCase();
+  return role === 'admin' || role === 'super_admin';
+};
+
+const resolveBookingActor = async (req: AuthRequest, booking: any): Promise<BookingActor | null> => {
+  if (isAdminActor(req)) return 'admin';
+
+  const callerId = String(req.user?._id || '');
+  if (!callerId || !booking) return null;
+
+  if (booking.user_id && String(booking.user_id) === callerId) return 'customer';
+
+  if (booking.provider_id) {
+    try {
+      const providers = await getProvidersBatch([booking.provider_id.toString()]);
+      const provider = providers[0];
+      if (provider && String(provider.user_id?._id || provider.user_id) === callerId) {
+        return 'provider';
+      }
+    } catch (_) {
+      // A failed lookup is NOT authorisation: stay on the deny path.
+    }
+  }
+
+  return null;
+};
+
+/**
+ * Writes the 403 itself and answers false when the caller is not one of the
+ * allowed actors, so a handler can bail out with a single early return.
+ */
+const requireBookingActor = async (
+  req: AuthRequest,
+  res: Response,
+  booking: any,
+  allowed: BookingActor[]
+): Promise<boolean> => {
+  const actor = await resolveBookingActor(req, booking);
+  if (actor && allowed.includes(actor)) return true;
+  res.status(403).json({ message: 'Not authorized for this booking.' });
+  return false;
+};
+
 // Shared helper: idempotent settlement + provider release + completion
 export const completePaymentAndRelease = async (booking: any, triggeredBy: 'provider' | 'customer' | 'system' | 'admin' = 'system') => {
   const PROV_URL = process.env.PROVIDER_SERVICE_URL || 'http://127.0.0.1:5003';
   const AUTH_URL = process.env.AUTH_SERVICE_URL || 'http://127.0.0.1:5001';
+  const internalKey = getInternalServiceKey();
   const now = new Date();
   const commissionPercentage = booking.commission_percentage ?? 15;
   const db = getDb();
@@ -29,6 +91,10 @@ export const completePaymentAndRelease = async (booking: any, triggeredBy: 'prov
   }
 
   const payableAmount = booking.payable_amount || booking.final_amount || 0;
+  // Deltas already collected online live in the platform's Razorpay account
+  // (payable_amount includes them); net them out of the provider settlement.
+  const collectedOnline = await BookingAmendmentRepository.sumCollectedOnlineDeltas(String(booking.id)).catch(() => 0);
+  const settlementAmount = Math.max(0, payableAmount - collectedOnline);
 
   // Enqueue settlement outbox
   if (booking.provider_id) {
@@ -36,14 +102,14 @@ export const completePaymentAndRelease = async (booking: any, triggeredBy: 'prov
       `INSERT INTO booking.settlement_outbox (event_id, booking_id, provider_id, amount, status)
        VALUES ($1, $2, $3::uuid, $4, 'PENDING')
        ON CONFLICT (event_id) DO NOTHING`,
-      [`settle_${booking.id}`, booking.id, booking.provider_id, payableAmount]
+      [`settle_${booking.id}`, booking.id, booking.provider_id, settlementAmount]
     ).catch(e => console.error('[PAYMENT] Failed to enqueue settlement outbox:', e.message));
 
     await PaymentCollectionAuditRepository.log({
       bookingId: booking.id,
       action: 'settlement_enqueued',
       actor: triggeredBy,
-      amount: payableAmount,
+      amount: settlementAmount,
       timestamp: now,
     });
   }
@@ -53,7 +119,7 @@ export const completePaymentAndRelease = async (booking: any, triggeredBy: 'prov
     axios.post(`${PROV_URL}/api/providers/internal/release`, {
       provider_id: booking.provider_id,
     }, {
-      headers: { 'x-internal-service-key': process.env.INTERNAL_SERVICE_KEY || '' },
+      headers: { 'x-internal-service-key': internalKey },
     }).catch(e => console.error('[PAYMENT] Failed to release provider:', e.message));
 
     await PaymentCollectionAuditRepository.log({
@@ -62,25 +128,10 @@ export const completePaymentAndRelease = async (booking: any, triggeredBy: 'prov
       actor: 'system',
       timestamp: now,
     });
-
-    axios.post(`${PROV_URL}/api/providers/internal/referral/trigger-job-reward`, {
-      providerId: booking.provider_id.toString(),
-      bookingId: booking.id.toString(),
-    }, {
-      headers: { 'x-internal-service-key': process.env.INTERNAL_SERVICE_KEY || '' },
-    }).catch(e => console.error('[PAYMENT] Failed to trigger provider referral reward:', e.message));
   }
 
   // Consume locked coupon
   await CouponRedemptionRepository.deleteByBookingId(booking.id).catch(() => {});
-
-  // Referral evaluation
-  axios.post(`${AUTH_URL}/api/referrals/internal/on-booking-completed`, {
-    userId: booking.user_id.toString(),
-    bookingId: booking.id.toString(),
-  }, {
-    headers: { 'x-internal-service-key': process.env.INTERNAL_SERVICE_KEY || '' },
-  }).catch(e => console.error('[PAYMENT] Referral evaluation failed:', e.message));
 
   // Mark completed & paid in bookings and booking_payment_collections
   await db.query(
@@ -146,6 +197,26 @@ export const completePaymentAndRelease = async (booking: any, triggeredBy: 'prov
       })
     ]
   ).catch(err => console.error('[EVENT-OUTBOX] Failed to persist BookingCompleted event:', err.message));
+
+  // Reward evaluation is post-commit only. The durable BookingCompleted event
+  // provides a retry path; both reward services re-check the trusted booking.
+  if (booking.provider_id) {
+    axios.post(`${PROV_URL}/api/providers/internal/referral/trigger-job-reward`, {
+      providerId: booking.provider_id.toString(),
+      bookingId: booking.id.toString(),
+    }, {
+      headers: { 'x-internal-service-key': internalKey },
+      timeout: 5000,
+    }).catch(e => console.error('[PAYMENT] Failed to trigger provider referral reward:', e.message));
+  }
+
+  axios.post(`${AUTH_URL}/api/referrals/internal/on-booking-completed`, {
+    userId: booking.user_id.toString(),
+    bookingId: booking.id.toString(),
+  }, {
+    headers: { 'x-internal-service-key': internalKey },
+    timeout: 5000,
+  }).catch(e => console.error('[PAYMENT] Referral evaluation failed:', e.message));
 
   // Notifications
   const completionMessage = `Your booking ${booking.booking_id} has been marked as completed successfully. Thank you for choosing BharatClap! You can now rate and review your service provider.`;
@@ -313,6 +384,13 @@ export const requestUpi = async (req: AuthRequest, res: Response): Promise<void>
     const booking = await BookingRepository.findById(req.params.id);
     if (!booking) { res.status(404).json({ message: 'Booking not found' }); return; }
 
+    // Only the provider assigned to this booking (or an admin) may ask the
+    // customer for payment. The booking id in the URL is a guessable short
+    // code, so acting on it without proving the caller is the assigned
+    // provider would let any account mint a payment link in the customer's
+    // name and expire their live link.
+    if (!(await requireBookingActor(req, res, booking, ['provider', 'admin']))) return;
+
     const PAYMENT_URL = process.env.PAYMENT_SERVICE_URL || 'http://127.0.0.1:5005';
     const now = new Date();
     const payableAmount = booking.payable_amount || booking.final_amount || 0;
@@ -441,6 +519,12 @@ export const disputePayment = async (req: AuthRequest, res: Response): Promise<v
   try {
     const booking = await BookingRepository.findById(req.params.id);
     if (!booking) { res.status(404).json({ message: 'Booking not found' }); return; }
+
+    // Only the customer who booked it (or an admin) may dispute its payment.
+    // The booking id is a guessable short code, so an unguarded dispute would
+    // let any account block somebody else's collection and push a forged
+    // dispute to the admin notification channel.
+    if (!(await requireBookingActor(req, res, booking, ['customer', 'admin']))) return;
 
     const now = new Date();
     const db = getDb();
@@ -676,6 +760,22 @@ export const internalUpiConfirmed = async (req: AuthRequest, res: Response): Pro
 
     const now = new Date();
     const db = getDb();
+
+    // Idempotency / corruption guard: once the ORIGINAL collection is settled
+    // (verified by cash confirmation or a previous UPI completion) a replayed
+    // webhook must not rewrite collected_amount — especially after an extend
+    // inflated payable_amount, which would turn the delta into a phantom
+    // "original" collection.
+    const currentCol = await db.query(
+      `SELECT status FROM booking.booking_payment_collections WHERE booking_id = $1 LIMIT 1`,
+      [booking.id]
+    );
+    const colStatus = currentCol.rows[0]?.status;
+    if (['verified', 'upi_completed', 'collected'].includes(colStatus)) {
+      res.json({ message: 'Collection already settled', skipped: true });
+      return;
+    }
+
     const expectedAmount = booking.payable_amount || booking.final_amount || 0;
     const paidAmount = amount || expectedAmount;
 
@@ -697,7 +797,8 @@ export const internalUpiConfirmed = async (req: AuthRequest, res: Response): Pro
            confirmed_by = 'system',
            confirmed_at = $3,
            updated_at = NOW()
-       WHERE booking_id = $4`,
+       WHERE booking_id = $4
+         AND status NOT IN ('verified', 'upi_completed', 'collected')`,
       [transaction_id, paidAmount, now, booking.id]
     );
 
@@ -724,10 +825,203 @@ export const internalUpiConfirmed = async (req: AuthRequest, res: Response): Pro
   }
 };
 
+const COLLECTION_METHODS = ['cash', 'upi', 'prepaid'];
+const COLLECTION_ACTORS = ['provider', 'customer', 'system', 'admin'];
+
+/**
+ * Internal: payment-service is the financial source of truth for partner
+ * collections (cash / partner UPI). It calls this to overwrite the booking
+ * projection — booking-service never decides on its own that money arrived.
+ *
+ * Idempotent: the same canonical collection replayed by the outbox is a no-op.
+ * A shortfall is projected as 'partial' and never completes the booking, so the
+ * COD outstanding balance keeps seeing the gap.
+ */
+export const internalApplyPaymentCollection = async (req: AuthRequest, res: Response): Promise<void> => {
+  try {
+    const { booking_id, provider_collection_id, method, amount, confirmed_by } = req.body || {};
+
+    if (!booking_id || !provider_collection_id) {
+      res.status(400).json({ message: 'booking_id and provider_collection_id are required' });
+      return;
+    }
+
+    const normalisedMethod = String(method || '').trim().toLowerCase();
+    if (!COLLECTION_METHODS.includes(normalisedMethod)) {
+      res.status(400).json({ message: `UNSUPPORTED_COLLECTION_METHOD: '${method}'` });
+      return;
+    }
+
+    const collected = Number(amount);
+    if (!Number.isFinite(collected) || collected < 0) {
+      res.status(400).json({ message: 'amount must be a valid non-negative number' });
+      return;
+    }
+
+    const actor = COLLECTION_ACTORS.includes(String(confirmed_by)) ? String(confirmed_by) : 'system';
+
+    const booking = await BookingRepository.findById(String(booking_id));
+    if (!booking) { res.status(404).json({ message: 'Booking not found' }); return; }
+
+    const db = getDb();
+    const collectionId = String(provider_collection_id);
+    const expected = Number(booking.payable_amount || booking.final_amount || collected);
+    const now = new Date();
+
+    let totalCollected = 0;
+    let remaining = 0;
+    let isFullyCollected = false;
+    let upserted: any = null;
+
+    // The guard, the projection and its audit row must commit together — a
+    // half-applied projection either double-counts a retried event or hides the
+    // fact that money was recorded. `FOR UPDATE` serialises concurrent
+    // collections for the same booking.
+    const client = await db.connect();
+    try {
+      await client.query('BEGIN');
+
+      // Replay guard. Every projection leaves an immutable audit row, so a
+      // re-delivered outbox event for ANY earlier collection id is rejected —
+      // not just the most recent one. Guarding on the projection row alone would
+      // let a second delivery of the first partial payment be counted twice.
+      const replay = await client.query(
+        `SELECT id FROM booking.payment_collection_audits
+          WHERE booking_id = $1
+            AND action = 'provider_collection_projected'
+            AND details->>'provider_collection_id' = $2
+          LIMIT 1`,
+        [booking.id, collectionId]
+      );
+      if (replay.rowCount) {
+        const projection = await client.query(
+          `SELECT status FROM booking.booking_payment_collections WHERE booking_id = $1`,
+          [booking.id]
+        );
+        await client.query('COMMIT');
+
+        // Heal a previous attempt that committed the projection but died before
+        // completing the booking: completion is idempotent, so retrying is safe
+        // and stops the booking from being stranded as 'verified'.
+        if (projection.rows[0]?.status === 'verified' && booking.status !== 'completed') {
+          await completePaymentAndRelease(booking, actor as 'provider' | 'customer' | 'system' | 'admin');
+        }
+
+        res.json({ message: 'Collection already projected', skipped: true });
+        return;
+      }
+
+      // Partial collections are a supported flow (cash now, balance later), so
+      // the projection accumulates rather than overwrites.
+      const currentRes = await client.query(
+        `SELECT collected_amount, transaction_id FROM booking.booking_payment_collections
+          WHERE booking_id = $1 FOR UPDATE`,
+        [booking.id]
+      );
+      const previous = currentRes.rows[0];
+      // Only amounts written by this canonical path may be accumulated. A row
+      // created by the legacy `/collect-cash` self-service endpoint assumed the
+      // whole payable was handed over, so it is replaced rather than added to.
+      const previousIsCanonical = String(previous?.transaction_id || '').startsWith('provider_collection:');
+      const previousPaise = previousIsCanonical && previous
+        ? Math.round(Number(previous.collected_amount || 0) * 100)
+        : 0;
+      const expectedPaise = Math.round(expected * 100);
+      const totalPaise = previousPaise + Math.round(collected * 100);
+      totalCollected = totalPaise / 100;
+      remaining = Math.max(0, expectedPaise - totalPaise) / 100;
+      isFullyCollected = remaining <= 0.01;
+
+      upserted = await client.query(
+        `INSERT INTO booking.booking_payment_collections (
+           booking_id, status, method, final_amount, collected_amount, remaining_amount,
+           confirmed_by, confirmed_at, transaction_id, provider_collection_id
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+         ON CONFLICT (booking_id) DO UPDATE SET
+           status = EXCLUDED.status,
+           method = EXCLUDED.method,
+           final_amount = GREATEST(booking.booking_payment_collections.final_amount, EXCLUDED.final_amount),
+           collected_amount = EXCLUDED.collected_amount,
+           remaining_amount = EXCLUDED.remaining_amount,
+           confirmed_by = EXCLUDED.confirmed_by,
+           confirmed_at = EXCLUDED.confirmed_at,
+           transaction_id = COALESCE(EXCLUDED.transaction_id, booking.booking_payment_collections.transaction_id),
+           provider_collection_id = EXCLUDED.provider_collection_id,
+           version = booking.booking_payment_collections.version + 1,
+           updated_at = NOW()
+         RETURNING id, status, collected_amount, remaining_amount`,
+        [
+          booking.id,
+          isFullyCollected ? 'verified' : 'partial',
+          normalisedMethod,
+          expected,
+          totalCollected,
+          remaining,
+          actor,
+          now,
+          `provider_collection:${collectionId}`,
+          collectionId,
+        ]
+      );
+
+      // Written with the same client so the guard above sees this row on the
+      // next delivery (the audit table is append-only).
+      await client.query(
+        `INSERT INTO booking.payment_collection_audits (
+           booking_id, action, performed_by, details, created_at
+         ) VALUES ($1, $2, $3, $4, $5)`,
+        [
+          booking.id,
+          'provider_collection_projected',
+          actor,
+          JSON.stringify({
+            provider_collection_id: collectionId,
+            method: normalisedMethod,
+            amount: collected,
+            actor,
+            applied_amount: collected,
+            total_collected: totalCollected,
+            expected_amount: expected,
+            remaining,
+            source: 'payment-service',
+          }),
+          now,
+        ]
+      );
+
+      await client.query('COMMIT');
+    } catch (txErr: any) {
+      await client.query('ROLLBACK').catch(() => undefined);
+      throw txErr;
+    } finally {
+      client.release();
+    }
+
+    if (isFullyCollected) {
+      // Full collection releases the provider and completes the booking through
+      // the single existing completion path (idempotent by design).
+      await completePaymentAndRelease(booking, actor as 'provider' | 'customer' | 'system' | 'admin');
+    }
+
+    res.json({
+      message: isFullyCollected ? 'Collection applied. Booking completed.' : 'Partial collection applied.',
+      projection: upserted.rows[0],
+      partial: !isFullyCollected,
+    });
+  } catch (error: any) {
+    console.error('[PAYMENT-COLLECTION] apply projection failed:', error?.message);
+    res.status(500).json({ message: error.message });
+  }
+};
+
 export const getPaymentCollectionStatus = async (req: AuthRequest, res: Response): Promise<void> => {
   try {
     const booking = await BookingRepository.findById(req.params.id);
     if (!booking) { res.status(404).json({ message: 'Booking not found' }); return; }
+
+    // The status carries amounts and the transaction reference, so it is
+    // readable only by a party on the booking.
+    if (!(await requireBookingActor(req, res, booking, ['customer', 'provider', 'admin']))) return;
 
     const db = getDb();
     const resCol = await db.query(

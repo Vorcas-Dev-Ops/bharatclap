@@ -1,8 +1,11 @@
+import { eventBus as distributedEventBus } from '@bharatclap/shared';
 import { getDb } from '../config/db';
 import { ProviderRepository } from '../repositories/providerRepository';
 import { recordWalletChangeAndAudit } from './walletLedgerService';
 import { getUsersBatch } from '../utils/internalApi';
 import { eventBus, SYSTEM_EVENTS } from '../utils/eventBus';
+import { redisClient } from './socketService';
+import { getReferralRewardBlockReason } from './providerReferralEligibility';
 
 const generateRandomCode = (): string => {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -13,10 +16,16 @@ const generateRandomCode = (): string => {
   return result;
 };
 
+const resolveProviderProfile = async (providerIdOrUserId: string) => {
+  const byUser = await ProviderRepository.findByUserId(providerIdOrUserId);
+  if (byUser) return byUser;
+  return ProviderRepository.findById(providerIdOrUserId);
+};
+
 export const getOrCreateProviderReferralCode = async (
   providerId: string
 ): Promise<{ referralCode: string; referralLink: string }> => {
-  const provider = await ProviderRepository.findById(providerId);
+  const provider = await resolveProviderProfile(providerId);
   if (!provider) throw new Error('Provider not found');
 
   const pool = getDb();
@@ -43,7 +52,9 @@ export const getOrCreateProviderReferralCode = async (
     );
   }
 
-  const baseUrl = process.env.FRONTEND_URL || 'https://bharatclap.com';
+  // bharatclap.com is a parked domain; the site is served from bharatclap.in
+  // (same host as the gateway CORS allow-lists and frontend sitemap.ts).
+  const baseUrl = process.env.FRONTEND_URL || 'https://bharatclap.in';
   const referralLink = `${baseUrl}/provider/register?ref=${referralCode}`;
 
   return { referralCode, referralLink };
@@ -78,13 +89,12 @@ export const registerProviderReferral = async (
     return { success: false, message: 'Invalid referral code' };
   }
 
-  if (referrer.id === referredProviderId) {
-    return { success: false, message: 'Self-referral is strictly prohibited' };
-  }
-
-  const referredProvider = await ProviderRepository.findById(referredProviderId);
+  const referredProvider = await resolveProviderProfile(referredProviderId);
   if (!referredProvider) {
     return { success: false, message: 'Referred provider not found' };
+  }
+  if (referrer.id === referredProvider.id) {
+    return { success: false, message: 'Self-referral is strictly prohibited' };
   }
 
   const existingRes = await pool.query(
@@ -96,15 +106,25 @@ export const registerProviderReferral = async (
   }
 
   const activeCampaign = await getHighestPriorityActiveCampaign();
-  const rewardAmount = activeCampaign ? Number(activeCampaign.referrer_reward) : 500;
+  if (!activeCampaign) {
+    return { success: false, message: 'No active referral campaign is available' };
+  }
+  const rewardAmount = Number(activeCampaign.referrer_reward);
+  if (!Number.isFinite(rewardAmount) || rewardAmount <= 0) {
+    return { success: false, message: 'Referral campaign has no valid reward amount' };
+  }
+  const currency = String(activeCampaign.currency || 'INR').toUpperCase();
+  if (currency !== 'INR') {
+    return { success: false, message: 'Referral campaign currency is not supported' };
+  }
 
   const insertRes = await pool.query(
     `INSERT INTO provider.provider_referrals (
        referrer_id, referred_id, status, reward_amount, currency
      ) VALUES (
-       $1, $2, 'pending', $3, 'INR'
+       $1, $2, 'pending', $3, $4
      ) RETURNING *`,
-    [referrer.id, referredProvider.id, rewardAmount]
+    [referrer.id, referredProvider.id, rewardAmount, currency]
   );
 
   return { success: true, message: 'Referral applied successfully', referral: insertRes.rows[0] };
@@ -140,43 +160,49 @@ export const evaluateReferralStatusPipeline = async (providerId: string): Promis
 };
 
 export const evaluateAndProcessFirstJobReward = async (
-  referredProviderId: string,
-  bookingId: string,
-  completedJobsCount: number = 1
+  referredProviderIdOrUserId: string,
+  bookingId: string
 ): Promise<{ rewarded: boolean; message: string }> => {
   const pool = getDb();
-  const refRes = await pool.query(
-    `SELECT * FROM provider.provider_referrals
-     WHERE referred_id = $1
-     LIMIT 1`,
-    [referredProviderId]
-  );
-
-  if (refRes.rowCount === 0) {
-    return { rewarded: false, message: 'No referral record found for provider' };
-  }
-
-  const referral = refRes.rows[0];
-  if (referral.status === 'rewarded') {
-    return { rewarded: false, message: 'Referral reward already processed previously' };
-  }
-
-  if (['rejected', 'expired'].includes(referral.status)) {
-    return { rewarded: false, message: `Referral in ineligible state: ${referral.status}` };
-  }
-
-  const provider = await ProviderRepository.findById(referredProviderId);
+  const provider = await resolveProviderProfile(referredProviderIdOrUserId);
   if (!provider) return { rewarded: false, message: 'Provider not found' };
 
-  if (provider.kyc_status !== 'verified') {
-    return { rewarded: false, message: 'Referred provider KYC is pending' };
-  }
-
+  const client = await pool.connect();
   try {
-    const rewardAmount = Number(referral.reward_amount) || 500;
-    const idempotencyKey = `REFERRAL_${referral.referrer_id}_${referral.referred_id}`;
+    await client.query('BEGIN');
 
-    await recordWalletChangeAndAudit({
+    // Serialise reward evaluation for this referral. The wallet write uses its
+    // own ACID transaction; keeping this lock until the referral status commits
+    // prevents concurrent delivery from racing the idempotency pre-check.
+    const refRes = await client.query(
+      `SELECT pr.*
+       FROM provider.provider_referrals pr
+       WHERE pr.referred_id = $1
+       LIMIT 1
+       FOR UPDATE`,
+      [provider.id]
+    );
+    const referral = refRes.rows[0];
+
+    const bookingRes = await client.query(
+      `SELECT id, provider_id, status, deleted_at
+       FROM booking.bookings
+       WHERE (id = public.try_uuid($1) OR legacy_mongo_id = $1 OR booking_id = $1)
+       LIMIT 1
+       FOR UPDATE`,
+      [bookingId]
+    );
+    const booking = bookingRes.rows[0];
+
+    const blockReason = getReferralRewardBlockReason({ referral, provider, booking });
+    if (blockReason || !referral || !booking) {
+      await client.query('COMMIT');
+      return { rewarded: false, message: blockReason || 'Referral reward is not eligible' };
+    }
+
+    const rewardAmount = Number(referral.reward_amount);
+    const idempotencyKey = `REFERRAL_${referral.referrer_id}_${referral.referred_id}`;
+    const walletResult = await recordWalletChangeAndAudit({
       providerId: referral.referrer_id,
       amount: rewardAmount,
       type: 'credit',
@@ -184,15 +210,17 @@ export const evaluateAndProcessFirstJobReward = async (
       source: 'Referral',
       reason: `Provider Referral Reward - Referred Provider #${String(referral.referred_id).substring(0, 6)}`,
       referenceId: idempotencyKey,
-      bookingId,
+      bookingId: booking.id,
+      metadata: { referralId: referral.id, referredProviderId: referral.referred_id },
     });
 
-    await pool.query(
+    await client.query(
       `UPDATE provider.provider_referrals
        SET status = 'rewarded', updated_at = NOW()
        WHERE id = $1`,
       [referral.id]
     );
+    await client.query('COMMIT');
 
     eventBus.emit(SYSTEM_EVENTS.REFERRAL_REWARDED, {
       referrerProviderId: referral.referrer_id,
@@ -200,15 +228,25 @@ export const evaluateAndProcessFirstJobReward = async (
       rewardAmount,
     });
 
-    return { rewarded: true, message: `Successfully credited ₹${rewardAmount} referral reward!` };
+    return {
+      rewarded: true,
+      message: walletResult.alreadyProcessed
+        ? 'Referral reward was already credited; referral status reconciled.'
+        : `Successfully credited ₹${rewardAmount} referral reward!`,
+    };
   } catch (err: any) {
-    console.error(`[REFERRAL_REWARD_ERROR] Failed processing reward:`, err.message);
+    await client.query('ROLLBACK').catch(() => undefined);
+    console.error('[REFERRAL_REWARD_ERROR] Failed processing reward:', err.message);
     return { rewarded: false, message: err.message };
+  } finally {
+    client.release();
   }
 };
 
-export const getProviderReferralDashboard = async (providerId: string) => {
-  const { referralCode, referralLink } = await getOrCreateProviderReferralCode(providerId);
+export const getProviderReferralDashboard = async (providerIdOrUserId: string) => {
+  const provider = await resolveProviderProfile(providerIdOrUserId);
+  if (!provider) throw new Error('Provider not found');
+  const { referralCode, referralLink } = await getOrCreateProviderReferralCode(provider.id);
   const pool = getDb();
 
   const [referralsRes, txRes, topRes] = await Promise.all([
@@ -218,13 +256,13 @@ export const getProviderReferralDashboard = async (providerId: string) => {
        LEFT JOIN provider.providers p ON p.id = pr.referred_id
        WHERE pr.referrer_id = $1
        ORDER BY pr.created_at DESC`,
-      [providerId]
+      [provider.id]
     ),
     pool.query(
       `SELECT COALESCE(SUM(amount), 0) AS total
        FROM provider.wallet_transactions
        WHERE provider_id = $1 AND type = 'credit' AND description ILIKE '%referral%'`,
-      [providerId]
+      [provider.id]
     ),
     pool.query(
       `SELECT id, provider_code FROM provider.providers WHERE deleted_at IS NULL LIMIT 10`
@@ -312,7 +350,7 @@ export const updateAdminCampaign = async (campaignId: string, data: any, adminUs
          referred_reward = COALESCE($3, referred_reward),
          status = COALESCE($4, status),
          updated_at = NOW()
-     WHERE id::text = $5 OR legacy_mongo_id = $5
+     WHERE id = public.try_uuid($5) OR legacy_mongo_id = $5
      RETURNING *`,
     [
       data.name,
@@ -328,7 +366,7 @@ export const updateAdminCampaign = async (campaignId: string, data: any, adminUs
 export const duplicateAdminCampaign = async (campaignId: string) => {
   const pool = getDb();
   const orig = await pool.query(
-    `SELECT * FROM provider.provider_referral_campaigns WHERE id::text = $1 OR legacy_mongo_id = $1 LIMIT 1`,
+    `SELECT * FROM provider.provider_referral_campaigns WHERE id = public.try_uuid($1) OR legacy_mongo_id = $1 LIMIT 1`,
     [campaignId]
   );
   if (orig.rowCount === 0) throw new Error('Campaign not found');
@@ -416,7 +454,7 @@ export const processFraudReviewDecision = async (referralId: string, action: 'ap
   const res = await pool.query(
     `UPDATE provider.provider_referrals
      SET status = $1, updated_at = NOW()
-     WHERE id::text = $2 OR legacy_mongo_id = $2
+     WHERE id = public.try_uuid($2) OR legacy_mongo_id = $2
      RETURNING *`,
     [newStatus, referralId]
   );
@@ -425,10 +463,48 @@ export const processFraudReviewDecision = async (referralId: string, action: 'ap
 };
 
 // ── Event Bus Subscriptions ──────────────────────────────────────────────────
-eventBus.on(SYSTEM_EVENTS.BOOKING_COMPLETED, async (payload: { providerId: string; bookingId: string; completedJobsCount: number }) => {
+eventBus.on(SYSTEM_EVENTS.BOOKING_COMPLETED, async (payload: { providerId: string; bookingId: string }) => {
   try {
-    await evaluateAndProcessFirstJobReward(payload.providerId, payload.bookingId, payload.completedJobsCount);
+    await evaluateAndProcessFirstJobReward(payload.providerId, payload.bookingId);
   } catch (err: any) {
     console.error('[EVENT_BUS_REFERRAL_ERROR]', err.message);
   }
 });
+
+let referralConsumerStarted = false;
+
+/** Consume the durable BookingCompleted stream emitted by booking-service. */
+export const startReferralRewardConsumer = (): void => {
+  if (referralConsumerStarted || !redisClient) return;
+
+  const start = () => {
+    if (referralConsumerStarted) return;
+    referralConsumerStarted = true;
+    distributedEventBus.init(redisClient);
+    void distributedEventBus.subscribe(
+      'BookingCompleted',
+      async (payload: { providerId?: string; bookingId?: string }) => {
+        if (!payload?.providerId || !payload?.bookingId) {
+          throw new Error('BookingCompleted referral payload is incomplete');
+        }
+        await evaluateAndProcessFirstJobReward(String(payload.providerId), String(payload.bookingId));
+      },
+      {
+        group: 'provider-referral-rewards',
+        consumer: `provider-referral-${process.env.HOSTNAME || process.pid}`,
+        maxRetries: 10,
+        blockMs: 2000,
+        batchSize: 20,
+      }
+    ).catch((err: any) => {
+      referralConsumerStarted = false;
+      console.error('[REFERRAL-CONSUMER] Failed to start:', err.message);
+    });
+  };
+
+  if (redisClient.status === 'ready') {
+    start();
+  } else {
+    redisClient.once('ready', start);
+  }
+};

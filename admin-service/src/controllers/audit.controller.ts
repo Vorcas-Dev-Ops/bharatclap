@@ -4,7 +4,13 @@ import { AuditService } from '../services/audit.service';
 export class AuditController {
   static async getAuditLogs(req: Request, res: Response): Promise<void> {
     try {
-      const data = await AuditService.getAuditLogs();
+      const page = Math.max(1, Number(req.query.page) || 1);
+      const limit = Math.min(200, Math.max(1, Number(req.query.limit) || 50));
+      const data = await AuditService.getAuditLogs({
+        page,
+        limit,
+        authorization: (req as any).accessToken ? `Bearer ${(req as any).accessToken}` : undefined,
+      });
       res.status(200).json({
         success: true,
         message: 'Audit logs loaded successfully',
@@ -13,10 +19,10 @@ export class AuditController {
         data
       });
     } catch (err: any) {
-      res.status(500).json({
+      res.status(err?.status || 500).json({
         success: false,
-        message: err?.message || 'Failed to load audit logs',
-        errorCode: 'AUDIT_ERROR',
+        message: err?.status ? err.message : 'Failed to load audit logs',
+        errorCode: err?.errorCode || 'AUDIT_ERROR',
         correlationId: (req as any).correlationId,
         timestamp: new Date().toISOString(),
       });

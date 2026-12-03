@@ -5,12 +5,14 @@
   "main": "dist/server.js",
   "scripts": {
     "build": "tsc",
+    "test": "node --require ts-node/register/transpile-only --test tests/*.test.js",
     "start": "node dist/server.js",
     "dev": "ts-node-dev --respawn --transpile-only src/server.ts"
   },
   "dependencies": {
     "@bharatclap/shared": "file:../shared",
     "@types/pg": "^8.23.1",
+    "axios": "^1.19.0",
     "cors": "^2.8.5",
     "dotenv": "^16.4.5",
     "express": "^5.0.0",

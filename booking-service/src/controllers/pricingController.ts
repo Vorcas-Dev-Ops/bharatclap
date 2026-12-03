@@ -5,6 +5,19 @@ import { PricingQuoteRepository } from '../repositories/pricingQuoteRepository';
 import { getCatalogBatch, checkServiceability } from '../utils/internalApi';
 import { getDb } from '../config/db';
 
+/**
+ * Resolve a caller's token id (uuid or legacy mongo id) to the canonical
+ * auth.users uuid, so every ownership comparison is made against ONE identity.
+ */
+const resolveCanonicalUserId = async (rawUserId?: string | null): Promise<string | null> => {
+  if (!rawUserId) return null;
+  const uRes = await getDb().query(
+    `SELECT id FROM auth.users WHERE id = public.try_uuid($1) OR legacy_mongo_id = $1 LIMIT 1`,
+    [rawUserId]
+  );
+  return uRes.rows[0]?.id ? String(uRes.rows[0].id) : String(rawUserId);
+};
+
 // POST /api/v1/pricing/quote
 export const generatePricingQuote = async (req: AuthRequest, res: Response): Promise<void> => {
   try {
@@ -17,16 +30,7 @@ export const generatePricingQuote = async (req: AuthRequest, res: Response): Pro
 
     const db = getDb();
     const rawUserId = req.user?._id;
-    let canonicalUserId = rawUserId;
-    if (rawUserId) {
-      const uRes = await db.query(
-        `SELECT id FROM auth.users WHERE id::text = $1 OR legacy_mongo_id = $1 LIMIT 1`,
-        [rawUserId]
-      );
-      if (uRes.rows[0]?.id) {
-        canonicalUserId = uRes.rows[0].id;
-      }
-    }
+    const canonicalUserId = await resolveCanonicalUserId(rawUserId);
 
     // D10: Serviceability validation during quote generation if location is supplied
     let quoteAllowedServiceIds: Set<string> | null = null;
@@ -35,13 +39,20 @@ export const generatePricingQuote = async (req: AuthRequest, res: Response): Pro
     let quotePincode: string | undefined = undefined;
 
     if (address_id) {
+      // A saved address is personal data. It may only be priced for by the
+      // signed-in owner — an anonymous caller may quote by raw coordinates
+      // only, never by pointing at somebody else's address id.
+      if (!canonicalUserId) {
+        res.status(401).json({ message: 'Sign in to price a saved address, or send latitude/longitude instead' });
+        return;
+      }
       const addrRes = await db.query(
         `SELECT latitude, longitude, pincode, city, user_id FROM auth.addresses
-         WHERE (id::text = $1 OR legacy_mongo_id = $1) AND deleted_at IS NULL LIMIT 1`,
+         WHERE (id = public.try_uuid($1) OR legacy_mongo_id = $1) AND deleted_at IS NULL LIMIT 1`,
         [String(address_id)]
       );
       if (addrRes.rows[0]) {
-        if (canonicalUserId && addrRes.rows[0].user_id && String(addrRes.rows[0].user_id) !== String(canonicalUserId) && String(addrRes.rows[0].user_id) !== String(rawUserId)) {
+        if (addrRes.rows[0].user_id && String(addrRes.rows[0].user_id) !== String(canonicalUserId) && String(addrRes.rows[0].user_id) !== String(rawUserId)) {
           res.status(403).json({ message: 'Address does not belong to the authenticated user' });
           return;
         }
@@ -112,7 +123,16 @@ export const generatePricingQuote = async (req: AuthRequest, res: Response): Pro
         quantity: Number(i.quantity) || 1,
         price: basePrice,
         packageName: i.package_name,
-        categoryId: i.categoryId ? String(i.categoryId) : undefined
+        categoryId: i.categoryId ? String(i.categoryId) : undefined,
+        // time_block (migration 064): forward the requested job length and the
+        // option/add-on selections so the engine resolves the price + duration
+        // server-side instead of misreading the base price as minutes.
+        durationMinutes: Number(i.duration_minutes ?? i.durationMinutes) || undefined,
+        selections: i.selections ? {
+          variantId: i.selections.variantId || i.selections.variant_id || undefined,
+          options: i.selections.options || i.selections.option_choices || undefined,
+          addonIds: i.selections.addonIds || i.selections.addons || undefined,
+        } : undefined,
       };
     });
 
@@ -170,6 +190,17 @@ export const getQuoteDetails = async (req: AuthRequest, res: Response): Promise<
 
     if (!quote) {
       res.status(404).json({ message: 'Quote not found' });
+      return;
+    }
+
+    // A quote is the customer's own priced sheet (items, tax split, discount
+    // and commission rules). Quote ids are timestamp-based and therefore
+    // guessable, so the read is restricted to the owner (admins excepted).
+    const callerId = await resolveCanonicalUserId(req.user?._id);
+    const role = String(req.user?.role || '').toLowerCase();
+    const isAdmin = (role === 'admin' || role === 'super_admin') && !!req.user?.admin_role;
+    if (!isAdmin && (!callerId || String(quote.user_id) !== String(callerId))) {
+      res.status(403).json({ message: 'Not authorized to view this quote' });
       return;
     }
 

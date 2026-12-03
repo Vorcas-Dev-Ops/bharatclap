@@ -112,7 +112,7 @@ export const upsertCategoryRuleAdmin = async (req: Request, res: Response): Prom
 
     const existing = await pool.query(
       `SELECT id FROM provider.category_dispatch_rules
-       WHERE category_id::text = $1 OR rules->>'categoryName' = $2
+       WHERE category_id = public.try_uuid($1) OR rules->>'categoryName' = $2
        LIMIT 1`,
       [targetCatId, categoryName]
     );

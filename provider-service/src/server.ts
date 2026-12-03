@@ -11,11 +11,25 @@ import { startReassignmentCron } from "./utils/reassignmentCron";
 import { setupLifecycle } from "./utils/lifecycle";
 import { startSettlementReconciliation } from "./utils/settlementReconciliation";
 import { startCompensationWorker } from "./utils/compensationWorker";
+import { startClawbackRetryWorker } from "./utils/clawbackRetryWorker";
 import { startReconciliationWorker } from "./services/reconciliationWorker";
 import { startHashChainVerificationCron } from "./utils/hashChainVerification";
 import { startOrderCleanupCron } from "./utils/orderCleanupCron";
+import { startBankVerificationRecheck } from "./utils/bankVerificationRecheck";
+import { startReferralRewardConsumer } from "./services/providerReferralService";
+import { validateEnv } from '@bharatclap/shared';
 
 dotenv.config();
+
+// Fail fast on an invalid environment: an unknown NODE_ENV, a container that
+// does not state one, or a missing production secret must abort the boot
+// instead of silently running with development behaviour.
+// provider-service is the only service that encrypts data (the provider bank
+// account), so the encryption key is a production requirement here.
+validateEnv({
+  serviceName: 'provider-service',
+  productionRequiredVars: ['ENCRYPTION_KEY'],
+});
 
 const PORT = Number(process.env.PORT) || 5003;
 const server = http.createServer(app);
@@ -38,6 +52,7 @@ const startServer = async () => {
       runSubscriptionCronJob();
       startReassignmentCron();
       startCompensationWorker();
+      startClawbackRetryWorker();
       startReconciliationWorker();
       
       setInterval(expirePackages, 60 * 60 * 1000);
@@ -46,6 +61,8 @@ const startServer = async () => {
       startSettlementReconciliation();
       startHashChainVerificationCron();
       startOrderCleanupCron();
+      startBankVerificationRecheck();
+      startReferralRewardConsumer();
     });
   });
 };

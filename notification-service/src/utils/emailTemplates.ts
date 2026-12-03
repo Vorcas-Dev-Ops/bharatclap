@@ -1,3 +1,5 @@
+import { escapeHtml } from './emailLayout';
+
 const PLATFORM_NAME = process.env.PLATFORM_NAME || 'BharatClap';
 const PLATFORM_COLOR = '#1D2B83';
 const PLATFORM_ACCENT = '#F4A924';
@@ -38,7 +40,7 @@ export const providerWelcomeEmail = (providerName: string): string => `
           <!-- Body -->
           <tr>
             <td style="padding:40px 48px;">
-              <p style="margin:0 0 16px;color:#333;font-size:16px;">Dear <strong>${providerName}</strong>,</p>
+              <p style="margin:0 0 16px;color:#333;font-size:16px;">Dear <strong>${escapeHtml(providerName)}</strong>,</p>
 
               <p style="margin:0 0 20px;color:#555;font-size:15px;line-height:1.7;">
                 Thank you for registering as a service provider with <strong>${PLATFORM_NAME}</strong>.

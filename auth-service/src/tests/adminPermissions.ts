@@ -15,6 +15,7 @@ import bcrypt from 'bcryptjs';
 import crypto from 'crypto';
 import { connectDB, getDb } from '../config/db';
 import { UserRepository } from '../repositories/userRepository';
+import { hasAdminPermission as hasCanonicalAdminPermission } from '@bharatclap/shared';
 
 dotenv.config({ path: path.join(__dirname, '../../.env') });
 
@@ -24,29 +25,17 @@ function assert(condition: boolean, label: string) {
   else { console.log(`  ❌ ${label}`); failed++; }
 }
 
-// ── Inline hasPermission (mirrors the middleware logic) ──
-const PERMISSION_MATRIX: Record<string, Record<string, string[]>> = {
-  super_admin: { '*': ['*'] },
-  operations_admin: { users: ['view', 'update'], bookings: ['view', 'update', 'cancel'], providers: ['view', 'update', 'release'], payments: ['view'], refunds: ['view'] },
-  finance_admin: { users: ['view'], payments: ['view', 'update'], refunds: ['view', 'approve', 'reject'], payouts: ['view', 'update'] },
-  support_admin: { users: ['view'], bookings: ['view'], providers: ['view'], refunds: ['view'] },
-};
-
+// ── Permission check: the canonical helper, not a local copy ──
+// This file used to mirror the matrix and the old "permissions first, matrix
+// second" ordering, so it kept passing long after the middleware changed. It
+// now calls the same function the middleware calls: the role matrix is a
+// ceiling and an admin's stored grants may only narrow it (F10).
 function hasPermission(user: { admin_role?: string; permissions?: string[] }, resource: string, action: string): boolean {
-  const adminRole = (user.admin_role || '').toLowerCase();
-  const isSuperAdmin = adminRole === 'super_admin';
-  if (isSuperAdmin && (!user.permissions || user.permissions.length === 0)) return true;
-  if (user.permissions && user.permissions.length > 0) {
-    return user.permissions.some(p => {
-      const [r, a] = p.split(':');
-      return (r === '*' || r === resource) && (a === '*' || a === action);
-    });
-  }
-  const matrix = PERMISSION_MATRIX[adminRole];
-  if (!matrix) return isSuperAdmin;
-  if (matrix['*']?.includes('*')) return true;
-  const rp = matrix[resource];
-  return !!rp && (rp.includes(action) || rp.includes('*'));
+  return hasCanonicalAdminPermission(
+    { admin_role: user.admin_role, permissions: user.permissions },
+    resource,
+    action
+  );
 }
 
 async function run() {
@@ -73,6 +62,20 @@ async function run() {
     assert(hasPermission(subAdmin, 'admin_management', 'create') === false, 'Sub-admin CANNOT create admins');
     assert(hasPermission(subAdmin, 'settings', 'edit') === false, 'Sub-admin CANNOT edit settings');
 
+    // A grant can never lift an account above its role ceiling (F1).
+    const overGranted = { admin_role: 'support_admin', permissions: ['*:*', 'wallet:credit_wallet'] };
+    assert(hasPermission(overGranted, 'wallet', 'credit_wallet') === false, 'A *:* grant cannot exceed the support_admin ceiling (F1)');
+    assert(hasPermission(overGranted, 'bookings', 'update') === false, '*:* does not grant bookings:update to support_admin (F1)');
+
+    // An unassigned / unknown sub-role has no matrix row and must be denied (F2).
+    assert(hasPermission({ admin_role: undefined, permissions: ['*:*'] }, 'bookings', 'view') === false, 'Unassigned admin_role is denied even with *:* (F2)');
+    assert(hasPermission({ admin_role: '', permissions: [] }, 'bookings', 'view') === false, 'Empty admin_role is denied (F2)');
+    assert(hasPermission({ admin_role: 'root', permissions: ['*:*'] }, 'bookings', 'view') === false, 'Unknown admin_role is denied (F2)');
+
+    // Only super_admin carries the wildcard row, and it must stay explicit.
+    assert(hasPermission({ admin_role: 'super_admin', permissions: [] }, 'any_resource', 'any_action') === true, 'super_admin keeps wildcard via the matrix');
+    assert(hasPermission({ admin_role: 'super_admin', permissions: ['refunds:view'] }, 'wallet', 'credit_wallet') === false, 'super_admin can be narrowed by an explicit grant list');
+
     // ════════════════════════════════════════════
     console.log('\n── (b) Permission changes apply immediately (no re-login) ──');
     // ════════════════════════════════════════════
@@ -84,35 +87,46 @@ async function run() {
       phone: `+91${Date.now().toString().slice(-10)}`,
       password_hash: hashedPw,
       role: 'admin',
-      admin_role: 'support_admin',
-      permissions: ['providers:view'],
+      admin_role: 'finance_admin',
+      permissions: [],
       status: 'active',
       is_email_verified: true,
     });
     const testAdminId = createdUser.id;
 
-    // Check initial permission
+    // Empty grant list = "the role matrix alone". finance_admin's ceiling
+    // already contains wallet:credit_wallet, so it is granted.
     let dbUser = await UserRepository.findById(testAdminId);
     assert(
-      hasPermission({ admin_role: dbUser!.admin_role, permissions: dbUser!.permissions }, 'wallet', 'credit_wallet') === false,
-      'Before update: wallet:credit_wallet denied'
+      hasPermission({ admin_role: dbUser!.admin_role, permissions: dbUser!.permissions }, 'wallet', 'credit_wallet') === true,
+      'Before update: empty grants = full finance_admin matrix (wallet:credit_wallet allowed)'
     );
 
-    // Simulate permission update
+    // Narrow the live account mid-session — no token re-issue, no re-login.
     await UserRepository.update(testAdminId, {
-      permissions: ['providers:view', 'wallet:credit_wallet'],
+      permissions: ['refunds:view'],
     });
 
-    // Re-read from DB
     dbUser = await UserRepository.findById(testAdminId);
     assert(
-      hasPermission({ admin_role: dbUser!.admin_role, permissions: dbUser!.permissions }, 'wallet', 'credit_wallet') === true,
-      'After update: wallet:credit_wallet granted (no re-login needed)'
+      hasPermission({ admin_role: dbUser!.admin_role, permissions: dbUser!.permissions }, 'wallet', 'credit_wallet') === false,
+      'After update: wallet:credit_wallet revoked immediately (no re-login needed)'
     );
 
     assert(
-      hasPermission({ admin_role: dbUser!.admin_role, permissions: dbUser!.permissions }, 'payouts', 'update') === false,
-      'After update: payouts:update still denied'
+      hasPermission({ admin_role: dbUser!.admin_role, permissions: dbUser!.permissions }, 'refunds', 'view') === true,
+      'After update: refunds:view (granted and inside the ceiling) still allowed'
+    );
+
+    // A stored grant is a narrowing filter, never an escalation: a permission
+    // outside the role's matrix row stays denied even when listed.
+    await UserRepository.update(testAdminId, {
+      permissions: ['refunds:view', 'admin_management:create'],
+    });
+    dbUser = await UserRepository.findById(testAdminId);
+    assert(
+      hasPermission({ admin_role: dbUser!.admin_role, permissions: dbUser!.permissions }, 'admin_management', 'create') === false,
+      'After update: admin_management:create is refused (grant outside the role ceiling)'
     );
 
     // ════════════════════════════════════════════
@@ -199,7 +213,7 @@ async function run() {
     assert(recoveryUser!.two_factor_recovery!.length === 7, 'Recovery code consumed (7 remaining)');
 
     // Cleanup
-    await pool.query(`DELETE FROM auth.users WHERE id::text = $1`, [testAdminId]);
+    await pool.query(`DELETE FROM auth.users WHERE id = public.try_uuid($1)`, [testAdminId]);
 
   } catch (error: any) {
     console.error('\n💥 Test error:', error.message);

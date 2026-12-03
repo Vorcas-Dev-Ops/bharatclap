@@ -2,7 +2,11 @@ import { Request, Response, NextFunction } from 'express';
 import axios from 'axios';
 import jwt from 'jsonwebtoken';
 import { getCache, setCache } from '../config/redis';
-import { getInternalServiceKey } from '@bharatclap/shared';
+import {
+  getInternalServiceKey,
+  PERMISSION_MATRIX as CANONICAL_PERMISSION_MATRIX,
+  hasAdminPermission as hasCanonicalAdminPermission,
+} from '@bharatclap/shared';
 
 
 export interface AuthRequest<
@@ -16,32 +20,21 @@ export interface AuthRequest<
     _id: string;
     role: string;
     admin_role?: 'super_admin' | 'operations_admin' | 'support_admin' | 'finance_admin';
+    permissions?: string[];
     name?: string;
     profile_image?: string;
+    status?: string;
+    token_version?: number;
+    subject_type?: string;
   };
 }
 
-export const PERMISSION_MATRIX: Record<string, Record<string, string[]>> = {
-  super_admin: {
-    '*': ['*']
-  },
-  operations_admin: {
-    bookings: ['view', 'update', 'cancel'],
-    providers: ['view', 'update', 'release'],
-    payments: ['view'],
-    refunds: ['view']
-  },
-  finance_admin: {
-    payments: ['view', 'update'],
-    refunds: ['view', 'approve', 'reject'],
-    payouts: ['view', 'update']
-  },
-  support_admin: {
-    bookings: ['view'],
-    providers: ['view'],
-    refunds: ['view']
-  }
-};
+/**
+ * Re-exported for callers that still import the matrix from this module.
+ * The definition itself lives in @bharatclap/shared so booking, provider,
+ * payment and auth cannot drift apart again.
+ */
+export const PERMISSION_MATRIX = CANONICAL_PERMISSION_MATRIX;
 
 export const checkPermission = (resource: string, action: string) => {
   return (req: AuthRequest, res: Response, next: NextFunction): void => {
@@ -49,34 +42,45 @@ export const checkPermission = (resource: string, action: string) => {
       res.status(401).json({ message: 'Not authenticated' });
       return;
     }
+
+    // Only admin principals are authorised here. Every admin access token
+    // carries role==='admin' and is scoped further by admin_role — without an
+    // admin_role there is no scope, so the request is denied (never escalated
+    // to super_admin).
     const userRole = (req.user.role || '').toLowerCase();
-    const adminRole = (req.user.admin_role || '').toLowerCase();
-
-    if (
-      userRole === 'admin' ||
-      userRole === 'super_admin' ||
-      adminRole === 'super_admin' ||
-      !adminRole
-    ) {
-      return next();
-    }
-
-    const role = adminRole || 'super_admin';
-    const permissions = PERMISSION_MATRIX[role] || PERMISSION_MATRIX['super_admin'];
-    if (!permissions) {
-      res.status(403).json({ message: 'Forbidden: Role not found in permission matrix' });
+    if (userRole !== 'admin' && userRole !== 'super_admin') {
+      res.status(403).json({ message: 'Not authorized as an admin' });
       return;
     }
-    if (permissions['*'] && permissions['*'].includes('*')) {
+
+    if (hasCanonicalAdminPermission({ admin_role: req.user.admin_role, permissions: req.user.permissions }, resource, action)) {
       return next();
     }
-    const resourcePermissions = permissions[resource];
-    if (resourcePermissions && (resourcePermissions.includes(action) || resourcePermissions.includes('*'))) {
-      return next();
-    }
+
     res.status(403).json({ message: `Forbidden: Insufficient permissions for ${action} on ${resource}` });
   };
 };
+
+/**
+ * Pure, reusable admin permission check (no Express plumbing) so controllers can
+ * gate a SECONDARY, privileged action mid-handler — e.g. an eligibility
+ * "override" needs bookings.assign_override, which only super_admin has.
+ *
+ * Fails closed: no admin_role means no scope. The role matrix is a ceiling and
+ * the per-admin permissions list may only narrow it.
+ */
+export function hasAdminPermission(
+  user: { role?: string; admin_role?: string; permissions?: string[] } | undefined | null,
+  resource: string,
+  action: string
+): boolean {
+  if (!user) return false;
+  return hasCanonicalAdminPermission(
+    { admin_role: user.admin_role, permissions: user.permissions },
+    resource,
+    action
+  );
+}
 
 const AUTH_SERVICE_URL = process.env.AUTH_SERVICE_URL || 'http://127.0.0.1:5001';
 
@@ -96,7 +100,12 @@ export const protect = async (req: AuthRequest, res: Response, next: NextFunctio
       }
 
       // Verify token locally
-      const decoded = jwt.verify(token, secret) as { id: string };
+      const decoded = jwt.verify(token, secret) as {
+        id: string;
+        role?: string;
+        subject_type?: string;
+        token_version?: number;
+      };
 
       // Try fetching user from cache
       const cacheKey = `user:profile:${decoded.id}`;
@@ -116,7 +125,9 @@ export const protect = async (req: AuthRequest, res: Response, next: NextFunctio
 
         user = response.data;
         if (user) {
-          await setCache(cacheKey, user, 300); // 5-minute TTL
+          // 15s, not 300s: a blocked admin or a bumped token_version must stop
+          // working within seconds, not after the admin access-token lifetime.
+          await setCache(cacheKey, user, 15);
         }
       }
       
@@ -124,13 +135,39 @@ export const protect = async (req: AuthRequest, res: Response, next: NextFunctio
         res.status(401).json({ message: 'Not authorized, user not found' });
         return;
       }
+
+      // Revocation: mirror auth-service protect. A deleted or non-active
+      // account, or a stale token_version (logout / handover / role change),
+      // is refused here instead of being trusted for up to 7 days.
+      if (user.deleted_at || user.isDeleted) {
+        res.status(403).json({ code: 'ACCOUNT_DELETED', message: 'Account has been deleted. Please contact support.' });
+        return;
+      }
+      if (user.status && String(user.status).toLowerCase() !== 'active') {
+        res.status(403).json({ code: 'ACCOUNT_BLOCKED', message: 'Account is suspended or has been deleted. Please contact support.' });
+        return;
+      }
+      const liveVersion = user.token_version ?? user.tokenVersion ?? 0;
+      if ((decoded.token_version ?? 0) !== liveVersion) {
+        res.status(401).json({ code: 'TOKEN_VERSION_INVALID', message: 'Session invalidated: logged out or token version changed' });
+        return;
+      }
       
       req.user = {
-        _id: user._id,
+        _id: String(user._id || user.id),
         role: user.role,
-        admin_role: user.admin_role || 'super_admin',
+        admin_role: (user.admin_role || undefined) as
+          | 'super_admin'
+          | 'operations_admin'
+          | 'support_admin'
+          | 'finance_admin'
+          | undefined,
+        permissions: user.permissions || [],
         name: user.name,
-        profile_image: user.profile_image
+        profile_image: user.profile_image,
+        status: user.status,
+        token_version: liveVersion,
+        subject_type: decoded.subject_type || (user.role === 'admin' ? 'admin' : undefined),
       };
       
       return next();
@@ -157,7 +194,10 @@ export const protect = async (req: AuthRequest, res: Response, next: NextFunctio
 };
 
 export const admin = (req: AuthRequest, res: Response, next: NextFunction): void => {
-  if (req.user && (req.user.role === 'admin' || req.user.role === 'super_admin')) {
+  const role = (req.user?.role || '').toLowerCase();
+  // Role alone is not authorization: the account must also carry an assigned
+  // sub-role, otherwise no matrix row applies and everything downstream denies.
+  if (req.user && (role === 'admin' || role === 'super_admin') && req.user.admin_role) {
     next();
   } else {
     res.status(403).json({ message: 'Not authorized as an admin' });

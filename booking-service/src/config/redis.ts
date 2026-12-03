@@ -7,8 +7,10 @@ const redis = new Redis(redisUrl, {
   connectTimeout: 2000,
   maxRetriesPerRequest: 1,
   retryStrategy(times) {
-    if (times > 2) return null;
-    return Math.min(times * 200, 1000);
+    // Returning null permanently stops ioredis from reconnecting. A single
+    // Redis outage would then leave the cache cold until the process was
+    // restarted. Keep retrying with a capped, growing delay instead.
+    return Math.min(times * 200, 2000);
   }
 });
 

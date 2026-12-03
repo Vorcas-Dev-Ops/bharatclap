@@ -1,6 +1,7 @@
 import { Request, Response } from 'express';
 import axios from 'axios';
 import { ENV } from '../config/env';
+import { Logger } from '../logger/logger';
 
 // ponytail: proxy all chart requests to booking-service which has the real aggregation queries
 const headers = { 'x-internal-service-key': ENV.INTERNAL_SERVICE_KEY };
@@ -13,9 +14,11 @@ async function proxyChart(endpoint: string, req: Request, res: Response) {
     res.json(result.data);
   } catch (err: any) {
     const status = err?.response?.status || 500;
-    const msg = err?.response?.data?.message || err?.message || 'Chart data unavailable';
-    console.warn(`[ChartsController] proxy to booking-service /${endpoint} failed:`, msg);
-    res.status(status).json({ success: false, message: msg });
+    const detail = err?.response?.data?.message || err?.message || 'Chart data unavailable';
+    Logger.warn(`[ChartsController] proxy to booking-service /${endpoint} failed`, { status, detail });
+    // Only deliberate 4xx upstream messages are surfaced; anything else is sanitized
+    const msg = status >= 400 && status < 500 ? detail : 'Chart data unavailable';
+    res.status(status >= 500 ? 502 : status).json({ success: false, message: msg });
   }
 }
 

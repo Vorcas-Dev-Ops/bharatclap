@@ -2,9 +2,9 @@ import express from 'express';
 import { 
   getNotifications, markAsRead, deleteNotification, createNotification, enqueueNotification,
   getAdminNotifications, markAdminAsRead, deleteAdminNotification,
-  markAsDelivered, markAsSeen
+  markAsDelivered, markAsSeen, sendEmailNotification, listStuckEmails
 } from '../controllers/notificationController';
-import { protect, admin } from '../middleware/authMiddleware';
+import { protect, admin, internalOrAdmin } from '../middleware/authMiddleware';
 
 const router = express.Router();
 
@@ -15,9 +15,18 @@ router.delete('/admin/:id', protect, admin, deleteAdminNotification);
 
 router.route('/')
   .get(protect, getNotifications)
-  .post(createNotification); // Internal access allowed, no auth middleware needed
+  // Internal services (booking/refund/...) authenticate with x-internal-service-key;
+  // admins with a JWT. Anonymous callers must never be able to write here: the
+  // endpoint can create fan-out rows for every user on the platform.
+  .post(internalOrAdmin, createNotification);
 
-router.post('/enqueue', enqueueNotification);
+router.post('/enqueue', internalOrAdmin, enqueueNotification);
+
+// Central transactional-email pipeline. Internal services (x-internal-service-key)
+// or an admin enqueue; every send is retried, deduped and recorded.
+router.post('/email', internalOrAdmin, sendEmailNotification);
+// Operational read for the admin monitoring surface (must precede /:id routes).
+router.get('/email/stuck', protect, admin, listStuckEmails);
 
 // Bulk mark all as seen (must be before /:id routes)
 router.put('/seen', protect, markAsSeen);

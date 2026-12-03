@@ -45,7 +45,7 @@ export const enforceSessionLimit = async (
   try {
     const maxDevices = getMaxDevicesForRole(role);
     const dbClient = client || getDb();
-    const whereClause = isAdmin ? 'admin_id = $1' : 'user_id::text = $1';
+    const whereClause = isAdmin ? 'admin_id = $1' : 'user_id = public.try_uuid($1)';
     const activeSessionsRes = await dbClient.query(
       `SELECT id FROM auth.refresh_tokens
        WHERE ${whereClause} AND revoked = FALSE

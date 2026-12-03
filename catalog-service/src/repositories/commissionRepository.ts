@@ -76,7 +76,7 @@ export class CommissionRepository {
       `SELECT cm.*, c.name AS category_name
        FROM catalog.commissions cm
        LEFT JOIN catalog.categories c ON c.id = cm.category_id
-       WHERE cm.id::text = $1 OR cm.legacy_mongo_id = $1
+       WHERE cm.id = public.try_uuid($1) OR cm.legacy_mongo_id = $1
        LIMIT 1`,
       [id]
     );
@@ -88,7 +88,7 @@ export class CommissionRepository {
       `SELECT cm.*, c.name AS category_name
        FROM catalog.commissions cm
        LEFT JOIN catalog.categories c ON c.id = cm.category_id
-       WHERE cm.category_id::text = $1 OR c.legacy_mongo_id = $1
+       WHERE cm.category_id = public.try_uuid($1) OR c.legacy_mongo_id = $1
        LIMIT 1`,
       [categoryId]
     );
@@ -108,7 +108,7 @@ export class CommissionRepository {
       `INSERT INTO catalog.commissions (category_id, percentage)
        VALUES (
          COALESCE(
-           (SELECT id FROM catalog.categories WHERE id::text = $1 OR legacy_mongo_id = $1 LIMIT 1),
+           (SELECT id FROM catalog.categories WHERE id = public.try_uuid($1) OR legacy_mongo_id = $1 LIMIT 1),
            (SELECT id FROM catalog.categories WHERE LOWER(name) = LOWER($2) LIMIT 1)
          ),
          $3
@@ -153,14 +153,14 @@ export class CommissionRepository {
     if (updates.categoryId || updates.category_name) {
       values.push(updates.categoryId || null, updates.category_name || null);
       setClauses.push(`category_id = COALESCE(
-        (SELECT id FROM catalog.categories WHERE id::text = $${values.length - 1} OR legacy_mongo_id = $${values.length - 1} LIMIT 1),
+        (SELECT id FROM catalog.categories WHERE id = public.try_uuid($${values.length - 1}) OR legacy_mongo_id = $${values.length - 1} LIMIT 1),
         (SELECT id FROM catalog.categories WHERE LOWER(name) = LOWER($${values.length}) LIMIT 1),
         category_id
       )`);
     }
 
     const res = await this.pool.query(
-      `UPDATE catalog.commissions SET ${setClauses.join(', ')} WHERE id::text = $1 OR legacy_mongo_id = $1 RETURNING *`,
+      `UPDATE catalog.commissions SET ${setClauses.join(', ')} WHERE id = public.try_uuid($1) OR legacy_mongo_id = $1 RETURNING *`,
       values
     );
     return res.rows[0] ? this.findById(res.rows[0].id) : null;
@@ -168,7 +168,7 @@ export class CommissionRepository {
 
   static async delete(id: string): Promise<boolean> {
     const res = await this.pool.query(
-      `DELETE FROM catalog.commissions WHERE id::text = $1 OR legacy_mongo_id = $1`,
+      `DELETE FROM catalog.commissions WHERE id = public.try_uuid($1) OR legacy_mongo_id = $1`,
       [id]
     );
     return (res.rowCount ?? 0) > 0;

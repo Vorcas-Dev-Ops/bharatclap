@@ -6,7 +6,7 @@ const router = express.Router();
 
 router.route('/')
   .get(protect, admin, checkPermission('refunds', 'view'), getAllRefunds)
-  .post(protect, admin, createRefund);
+  .post(protect, admin, checkPermission('refunds', 'create'), createRefund);
 
 router.route('/:id/status')
   .put(protect, admin, checkPermission('refunds', 'approve'), updateRefundStatus);

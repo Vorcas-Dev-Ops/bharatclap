@@ -45,28 +45,56 @@ const emitSocketEvent = async (userId: string, event: string, data: any) => {
   }
 };
 
+const MAX_MESSAGE_LENGTH = 4000;
+
+// A role string alone is not scope: only an admin holding an assigned sub-role
+// may read or post in a conversation they are not a party to.
+const isAssignedAdmin = (user: any): boolean => {
+  const role = String(user?.role || '').toLowerCase();
+  return (role === 'admin' || role === 'super_admin') && !!user?.admin_role;
+};
+
+// The other party's number is never part of a chat payload: calls go through
+// the masked bridge. Only an assigned admin sees it.
+const withoutPhones = <T extends { customer?: any; provider?: any }>(conv: T): T => ({
+  ...conv,
+  customer: conv.customer ? { id: conv.customer.id, name: conv.customer.name } : conv.customer,
+  provider: conv.provider ? { id: conv.provider.id, name: conv.provider.name } : conv.provider,
+});
+
 // ─── USER / PROVIDER APIS ───────────────────────────────────────────────────
 
 export const getConversations = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
     const user = (req as any).user;
-    const userId = user?._id || user?.id || req.query.user_id;
-    const role = user?.role || req.query.role || 'customer';
+    const userId = user?._id || user?.id;
+    if (!userId) {
+      sendError(res, 401, 'Not authorized', ErrorCodes.UNAUTHORIZED);
+      return;
+    }
+    const admin = isAssignedAdmin(user);
     const bookingId = req.query.booking_id as string;
 
     if (bookingId) {
       const conv = await ChatRepository.findConversationByIdOrBooking(bookingId);
-      sendSuccess(res, 200, 'Conversations retrieved', conv ? [conv] : []);
+      if (!conv) {
+        sendSuccess(res, 200, 'Conversations retrieved', []);
+        return;
+      }
+      if (admin) {
+        sendSuccess(res, 200, 'Conversations retrieved', [conv]);
+        return;
+      }
+      if (!(await ChatRepository.isParticipant(conv.id, String(userId)))) {
+        sendError(res, 403, 'Not authorized for this conversation', ErrorCodes.FORBIDDEN);
+        return;
+      }
+      sendSuccess(res, 200, 'Conversations retrieved', [withoutPhones(conv)]);
       return;
     }
 
-    if (userId) {
-      const conversations = await ChatRepository.findUserConversations(String(userId), String(role));
-      sendSuccess(res, 200, 'Conversations retrieved', conversations);
-      return;
-    }
-
-    sendSuccess(res, 200, 'Conversations retrieved', []);
+    const conversations = await ChatRepository.findUserConversations(String(userId), String(user?.role || 'customer'));
+    sendSuccess(res, 200, 'Conversations retrieved', admin ? conversations : conversations.map(withoutPhones));
   } catch (err) {
     next(err);
   }
@@ -75,10 +103,27 @@ export const getConversations = async (req: Request, res: Response, next: NextFu
 export const getConversationMessages = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
     const conversationId = req.params.conversationId as string;
-    const page = Number(req.query.page) || 1;
-    const limit = Math.min(Number(req.query.limit) || 50, 100);
+    const page = Math.max(1, Math.floor(Number(req.query.page)) || 1);
+    const limit = Math.min(100, Math.max(1, Math.floor(Number(req.query.limit)) || 50));
+    const user = (req as any).user;
+    const userId = user?._id || user?.id;
+    if (!userId) {
+      sendError(res, 401, 'Not authorized', ErrorCodes.UNAUTHORIZED);
+      return;
+    }
 
-    const { messages, total } = await ChatRepository.getMessages(conversationId, page, limit);
+    const conv = await ChatRepository.findConversationByIdOrBooking(conversationId);
+    if (!conv) {
+      // No thread yet (nobody has written): an empty page, not an error.
+      sendSuccess(res, 200, 'Messages retrieved', { messages: [], total: 0, page, limit });
+      return;
+    }
+    if (!isAssignedAdmin(user) && !(await ChatRepository.isParticipant(conv.id, String(userId)))) {
+      sendError(res, 403, 'Not authorized for this conversation', ErrorCodes.FORBIDDEN);
+      return;
+    }
+
+    const { messages, total } = await ChatRepository.getMessages(conv.id, page, limit);
     sendSuccess(res, 200, 'Messages retrieved', { messages, total, page, limit });
   } catch (err) {
     next(err);
@@ -88,28 +133,49 @@ export const getConversationMessages = async (req: Request, res: Response, next:
 export const sendMessage = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
     const conversationId = req.params.conversationId as string;
-    const { text, media, idempotencyKey, bookingId } = req.body;
+    const { media, bookingId } = req.body;
+    const text = typeof req.body.text === 'string' ? req.body.text.trim() : '';
     const user = (req as any).user || {};
-    const senderId = user._id || user.id || req.body.senderId || 'guest_user';
+    const senderId = user._id || user.id;
+    if (!senderId) {
+      sendError(res, 401, 'Not authorized', ErrorCodes.UNAUTHORIZED);
+      return;
+    }
+    const admin = isAssignedAdmin(user);
     const senderName = user.name || req.body.senderName || 'User';
     const senderRole = user.role === 'admin' ? 'admin' : (user.role === 'provider' ? 'provider' : 'customer');
 
-    if (!text?.trim() && !media) {
+    if (!text && !media) {
       sendError(res, 400, 'Message text or media attachment required', ErrorCodes.VALIDATION_ERROR);
       return;
     }
+    if (text.length > MAX_MESSAGE_LENGTH) {
+      sendError(res, 400, `Message is too long (max ${MAX_MESSAGE_LENGTH} characters)`, ErrorCodes.VALIDATION_ERROR);
+      return;
+    }
 
-    // Resolve or create conversation
+    // Resolve the conversation. Only the booking's customer, its assigned
+    // professional or an assigned admin may post in it.
     let conv = await ChatRepository.findConversationByIdOrBooking(conversationId);
-    if (!conv) {
-      let bkg = null;
-      if (bookingId) {
-        bkg = await BookingRepository.findById(bookingId);
+    if (conv) {
+      if (!admin && !(await ChatRepository.isParticipant(conv.id, String(senderId)))) {
+        sendError(res, 403, 'Not authorized for this conversation', ErrorCodes.FORBIDDEN);
+        return;
+      }
+    } else {
+      // First message: the thread is opened against a booking the caller is on.
+      const bookingRef = String(bookingId || conversationId || '');
+      const booking = admin
+        ? await BookingRepository.findById(bookingRef)
+        : await ChatRepository.findBookingForParty(bookingRef, String(senderId));
+      if (!booking) {
+        sendError(res, 404, 'Conversation not found', ErrorCodes.BOOKING_NOT_FOUND);
+        return;
       }
       conv = await ChatRepository.findOrCreateConversation(
-        bookingId || (bkg ? bkg.id : undefined),
-        bkg?.user_id || String(senderId),
-        bkg?.provider_id
+        String(booking.id),
+        String(booking.user_id),
+        booking.provider_id ? String(booking.provider_id) : undefined
       );
     }
 
@@ -118,7 +184,7 @@ export const sendMessage = async (req: Request, res: Response, next: NextFunctio
     const message = await ChatRepository.addMessage({
       conversationId: conv.id,
       senderId: String(senderId),
-      text: text || '',
+      text,
       messageType: media ? 'image' : 'text',
       isIntervention: senderRole === 'admin',
       moderationFlag: modResult.isFlagged ? { reason: modResult.reasons.join(', '), riskScore: modResult.riskScore } : undefined,

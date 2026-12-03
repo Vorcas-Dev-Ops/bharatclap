@@ -2,6 +2,7 @@ import express from 'express';
 import { getAllPayouts, requestPayout, getPayoutById, updatePayoutStatus } from '../controllers/payoutController';
 import { protect, admin, checkPermission, providerOnly } from '../middleware/authMiddleware';
 import { internalAuth } from '../middleware/internalAuth';
+import { adminFinanceLimiter } from '../middleware/adminFinanceLimiter';
 import { getDb } from '../config/db';
 import { recordWalletChangeAndAudit } from '../services/walletLedgerService';
 
@@ -15,7 +16,7 @@ router.route('/:id')
   .get(protect, admin, checkPermission('payouts', 'view'), getPayoutById);
 
 router.route('/:id/status')
-  .put(protect, admin, checkPermission('payouts', 'update'), updatePayoutStatus);
+  .put(protect, admin, checkPermission('payouts', 'update'), adminFinanceLimiter, updatePayoutStatus);
 
 /**
  * Defect J + K: Settlement refund-sync with serialized race protection
@@ -121,9 +122,38 @@ router.post('/internal/refund-sync', internalAuth, async (req: any, res: any) =>
             reason: `Clawback for customer refund on booking ${booking_id}`
           });
         } catch (clawbackErr: any) {
-          // ponytail: clawback failure is logged but doesn't fail the sync.
-          // The settlement is already marked refunded; clawback retries via outbox.
+          // #9: clawback failed but the settlement is already marked 'refunded'.
+          // Enqueue a durable CLAWBACK_RETRY event in the wallet outbox so the
+          // clawback retry worker can re-attempt the wallet debit (idempotent via
+          // reference_type/reference_id). Without this the provider keeps the money.
           console.error(`[REFUND-SYNC] Clawback wallet debit failed: ${clawbackErr.message}`);
+          try {
+            const retryEventId = `clawback_retry:${refund_event_id}`;
+            await db.query(
+              `INSERT INTO provider.wallet_outbox (event_id, provider_id, event_type, payload, status)
+               VALUES ($1, $2, 'SETTLEMENT_CLAWBACK_RETRY', $3::jsonb, 'PENDING')
+               ON CONFLICT (event_id) DO NOTHING`,
+              [
+                retryEventId,
+                String(settlement.provider_id),
+                JSON.stringify({
+                  providerId: String(settlement.provider_id),
+                  amount: refAmt,
+                  refundEventId: refund_event_id,
+                  bookingId: String(booking_id),
+                  settlementId: String(settlement.id),
+                  referenceType: 'SETTLEMENT_CLAWBACK',
+                  referenceId: refund_event_id,
+                  reason: `Clawback for customer refund on booking ${booking_id}`,
+                  lastError: clawbackErr.message
+                })
+              ]
+            );
+            console.warn(`[REFUND-SYNC] ✅ Enqueued CLAWBACK_RETRY ${retryEventId} for worker retry`);
+          } catch (enqueueErr: any) {
+            // Critical: neither the debit nor the retry queue succeeded — page/alert.
+            console.error(`[REFUND-SYNC] CRITICAL: clawback failed AND retry enqueue failed: ${enqueueErr.message}`);
+          }
         }
 
         res.json({ success: true, action: 'clawback_initiated' });

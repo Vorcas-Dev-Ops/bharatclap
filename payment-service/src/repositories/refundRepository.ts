@@ -67,7 +67,7 @@ export class RefundRepository {
   static async findById(id: string, client?: Pool | PoolClient): Promise<RefundEntity | null> {
     const q = client || this.pool;
     const res = await q.query(
-      `SELECT * FROM payment.refunds WHERE id::text = $1 OR legacy_mongo_id = $1 LIMIT 1`,
+      `SELECT * FROM payment.refunds WHERE id = public.try_uuid($1) OR legacy_mongo_id = $1 LIMIT 1`,
       [id]
     );
     return res.rows[0] ? mapRefundRow(res.rows[0]) : null;
@@ -138,9 +138,9 @@ export class RefundRepository {
          status,
          idempotency_key
        ) VALUES (
-         (SELECT id FROM booking.bookings WHERE id::text = $1 OR legacy_mongo_id = $1 LIMIT 1),
-         (SELECT id FROM auth.users WHERE id::text = $2 OR legacy_mongo_id = $2 LIMIT 1),
-         (SELECT id FROM provider.providers WHERE id::text = $3 OR legacy_mongo_id = $3 LIMIT 1),
+         (SELECT id FROM booking.bookings WHERE id = public.try_uuid($1) OR legacy_mongo_id = $1 LIMIT 1),
+         (SELECT id FROM auth.users WHERE id = public.try_uuid($2) OR legacy_mongo_id = $2 LIMIT 1),
+         (SELECT id FROM provider.providers WHERE id = public.try_uuid($3) OR legacy_mongo_id = $3 LIMIT 1),
          $4,
          $5,
          'INR',

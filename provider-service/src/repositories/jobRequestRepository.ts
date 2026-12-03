@@ -46,8 +46,8 @@ export class JobRequestRepository {
       `INSERT INTO provider.job_requests (
          provider_id, booking_id, status, offered_at, expires_at
        ) VALUES (
-         (SELECT id FROM provider.providers WHERE id::text = $1 OR legacy_mongo_id = $1 LIMIT 1),
-         (SELECT id FROM booking.bookings WHERE id::text = $2 OR legacy_mongo_id = $2 OR booking_id = $2 LIMIT 1),
+         (SELECT id FROM provider.providers WHERE id = public.try_uuid($1) OR legacy_mongo_id = $1 LIMIT 1),
+         (SELECT id FROM booking.bookings WHERE id = public.try_uuid($2) OR legacy_mongo_id = $2 OR booking_id = $2 LIMIT 1),
          COALESCE($3, 'pending'),
          NOW(),
          COALESCE($4, NOW() + INTERVAL '60 seconds')
@@ -62,7 +62,7 @@ export class JobRequestRepository {
     const res = await this.pool.query(
       `SELECT * FROM provider.job_requests
        WHERE (booking_id::text = $1 OR booking_id IN (SELECT id FROM booking.bookings WHERE booking_id = $1 OR legacy_mongo_id = $1))
-         AND (provider_id::text = $2 OR provider_id IN (SELECT id FROM provider.providers WHERE legacy_mongo_id = $2))
+         AND (provider_id = public.try_uuid($2) OR provider_id IN (SELECT id FROM provider.providers WHERE legacy_mongo_id = $2))
        ORDER BY offered_at DESC
        LIMIT 1`,
       [bookingId, providerId]
@@ -83,7 +83,7 @@ export class JobRequestRepository {
            responded_at = NOW(),
            response_time_seconds = COALESCE($3, EXTRACT(EPOCH FROM (NOW() - offered_at))::int),
            updated_at = NOW()
-       WHERE (id::text = $1 OR legacy_mongo_id = $1)
+       WHERE (id = public.try_uuid($1) OR legacy_mongo_id = $1)
        RETURNING *`,
       [id, status, responseTimeSeconds || null]
     );

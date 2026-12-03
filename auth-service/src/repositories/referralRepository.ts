@@ -10,7 +10,7 @@ export class ReferralRepository {
     const res = await this.pool.query(
       `SELECT COALESCE(SUM(amount), 0)::float AS total
        FROM auth.referral_rewards
-       WHERE user_id::text = $1 AND status IN ('completed', 'credited')`,
+       WHERE user_id = public.try_uuid($1) AND status IN ('completed', 'credited')`,
       [userId]
     );
     return res.rows[0]?.total ?? 0;
@@ -34,7 +34,7 @@ export class ReferralRepository {
   static async findPendingByReferee(refereeId: string): Promise<any | null> {
     const res = await this.pool.query(
       `SELECT * FROM auth.customer_referrals
-       WHERE referred_id::text = $1 AND status IN ('pending', 'invited', 'booked')
+       WHERE referred_id = public.try_uuid($1) AND status IN ('pending', 'invited', 'booked')
        LIMIT 1`,
       [refereeId]
     );
@@ -46,7 +46,7 @@ export class ReferralRepository {
       `SELECT cr.id, cr.referred_id, cr.status, cr.created_at, u.name, u.phone
        FROM auth.customer_referrals cr
        LEFT JOIN auth.users u ON u.id = cr.referred_id
-       WHERE cr.referrer_id::text = $1
+       WHERE cr.referrer_id = public.try_uuid($1)
        ORDER BY cr.created_at DESC`,
       [userId]
     );
@@ -57,33 +57,92 @@ export class ReferralRepository {
     client: any,
     referralId: string,
     referrerId: string,
-    refereeId: string,
-    rewardAmount: number = 100
+    refereeId: string
   ): Promise<any> {
-    // 1. Update customer_referrals status to 'completed'
-    await client.query(
-      `UPDATE auth.customer_referrals
-       SET status = 'completed', reward_amount = $1, updated_at = NOW()
-       WHERE id::text = $2`,
-      [rewardAmount, referralId]
+    const referralRes = await client.query(
+      `SELECT * FROM auth.customer_referrals
+       WHERE id = public.try_uuid($1)
+       FOR UPDATE`,
+      [referralId]
     );
+    const referral = referralRes.rows[0];
+    if (!referral) throw new Error('Referral not found');
+    if (String(referral.referrer_id) !== String(referrerId) || String(referral.referred_id) !== String(refereeId)) {
+      throw new Error('Referral identity mismatch');
+    }
 
-    // 2. Insert into referral_rewards
+    const existingReward = await client.query(
+      `SELECT * FROM auth.referral_rewards WHERE referral_id = $1 LIMIT 1`,
+      [referral.id]
+    );
+    if (existingReward.rows[0]) {
+      await client.query(
+        `UPDATE auth.customer_referrals SET status = 'completed', updated_at = NOW() WHERE id = $1`,
+        [referral.id]
+      );
+      return { ...existingReward.rows[0], alreadyProcessed: true };
+    }
+    if (referral.status === 'completed') throw new Error('Referral reward ledger is missing');
+
+    const rewardAmount = Number(referral.reward_amount);
+    if (!Number.isFinite(rewardAmount) || rewardAmount <= 0) {
+      throw new Error('Referral has no valid stored reward amount');
+    }
+    if (String(referral.currency || 'INR').toUpperCase() !== 'INR') {
+      throw new Error('Referral reward currency is not supported');
+    }
+
+    const updated = await client.query(
+      `UPDATE auth.customer_referrals
+       SET status = 'completed', updated_at = NOW()
+       WHERE id = $1 AND status IN ('pending', 'invited', 'booked')
+       RETURNING id`,
+      [referral.id]
+    );
+    if (updated.rowCount === 0) throw new Error('Referral is not in a rewardable state');
+
     const rewardRes = await client.query(
       `INSERT INTO auth.referral_rewards (
         user_id, referral_id, amount, currency, reward_type, status
       ) VALUES ($1, $2, $3, 'INR', 'wallet_credit', 'completed')
       RETURNING *`,
-      [referrerId, referralId, rewardAmount]
+      [referrerId, referral.id, rewardAmount]
     );
 
-    // 3. Atomically credit customer wallet in payment schema (P0-1)
     await client.query(
-      `INSERT INTO payment.customer_wallets (customer_id, balance, currency)
-       VALUES ($1, $2, 'INR')
-       ON CONFLICT (customer_id)
-       DO UPDATE SET balance = payment.customer_wallets.balance + EXCLUDED.balance, updated_at = NOW()`,
-      [referrerId, rewardAmount]
+      `INSERT INTO payment.customer_wallets (user_id, balance, currency)
+       VALUES ($1, 0, 'INR')
+       ON CONFLICT (user_id) DO NOTHING`,
+      [referrerId]
+    );
+    const walletRes = await client.query(
+      `SELECT id, balance FROM payment.customer_wallets WHERE user_id = $1 FOR UPDATE`,
+      [referrerId]
+    );
+    const balanceBefore = Number(walletRes.rows[0].balance);
+    const walletUpdate = await client.query(
+      `UPDATE payment.customer_wallets
+       SET balance = balance + $1::NUMERIC, version = version + 1, updated_at = NOW()
+       WHERE user_id = $2
+       RETURNING balance`,
+      [rewardAmount, referrerId]
+    );
+    const balanceAfter = Number(walletUpdate.rows[0].balance);
+
+    await client.query(
+      `INSERT INTO payment.customer_wallet_transactions (
+        user_id, wallet_id, type, amount, balance_before, balance_after,
+        currency, reference_type, reference_id, description
+      ) VALUES ($1, $2, 'referral_credit', $3, $4, $5, 'INR', 'referral', $6, $7)`,
+      [
+        referrerId,
+        walletRes.rows[0].id,
+        rewardAmount,
+        balanceBefore,
+        balanceAfter,
+        referral.id,
+        'Customer referral reward',
+      ]
     );
 
     return rewardRes.rows[0];
@@ -93,7 +152,7 @@ export class ReferralRepository {
     await this.pool.query(
       `UPDATE auth.customer_referrals
        SET status = 'cancelled', updated_at = NOW()
-       WHERE id::text = $1`,
+       WHERE id = public.try_uuid($1)`,
       [referralId]
     );
   }

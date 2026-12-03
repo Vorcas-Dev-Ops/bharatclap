@@ -20,11 +20,14 @@ export const getSettings = async (req: Request, res: Response): Promise<void> =>
     res.json(settings);
   } catch (error: any) {
     console.error('[settingsController] getSettings error:', error.message);
+    // Error path must not invent contact details: this response used to carry a
+    // dummy helpline and a parked-domain support email that the site then
+    // rendered as official. Fall back to the brand name only.
     res.json({
       platform_name: 'BHARATCLAP',
-      support_email: 'support@bharatclap.com',
+      support_email: '',
       platform_logo: '',
-      support_phone: '+91 9876543210'
+      support_phone: ''
     });
   }
 };

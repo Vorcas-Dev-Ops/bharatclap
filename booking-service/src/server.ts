@@ -15,26 +15,38 @@ import { startLeadRefundOutboxPoller } from "./services/leadRefundOutboxPoller";
 import { startSettlementOutboxPoller } from "./services/settlementOutboxPoller";
 import { startEventOutboxPoller } from "./services/eventOutboxPoller";
 import { startRatingOutboxPoller } from "./services/ratingOutboxPoller";
-import { eventBus } from '@bharatclap/shared';
+import { eventBus, validateEnv } from '@bharatclap/shared';
 import redis from './config/redis';
 import { PaymentCollectionAuditRepository } from './repositories/paymentCollectionAuditRepository';
+import { startMaskingScheduler } from './modules/masking/masking.scheduler';
+import { startSlotHoldWorker } from './services/slotHoldWorker';
+import { startRecurringWorker, stopRecurringWorker } from './services/recurringBookingWorker';
 
 dotenv.config();
+
+// Fail fast on an invalid environment: an unknown NODE_ENV, a container that
+// does not state one, or the mock telephony driver in production must abort
+// the boot instead of silently running with development behaviour.
+validateEnv({ serviceName: 'booking-service', usesTelephony: true });
 
 let recoveryTimer: NodeJS.Timeout | null = null;
 let outboxTimer: NodeJS.Timeout | null = null;
 let settlementOutboxTimer: NodeJS.Timeout | null = null;
 let eventOutboxTimer: NodeJS.Timeout | null = null;
 let ratingOutboxTimer: NodeJS.Timeout | null = null;
+let maskingScheduler: { interval: NodeJS.Timeout; stop: () => void } | null = null;
 
 const startServer = async () => {
   const pool = await connectDB();
   eventBus.init(redis);
   startTimeoutWorker();
+  startSlotHoldWorker();
+  startRecurringWorker();
   outboxTimer = startLeadRefundOutboxPoller();
   settlementOutboxTimer = startSettlementOutboxPoller();
   eventOutboxTimer = startEventOutboxPoller();
   ratingOutboxTimer = startRatingOutboxPoller();
+  maskingScheduler = startMaskingScheduler();
   startRecoveryJobs();
 
   const PORT = Number(process.env.PORT) || 5004;
@@ -49,7 +61,9 @@ const startServer = async () => {
     server,
     pgPool: pool,
     queues: [{ close: closeQueue }, { close: () => eventBus.shutdown() }],
-    intervals: [recoveryTimer, outboxTimer, settlementOutboxTimer, eventOutboxTimer, ratingOutboxTimer].filter(Boolean) as NodeJS.Timeout[],
+    intervals: [recoveryTimer, outboxTimer, settlementOutboxTimer, eventOutboxTimer, ratingOutboxTimer, maskingScheduler?.interval].filter(Boolean) as NodeJS.Timeout[],
+    // stop() also clears the scheduler's pending kickoff timeout
+    extraStops: [maskingScheduler?.stop, stopRecurringWorker].filter(Boolean) as Array<() => void>,
   });
 };
 

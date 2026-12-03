@@ -4,17 +4,37 @@ import { getDb } from '../../config/db';
 import { ProviderRepository } from '../../repositories/providerRepository';
 import { ProviderServiceRepository } from '../../repositories/providerServiceRepository';
 import { getCatalogBatch, getUsersBatch } from '../../utils/internalApi';
-import Razorpay from 'razorpay';
-import crypto from 'crypto';
+import { Money } from '@bharatclap/shared';
+import {
+  createRazorpayClient,
+  getRazorpayCredentials,
+  ProviderPaymentVerificationError,
+  verifyCheckoutPayment,
+} from '../../services/providerPaymentVerification';
 import axios from 'axios';
 
 const CATALOG_SERVICE_URL = process.env.CATALOG_SERVICE_URL || 'http://127.0.0.1:5002';
 
-const getRazorpay = () =>
-  new Razorpay({
-    key_id: process.env.RAZORPAY_KEY_ID || '',
-    key_secret: process.env.RAZORPAY_KEY_SECRET || '',
-  });
+class OnboardingOrderError extends Error {
+  constructor(message: string, public readonly statusCode: number) {
+    super(message);
+    this.name = 'OnboardingOrderError';
+  }
+}
+
+const readMoney = (value: unknown, label: string, allowZero = true): Money => {
+  let amount: Money;
+  try {
+    amount = Money.from(value as string | number).round();
+  } catch {
+    throw new OnboardingOrderError(`${label} is invalid`, 400);
+  }
+
+  if ((!allowZero && !amount.isPositive()) || amount.isNegative()) {
+    throw new OnboardingOrderError(`${label} is invalid`, 400);
+  }
+  return amount;
+};
 
 // GET /api/providers/onboarding/starter-kit
 export const getOnboardingStarterKit = async (req: AuthRequest, res: Response): Promise<void> => {
@@ -33,16 +53,33 @@ export const getOnboardingStarterKit = async (req: AuthRequest, res: Response): 
     const sizes = typeof kit.sizes === 'string' ? JSON.parse(kit.sizes) : (kit.sizes || []);
     const images = typeof kit.images === 'string' ? JSON.parse(kit.images) : (kit.images || {});
 
+    const price = readMoney(kit.price, 'Starter kit price', false);
+    const gstRate = readMoney(kit.gst, 'Starter kit GST rate');
+    if (gstRate.gt(Money.from(100))) {
+      throw new OnboardingOrderError('Starter kit GST rate is invalid', 400);
+    }
+    const delivery = readMoney(kit.delivery, 'Delivery charge');
+    const convenience = readMoney(kit.convenience, 'Convenience charge');
+    const gstAmount = Money.percentage(price, gstRate.toNumber()).round();
+    const grandTotal = price.add(gstAmount).add(delivery).add(convenience).round();
+
     res.json({
       ...kit,
       _id: kit.id,
       id: kit.id,
       name: kit.name || 'Provider Starter Kit',
       description: kit.description || '',
-      price: Number(kit.price) || 0,
-      gst: Number(kit.gst) || 18,
-      delivery: Number(kit.delivery) || 0,
-      convenience: Number(kit.convenience) || 0,
+      price: price.toNumber(),
+      gst: gstRate.toNumber(),
+      delivery: delivery.toNumber(),
+      convenience: convenience.toNumber(),
+      pricing: {
+        kitBase: price.toNumber(),
+        kitGst: gstAmount.toNumber(),
+        delivery: delivery.toNumber(),
+        convenience: convenience.toNumber(),
+        grandTotal: grandTotal.toNumber(),
+      },
       estimatedDays: kit.estimated_days ?? kit.estimatedDays ?? 3,
       shippingPartner: kit.shipping_partner || kit.shippingPartner || 'Courier',
       enableLiveTracking: kit.enable_live_tracking ?? kit.enableLiveTracking ?? true,
@@ -55,7 +92,11 @@ export const getOnboardingStarterKit = async (req: AuthRequest, res: Response): 
       images,
     });
   } catch (error: any) {
-    res.status(500).json({ message: error.message });
+    if (error instanceof OnboardingOrderError) {
+      res.status(error.statusCode).json({ success: false, message: error.message });
+      return;
+    }
+    res.status(500).json({ message: 'Starter kit details are temporarily unavailable' });
   }
 };
 
@@ -104,24 +145,363 @@ export const getOnboardingAccessories = async (req: AuthRequest, res: Response):
       url += `&category=${categoryIds[0]}`;
     }
 
-    const { data } = await axios.get(url, { timeout: 3000 }).catch(() => ({ data: [] }));
-    res.json(data);
+    let data: any;
+    try {
+      ({ data } = await axios.get(url, { timeout: 3000 }));
+    } catch {
+      throw new OnboardingOrderError('Accessories are temporarily unavailable', 502);
+    }
+    if (!Array.isArray(data)) {
+      throw new OnboardingOrderError('Accessories are temporarily unavailable', 502);
+    }
+
+    const items = data
+      .filter((item: any) => item?.status === 'active' && String(item?.currency || 'INR').toUpperCase() === 'INR')
+      .map((item: any) => {
+        const price = readMoney(item.price, 'Accessory price', false);
+        return {
+          _id: String(item.id || item._id),
+          title: String(item.title || item.name || 'Accessory'),
+          description: String(item.description || ''),
+          image: item.image || '',
+          price: price.toNumber(),
+          currency: 'INR',
+          status: 'active',
+        };
+      });
+    res.json(items);
   } catch (error: any) {
+    if (error instanceof OnboardingOrderError) {
+      res.status(error.statusCode).json({ success: false, message: error.message });
+      return;
+    }
     res.status(500).json({ message: error.message });
   }
 };
 
 interface IProviderOrderAccessoryItem {
   accessory_id: string;
+  requested_accessory_id?: string;
   name: string;
   quantity: number;
   unit_price: number;
   total_price: number;
 }
 
+interface OnboardingAccessorySelection {
+  accessory_id: string;
+  quantity: number;
+}
+
+interface OnboardingQuote {
+  kit: { id: string; name: string; size: string };
+  kitBase: Money;
+  kitGst: Money;
+  delivery: Money;
+  convenience: Money;
+  gstRate: Money;
+  accessoryItems: IProviderOrderAccessoryItem[];
+  accessorySubtotal: Money;
+  accessoryGst: Money;
+  grandTotal: Money;
+}
+
+export const parseOnboardingAccessorySelection = (accessories: unknown): OnboardingAccessorySelection[] => {
+  if (accessories === undefined || accessories === null) return [];
+  if (!Array.isArray(accessories) || accessories.length > 20) {
+    throw new OnboardingOrderError('A maximum of 20 accessories can be ordered', 400);
+  }
+
+  const selections = accessories.map((item: any): OnboardingAccessorySelection => {
+    const accessoryId = typeof item?.accessory_id === 'string' ? item.accessory_id.trim() : '';
+    const quantity = item?.quantity;
+    if (!accessoryId || typeof quantity !== 'number' || !Number.isSafeInteger(quantity) || quantity < 1 || quantity > 20) {
+      throw new OnboardingOrderError('Accessory selections and quantities are invalid', 400);
+    }
+    return { accessory_id: accessoryId, quantity };
+  });
+
+  if (new Set(selections.map((item) => item.accessory_id)).size !== selections.length) {
+    throw new OnboardingOrderError('Accessory selections are invalid or duplicated', 400);
+  }
+
+  return selections.sort((a, b) => a.accessory_id.localeCompare(b.accessory_id));
+};
+
+const priceOnboardingAccessories = async (
+  selections: OnboardingAccessorySelection[],
+  gstRate: Money
+): Promise<{
+  items: IProviderOrderAccessoryItem[];
+  subtotal: Money;
+  gst: Money;
+}> => {
+  if (selections.length === 0) {
+    return { items: [], subtotal: Money.zero(), gst: Money.zero() };
+  }
+
+  const catalogItems = await Promise.all(selections.map(async ({ accessory_id }) => {
+    try {
+      const { data } = await axios.get(
+        `${CATALOG_SERVICE_URL}/api/accessories/${encodeURIComponent(accessory_id)}`,
+        { timeout: 3000 }
+      );
+      return data;
+    } catch (error: any) {
+      if (error?.response?.status === 404) {
+        throw new OnboardingOrderError('One or more selected accessories are unavailable', 400);
+      }
+      throw new OnboardingOrderError('Accessory pricing is temporarily unavailable', 502);
+    }
+  }));
+
+  const items: IProviderOrderAccessoryItem[] = [];
+  let subtotal = Money.zero();
+
+  for (let index = 0; index < selections.length; index += 1) {
+    const selection = selections[index];
+    const accessory = catalogItems[index];
+    if (!accessory || accessory.status !== 'active' || String(accessory.currency || 'INR').toUpperCase() !== 'INR') {
+      throw new OnboardingOrderError('One or more selected accessories are unavailable', 400);
+    }
+
+    const unitPrice = readMoney(accessory.price, 'Accessory price', false);
+    const totalPrice = unitPrice.mul(selection.quantity).round();
+    subtotal = subtotal.add(totalPrice);
+    items.push({
+      accessory_id: String(accessory.id || accessory._id || selection.accessory_id),
+      requested_accessory_id: selection.accessory_id,
+      name: String(accessory.title || accessory.name || 'Accessory'),
+      quantity: selection.quantity,
+      unit_price: unitPrice.toNumber(),
+      total_price: totalPrice.toNumber(),
+    });
+  }
+
+  return { items, subtotal, gst: Money.percentage(subtotal, gstRate.toNumber()).round() };
+};
+
+const buildOnboardingQuote = async (
+  db: ReturnType<typeof getDb>,
+  kitId: string,
+  kitSize: string,
+  accessories: unknown
+): Promise<OnboardingQuote> => {
+  const selections = parseOnboardingAccessorySelection(accessories);
+  const kitRes = await db.query(
+    `SELECT * FROM provider.starter_kits WHERE id = public.try_uuid($1) OR legacy_mongo_id = $1 LIMIT 1`,
+    [kitId]
+  );
+  const kit = kitRes.rows[0];
+  if (!kit || kit.status !== 'active') {
+    throw new OnboardingOrderError('Active starter kit not found', 404);
+  }
+  if (String(kit.currency || 'INR').toUpperCase() !== 'INR') {
+    throw new OnboardingOrderError('Starter kit currency is not supported', 400);
+  }
+
+  const sizes = typeof kit.sizes === 'string' ? JSON.parse(kit.sizes) : (kit.sizes || []);
+  if (!Array.isArray(sizes) || sizes.length === 0) {
+    throw new OnboardingOrderError('Starter kit sizes are not configured', 400);
+  }
+  const selectedSize = sizes.find((size: any) => String(size?.size) === kitSize);
+  const selectedStock = Number(selectedSize?.stock ?? 0);
+  if (!selectedSize || selectedSize.active === false || !Number.isSafeInteger(selectedStock) || selectedStock <= 0) {
+    throw new OnboardingOrderError('Selected starter kit size is unavailable', 400);
+  }
+
+  const kitBase = readMoney(kit.price, 'Starter kit price', false);
+  const gstRate = readMoney(kit.gst, 'Starter kit GST rate');
+  if (gstRate.gt(Money.from(100))) {
+    throw new OnboardingOrderError('Starter kit GST rate is invalid', 400);
+  }
+  const kitGst = Money.percentage(kitBase, gstRate.toNumber()).round();
+  const delivery = readMoney(kit.delivery, 'Delivery charge');
+  const convenience = readMoney(kit.convenience, 'Convenience charge');
+  const pricedAccessories = await priceOnboardingAccessories(selections, gstRate);
+  const grandTotal = kitBase
+    .add(kitGst)
+    .add(delivery)
+    .add(convenience)
+    .add(pricedAccessories.subtotal)
+    .add(pricedAccessories.gst)
+    .round();
+
+  return {
+    kit: { id: String(kit.id), name: String(kit.name || 'Provider Starter Kit'), size: kitSize },
+    kitBase,
+    kitGst,
+    delivery,
+    convenience,
+    gstRate,
+    accessoryItems: pricedAccessories.items,
+    accessorySubtotal: pricedAccessories.subtotal,
+    accessoryGst: pricedAccessories.gst,
+    grandTotal,
+  };
+};
+
+const serializeOnboardingBreakdown = (quote: OnboardingQuote) => ({
+  kitBase: quote.kitBase.toNumber(),
+  kitGst: quote.kitGst.toNumber(),
+  delivery: quote.delivery.toNumber(),
+  convenience: quote.convenience.toNumber(),
+  accSubtotal: quote.accessorySubtotal.toNumber(),
+  accGst: quote.accessoryGst.toNumber(),
+  grandTotal: quote.grandTotal.toNumber(),
+});
+
+export const onboardingOrderMatchesRequest = (
+  order: any,
+  request: { kitId: string; kitSize: string; accessories: OnboardingAccessorySelection[] }
+): boolean => {
+  try {
+    const storedAmount = Money.from(order.total_amount).round();
+    if (!storedAmount.isPositive() || String(order.currency || 'INR').toUpperCase() !== 'INR') return false;
+
+    const storedItems = typeof order.items === 'string' ? JSON.parse(order.items) : (order.items || {});
+    if (
+      (String(storedItems?.kit?.kit_id) !== request.kitId && String(storedItems?.kit?.requested_kit_id) !== request.kitId) ||
+      String(storedItems?.kit?.size) !== request.kitSize
+    ) {
+      return false;
+    }
+
+    const storedAccessories = Array.isArray(storedItems?.accessories) ? storedItems.accessories : [];
+    if (storedAccessories.length !== request.accessories.length) return false;
+
+    for (const expected of request.accessories) {
+      const stored = storedAccessories.find((item: any) =>
+        String(item?.accessory_id) === expected.accessory_id || String(item?.requested_accessory_id) === expected.accessory_id
+      );
+      if (!stored || Number(stored?.quantity) !== expected.quantity) return false;
+      const unitPrice = Money.from(stored.unit_price).round();
+      const totalPrice = Money.from(stored.total_price).round();
+      if (!unitPrice.isPositive() || unitPrice.mul(expected.quantity).round().toPg() !== totalPrice.toPg()) return false;
+    }
+
+    if (storedItems?.pricing) {
+      const storedGrandTotal = Money.from(storedItems.pricing.grandTotal).round();
+      if (storedGrandTotal.toPg() !== storedAmount.toPg()) return false;
+    }
+
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+export const respondOnboardingOrder = async (
+  res: Response,
+  order: any,
+  request: { kitId: string; kitSize: string; accessories: OnboardingAccessorySelection[] },
+  provider: any
+): Promise<void> => {
+  if (!onboardingOrderMatchesRequest(order, request)) {
+    res.status(409).json({ success: false, message: 'Idempotency key was already used for a different starter kit order' });
+    return;
+  }
+
+  const storedAmount = Money.from(order.total_amount).round();
+  if (order.status === 'paid') {
+    if (!order.razorpay_payment_id || provider.kit_payment_status !== 'PAID') {
+      res.status(409).json({ success: false, message: 'Starter kit order is paid but its payment binding is missing or inconsistent' });
+      return;
+    }
+    res.json({
+      success: true,
+      alreadyProcessed: true,
+      message: 'Starter kit payment was already processed',
+      dbOrderId: order.id,
+      amount: storedAmount.toNumber(),
+      amountPaise: Money.toPaise(storedAmount),
+      currency: 'INR',
+    });
+    return;
+  }
+
+  if (provider.kit_payment_status === 'PAID' || provider.kit_collection_status === 'COLLECTED') {
+    res.status(409).json({ success: false, code: 'KIT_ALREADY_PAID', message: 'Starter kit payment has already been completed.' });
+    return;
+  }
+  if (order.status !== 'pending' || !order.razorpay_order_id) {
+    res.status(409).json({ success: false, message: 'Starter kit order is not payable' });
+    return;
+  }
+
+  const storedItems = typeof order.items === 'string' ? JSON.parse(order.items) : (order.items || {});
+  res.json({
+    success: true,
+    orderId: order.razorpay_order_id,
+    amount: Money.toPaise(storedAmount),
+    currency: 'INR',
+    dbOrderId: order.id,
+    key_id: getRazorpayCredentials().keyId,
+    breakdown: storedItems?.pricing,
+  });
+};
+
+// POST /api/providers/onboarding/quote
+export const quoteOnboarding = async (req: AuthRequest, res: Response): Promise<void> => {
+  try {
+    const userIdStr = String(req.user?.id || req.user?._id);
+    const provider = await ProviderRepository.findByUserId(userIdStr);
+    if (!provider) {
+      res.status(404).json({ message: 'Provider not found' });
+      return;
+    }
+    if (provider.onboarding_status !== 'APPROVED') {
+      res.status(403).json({ success: false, code: 'PROVIDER_NOT_APPROVED', message: 'Provider application must be approved before kit payment.' });
+      return;
+    }
+
+    const kitId = String(req.body?.kitId || '').trim();
+    const kitSize = String(req.body?.kitSize || '').trim();
+    if (!kitId || !kitSize) {
+      res.status(400).json({ success: false, message: 'Starter kit and size are required' });
+      return;
+    }
+
+    const quote = await buildOnboardingQuote(getDb(), kitId, kitSize, req.body?.accessories);
+    res.json({
+      success: true,
+      kit: quote.kit,
+      currency: 'INR',
+      gstRate: quote.gstRate.toNumber(),
+      breakdown: serializeOnboardingBreakdown(quote),
+      accessories: quote.accessoryItems,
+    });
+  } catch (error: any) {
+    if (error instanceof OnboardingOrderError || error instanceof ProviderPaymentVerificationError) {
+      res.status(error.statusCode).json({ success: false, message: error.message });
+      return;
+    }
+    console.error('[ONBOARDING-QUOTE] Error:', error.message);
+    res.status(500).json({ success: false, message: 'Starter kit quote is temporarily unavailable' });
+  }
+};
+
 // POST /api/providers/onboarding/create-order
 export const createOnboardingOrder = async (req: AuthRequest, res: Response): Promise<void> => {
   try {
+    const rawIdempotencyKey = String(
+      req.headers['idempotency-key'] || req.headers['x-idempotency-key'] || req.body?.idempotency_key || ''
+    ).trim();
+    if (!rawIdempotencyKey || rawIdempotencyKey.length > 200) {
+      res.status(400).json({ success: false, message: 'A valid Idempotency-Key header is required' });
+      return;
+    }
+
+    const kitId = String(req.body?.kitId || '').trim();
+    const kitSize = String(req.body?.kitSize || '').trim();
+    if (!kitId || !kitSize) {
+      res.status(400).json({ success: false, message: 'Starter kit and size are required' });
+      return;
+    }
+    const selections = parseOnboardingAccessorySelection(req.body?.accessories);
+    const request = { kitId, kitSize, accessories: selections };
+    const idempotencyKey = `starter_kit:${rawIdempotencyKey}`;
+
     const db = getDb();
     const userIdStr = String(req.user?.id || req.user?._id);
     const provider = await ProviderRepository.findByUserId(userIdStr);
@@ -129,196 +509,118 @@ export const createOnboardingOrder = async (req: AuthRequest, res: Response): Pr
       res.status(404).json({ message: 'Provider not found' });
       return;
     }
-
-    // 1. Provider application must already be approved by admin
     if (provider.onboarding_status !== 'APPROVED') {
       res.status(403).json({
         success: false,
         code: 'PROVIDER_NOT_APPROVED',
-        message: 'Provider application must be approved by admin before kit payment can be processed.'
+        message: 'Provider application must be approved by admin before kit payment can be processed.',
       });
       return;
     }
 
-    // 2. Starter kit already collected lock
+    // Replay is checked before current kit/payment state so a paid purchase remains retryable.
+    const existing = await db.query(
+      `SELECT * FROM provider.provider_orders
+       WHERE provider_id = $1 AND order_type = 'starter_kit' AND idempotency_key = $2
+       LIMIT 1`,
+      [provider.id, idempotencyKey]
+    );
+    if (existing.rows[0]) {
+      await respondOnboardingOrder(res, existing.rows[0], request, provider);
+      return;
+    }
+
     if (provider.kit_collection_status === 'COLLECTED') {
-      res.status(400).json({
+      res.status(409).json({
         success: false,
         code: 'KIT_ALREADY_COMPLETED',
-        message: 'Your starter kit has already been paid for and collected.'
+        message: 'Your starter kit has already been paid for and collected.',
       });
       return;
     }
-
-    // 3. Starter kit already paid lock
     if (provider.kit_payment_status === 'PAID') {
-      res.status(400).json({
+      res.status(409).json({
         success: false,
         code: 'KIT_ALREADY_PAID',
-        message: 'Starter kit payment has already been completed. Please collect your kit at the hub.'
+        message: 'Starter kit payment has already been completed. Please collect your kit at the hub.',
       });
       return;
     }
 
-    const { kitId, kitSize, accessories } = req.body;
-
-    const kitRes = await db.query(
-      `SELECT * FROM provider.starter_kits WHERE id::text = $1 OR legacy_mongo_id = $1 LIMIT 1`,
-      [kitId]
+    const quote = await buildOnboardingQuote(db, kitId, kitSize, selections);
+    const replayAfterQuote = await db.query(
+      `SELECT * FROM provider.provider_orders
+       WHERE provider_id = $1 AND order_type = 'starter_kit' AND idempotency_key = $2
+       LIMIT 1`,
+      [provider.id, idempotencyKey]
     );
-    const kit = kitRes.rows[0];
-    if (!kit) {
-      res.status(404).json({ message: 'Starter kit not found' });
+    if (replayAfterQuote.rows[0]) {
+      await respondOnboardingOrder(res, replayAfterQuote.rows[0], request, provider);
       return;
     }
 
-    const kitBase = Number(kit.price) || 0;
-    const kitGstAmount = Math.round(kitBase * 0.18);
-    const delivery = 0;
-    const convenience = 0;
-    const kitTotal = kitBase + kitGstAmount + delivery + convenience;
-
-    let accSubtotal = 0;
-    const accItems: IProviderOrderAccessoryItem[] = [];
-
-    if (Array.isArray(accessories) && accessories.length > 0) {
-      for (const acc of accessories) {
-        const itemTotal = Number(acc.unit_price) * Number(acc.quantity);
-        accSubtotal += itemTotal;
-        accItems.push({
-          accessory_id: acc.accessory_id,
-          name: acc.name,
-          quantity: acc.quantity,
-          unit_price: acc.unit_price,
-          total_price: itemTotal,
-        });
-      }
-    }
-
-    const accGst = Math.round(accSubtotal * 0.18);
-    const grandTotal = kitTotal + accSubtotal + accGst;
-
-    const idempotencyKey = String(
-      req.headers['idempotency-key'] || req.headers['x-idempotency-key'] || req.body?.idempotency_key || ''
-    ).trim();
-
-    // 1. Idempotency Check by Header / Key
-    if (idempotencyKey) {
-      const existingKeyOrder = await db.query(
-        `SELECT * FROM provider.provider_orders 
-         WHERE provider_id = $1 AND idempotency_key = $2 
-         ORDER BY created_at DESC LIMIT 1`,
-        [provider.id, idempotencyKey]
-      );
-      if (existingKeyOrder.rows.length > 0) {
-        const order = existingKeyOrder.rows[0];
-        res.status(200).json({
-          success: true,
-          orderId: order.razorpay_order_id,
-          amount: Math.round(Number(order.total_amount) * 100),
-          currency: order.currency || 'INR',
-          dbOrderId: order.id,
-          breakdown: {
-            kitBase,
-            kitGst: kitGstAmount,
-            delivery,
-            convenience,
-            accSubtotal,
-            accGst,
-            grandTotal: Number(order.total_amount),
-          },
-        });
-        return;
-      }
-    }
-
-    // 2. Double-Click / Retry Protection: Reuse recent pending order (<15 min) with same amount
-    const recentPendingOrder = await db.query(
-      `SELECT * FROM provider.provider_orders 
-       WHERE provider_id = $1 
-         AND order_type = 'starter_kit' 
-         AND status = 'pending' 
-         AND total_amount = $2 
-         AND razorpay_order_id IS NOT NULL 
-         AND created_at > NOW() - INTERVAL '15 minutes'
-       ORDER BY created_at DESC LIMIT 1`,
-      [provider.id, grandTotal]
-    );
-
-    if (recentPendingOrder.rows.length > 0) {
-      const order = recentPendingOrder.rows[0];
-      res.status(200).json({
-        success: true,
-        orderId: order.razorpay_order_id,
-        amount: Math.round(Number(order.total_amount) * 100),
-        currency: order.currency || 'INR',
-        dbOrderId: order.id,
-        breakdown: {
-          kitBase,
-          kitGst: kitGstAmount,
-          delivery,
-          convenience,
-          accSubtotal,
-          accGst,
-          grandTotal,
-        },
-      });
-      return;
-    }
-
-    // Delete older stale pending orders
-    await db.query(
-      `DELETE FROM provider.provider_orders WHERE provider_id = $1 AND status != 'paid'`,
-      [provider.id]
-    );
-
-    const razorpay = getRazorpay();
+    const credentials = getRazorpayCredentials();
+    const razorpay = createRazorpayClient(credentials);
     const rzpOrder = await razorpay.orders.create({
-      amount: grandTotal * 100,
+      amount: Money.toPaise(quote.grandTotal),
       currency: 'INR',
       receipt: `on_${provider.id.slice(-12)}_${Math.floor(Date.now() / 1000)}`,
+      notes: { provider_id: String(provider.id), purpose: 'STARTER_KIT' },
     });
 
     const itemsPayload = {
       kit: {
-        kit_id: kit.id,
-        kit_name: kit.name,
-        price: kitBase,
-        size: kitSize,
+        kit_id: quote.kit.id,
+        requested_kit_id: kitId,
+        kit_name: quote.kit.name,
+        price: quote.kitBase.toNumber(),
+        size: quote.kit.size,
       },
-      accessories: accItems,
-      razorpay_order_id: rzpOrder.id
+      accessories: quote.accessoryItems,
+      pricing: serializeOnboardingBreakdown(quote),
+      razorpay_order_id: rzpOrder.id,
     };
 
-    const orderRes = await db.query(
-      `INSERT INTO provider.provider_orders (
-         provider_id, order_type, items, total_amount, currency, status, idempotency_key, razorpay_order_id
-       ) VALUES ($1, 'starter_kit', $2::jsonb, $3, 'INR', 'pending', $4, $5)
-       RETURNING *`,
-      [provider.id, JSON.stringify(itemsPayload), grandTotal, idempotencyKey || null, rzpOrder.id]
-    );
+    let orderRes;
+    try {
+      orderRes = await db.query(
+        `INSERT INTO provider.provider_orders (
+           provider_id, order_type, items, total_amount, currency, status, idempotency_key, razorpay_order_id
+         ) VALUES ($1, 'starter_kit', $2::jsonb, $3, 'INR', 'pending', $4, $5)
+         RETURNING *`,
+        [provider.id, JSON.stringify(itemsPayload), quote.grandTotal.toPg(), idempotencyKey, rzpOrder.id]
+      );
+    } catch (error: any) {
+      if (error?.code !== '23505' || error?.constraint !== 'uq_provider_orders_idempotency') throw error;
+      const replay = await db.query(
+        `SELECT * FROM provider.provider_orders
+         WHERE provider_id = $1 AND order_type = 'starter_kit' AND idempotency_key = $2
+         LIMIT 1`,
+        [provider.id, idempotencyKey]
+      );
+      if (!replay.rows[0]) throw error;
+      await respondOnboardingOrder(res, replay.rows[0], request, provider);
+      return;
+    }
 
     const providerOrder = orderRes.rows[0];
-
+    if (!providerOrder) throw new Error('Starter kit order was not persisted');
     res.status(201).json({
       success: true,
       orderId: rzpOrder.id,
-      amount: rzpOrder.amount,
-      currency: rzpOrder.currency,
+      amount: Money.toPaise(quote.grandTotal),
+      currency: 'INR',
       dbOrderId: providerOrder.id,
-      breakdown: {
-        kitBase,
-        kitGst: kitGstAmount,
-        delivery,
-        convenience,
-        accSubtotal,
-        accGst,
-        grandTotal,
-      },
+      key_id: credentials.keyId,
+      breakdown: serializeOnboardingBreakdown(quote),
     });
   } catch (error: any) {
+    if (error instanceof OnboardingOrderError || error instanceof ProviderPaymentVerificationError) {
+      res.status(error.statusCode).json({ success: false, message: error.message });
+      return;
+    }
     console.error('[CREATE-ORDER] Error:', error.message);
-    res.status(500).json({ message: error.message });
+    res.status(500).json({ success: false, message: 'Starter kit order could not be created' });
   }
 };
 
@@ -334,113 +636,166 @@ export const verifyOnboardingPayment = async (req: AuthRequest, res: Response): 
       res.status(404).json({ message: 'Provider profile not found' });
       return;
     }
-
-    // Provider application must already be approved by admin
     if (provider.onboarding_status !== 'APPROVED') {
       res.status(403).json({
         success: false,
         code: 'PROVIDER_NOT_APPROVED',
-        message: 'Provider application must be approved by admin before kit payment can be processed.'
+        message: 'Provider application must be approved by admin before kit payment can be processed.',
       });
       return;
     }
 
-    const { razorpay_order_id, razorpay_payment_id, razorpay_signature, dbOrderId } = req.body;
-
-    if (!dbOrderId || !razorpay_order_id || !razorpay_payment_id || !razorpay_signature) {
+    const {
+      razorpay_order_id: orderId,
+      razorpay_payment_id: paymentId,
+      razorpay_signature: signature,
+      dbOrderId,
+    } = req.body;
+    if (!dbOrderId || !orderId || !paymentId || !signature) {
       res.status(400).json({ message: 'Missing required payment verification parameters' });
       return;
     }
 
-    await client.query('BEGIN');
-
-    // 1. Acquire row lock on provider to serialize concurrent verification calls
-    const pRes = await client.query(
-      `SELECT * FROM provider.providers WHERE id = $1 FOR UPDATE`,
-      [provider.id]
+    const orderRes = await db.query(
+      `SELECT * FROM provider.provider_orders
+       WHERE (id = public.try_uuid($1) OR legacy_mongo_id = $1)
+         AND provider_id = $2 AND order_type = 'starter_kit' LIMIT 1`,
+      [String(dbOrderId), provider.id]
     );
-    const curProvider = pRes.rows[0];
-
-    // Permanent lock: if already collected, kit payment is completely done
-    if (curProvider.kit_collection_status === 'COLLECTED') {
-      await client.query('COMMIT');
-      res.status(400).json({
-        success: false,
-        code: 'KIT_ALREADY_COMPLETED',
-        message: 'Your starter kit has already been paid for and collected.',
-        kit_collection_id: curProvider.kit_collection_id,
-        kit_collection_status: 'COLLECTED',
-        kit_collected_at: curProvider.kit_collected_at
-      });
-      return;
-    }
-
-    // 2. Idempotency Check: if already paid (retry / double-click / webhook replay), return existing result
-    if (curProvider.kit_payment_status === 'PAID') {
-      await client.query('COMMIT');
-      res.status(200).json({
-        success: true,
-        message: 'Starter kit payment is already verified',
-        kit_payment_status: 'PAID',
-        kit_payment_id: curProvider.kit_payment_id || razorpay_payment_id,
-        kit_payment_date: curProvider.kit_payment_date,
-        kit_collection_id: curProvider.kit_collection_id,
-        kit_collection_status: curProvider.kit_collection_status || 'PENDING'
-      });
-      return;
-    }
-
-    // 3. Verify order exists and belongs to this provider
-    const orderRes = await client.query(
-      `SELECT * FROM provider.provider_orders 
-       WHERE (id::text = $1 OR legacy_mongo_id = $1) 
-         AND provider_id = $2 
-         AND order_type = 'starter_kit'
-       FOR UPDATE`,
-      [dbOrderId, provider.id]
-    );
-
-    const order = orderRes.rows[0];
-    if (!order) {
-      await client.query('ROLLBACK');
+    const storedOrder = orderRes.rows[0];
+    if (!storedOrder) {
       res.status(404).json({ message: 'Starter kit order not found or does not belong to this provider' });
       return;
     }
 
-    // 4. Verify cryptographic signature from Razorpay
-    const secret = process.env.RAZORPAY_KEY_SECRET || '';
-    const generated = crypto
-      .createHmac('sha256', secret)
-      .update(`${razorpay_order_id}|${razorpay_payment_id}`)
-      .digest('hex');
-
-    if (generated !== razorpay_signature) {
-      await client.query('ROLLBACK');
-      res.status(400).json({ message: 'Payment signature verification failed' });
+    if (storedOrder.razorpay_order_id !== String(orderId)) {
+      res.status(409).json({ message: 'Submitted Razorpay order does not match the starter kit order' });
+      return;
+    }
+    if (storedOrder.status === 'paid') {
+      if (storedOrder.razorpay_payment_id !== String(paymentId) || provider.kit_payment_status !== 'PAID') {
+        res.status(409).json({ message: 'Starter kit payment binding is inconsistent' });
+        return;
+      }
+      res.json({
+        success: true,
+        alreadyProcessed: true,
+        message: 'Starter kit payment is already verified',
+        kit_payment_status: 'PAID',
+        kit_payment_id: provider.kit_payment_id,
+        kit_payment_date: provider.kit_payment_date,
+        kit_collection_id: provider.kit_collection_id,
+        kit_collection_status: provider.kit_collection_status || 'PENDING',
+      });
+      return;
+    }
+    if (storedOrder.status !== 'pending') {
+      res.status(409).json({ message: 'Starter kit order is not payable' });
+      return;
+    }
+    if (storedOrder.razorpay_payment_id && storedOrder.razorpay_payment_id !== String(paymentId)) {
+      res.status(409).json({ message: 'Starter kit order is already bound to another payment' });
       return;
     }
 
-    // 5. Update order status to paid and attach razorpay payment ID
-    await client.query(
-      `UPDATE provider.provider_orders
-       SET status = 'paid',
-           razorpay_payment_id = $1,
-           updated_at = NOW()
-       WHERE id = $2`,
-      [razorpay_payment_id, order.id]
+    const verified = await verifyCheckoutPayment(
+      { orderId: String(orderId), paymentId: String(paymentId), signature: String(signature) },
+      {
+        id: storedOrder.id,
+        providerId: provider.id,
+        razorpayOrderId: storedOrder.razorpay_order_id,
+        amount: storedOrder.total_amount,
+        currency: storedOrder.currency,
+      }
     );
 
-    // 6. Fetch current hub settings for immutable snapshot at payment time
+    await client.query('BEGIN');
+    const lockedOrderRes = await client.query(
+      `SELECT * FROM provider.provider_orders WHERE id = $1 FOR UPDATE`,
+      [storedOrder.id]
+    );
+    const order = lockedOrderRes.rows[0];
+    const providerRes = await client.query(
+      `SELECT * FROM provider.providers WHERE id = $1 FOR UPDATE`,
+      [provider.id]
+    );
+    const curProvider = providerRes.rows[0];
+
+    if (!order || !curProvider || order.provider_id !== provider.id || order.razorpay_order_id !== verified.orderId) {
+      await client.query('ROLLBACK');
+      res.status(409).json({ message: 'Starter kit order changed during verification' });
+      return;
+    }
+    if (!['pending', 'paid'].includes(order.status)) {
+      await client.query('ROLLBACK');
+      res.status(409).json({ message: 'Starter kit order is not payable' });
+      return;
+    }
+    if (
+      (order.razorpay_payment_id && order.razorpay_payment_id !== verified.paymentId) ||
+      (order.status === 'paid' && order.razorpay_payment_id !== verified.paymentId)
+    ) {
+      await client.query('ROLLBACK');
+      res.status(409).json({ message: 'Starter kit order is already bound to another payment' });
+      return;
+    }
+
+    const paymentUse = await client.query(
+      `SELECT id FROM provider.provider_orders
+       WHERE status = 'paid' AND razorpay_payment_id = $1 AND id <> $2 LIMIT 1`,
+      [verified.paymentId, order.id]
+    );
+    if (paymentUse.rows.length > 0) {
+      await client.query('ROLLBACK');
+      res.status(409).json({ message: 'Payment is already bound to another provider order' });
+      return;
+    }
+
+    const providerPaymentMatches =
+      curProvider.kit_payment_status !== 'PAID' ||
+      curProvider.kit_payment_id === verified.paymentId ||
+      curProvider.kit_payment_id === order.id;
+    if (!providerPaymentMatches) {
+      await client.query('ROLLBACK');
+      res.status(409).json({ message: 'Provider is already bound to a different starter kit payment' });
+      return;
+    }
+
+    if (curProvider.kit_payment_status === 'PAID') {
+      await client.query('COMMIT');
+      res.status(200).json({
+        success: true,
+        alreadyProcessed: true,
+        message: 'Starter kit payment is already verified',
+        kit_payment_status: 'PAID',
+        kit_payment_id: curProvider.kit_payment_id,
+        kit_payment_date: curProvider.kit_payment_date,
+        kit_collection_id: curProvider.kit_collection_id,
+        kit_collection_status: curProvider.kit_collection_status || 'PENDING',
+      });
+      return;
+    }
+
+    if (curProvider.kit_collection_status === 'COLLECTED') {
+      await client.query('ROLLBACK');
+      res.status(409).json({ message: 'Collected starter kit has no matching payment binding' });
+      return;
+    }
+
+    await client.query(
+      `UPDATE provider.provider_orders
+       SET status = 'paid', razorpay_payment_id = $1, updated_at = NOW()
+       WHERE id = $2`,
+      [verified.paymentId, order.id]
+    );
+
     const settingsRes = await client.query(
       `SELECT location_name, collection_address, contact_person, contact_number, collection_instructions, operating_hours
        FROM provider.kit_collection_settings ORDER BY created_at ASC LIMIT 1`
     );
     const hubSnapshot = settingsRes.rows[0] || null;
-
-    // 7. Generate unique collection ID once and preserve if already set
     const collectionId = curProvider.kit_collection_id || `BC-KIT-${Math.floor(100000 + Math.random() * 900000)}`;
 
-    // 8. Update provider row with PAID status, Collection ID, and Hub snapshot
     await client.query(
       `UPDATE provider.providers
        SET kit_payment_status = 'PAID',
@@ -452,27 +807,27 @@ export const verifyOnboardingPayment = async (req: AuthRequest, res: Response): 
            onboarding_step = GREATEST(COALESCE(onboarding_step, 0), 4),
            updated_at = NOW()
        WHERE id = $4`,
-      [razorpay_payment_id, collectionId, hubSnapshot ? JSON.stringify(hubSnapshot) : null, provider.id]
+      [verified.paymentId, collectionId, hubSnapshot ? JSON.stringify(hubSnapshot) : null, provider.id]
     );
 
     await client.query('COMMIT');
-
     res.json({
       success: true,
       message: 'Provider kit payment verified successfully',
       kit_payment_status: 'PAID',
-      kit_payment_id: razorpay_payment_id,
+      kit_payment_id: verified.paymentId,
       kit_payment_date: new Date(),
       kit_collection_id: collectionId,
-      kit_collection_status: 'PENDING'
+      kit_collection_status: 'PENDING',
     });
   } catch (error: any) {
-    try {
-      await client.query('ROLLBACK');
-    } catch {
-      // rollback catch
+    await client.query('ROLLBACK').catch(() => {});
+    if (error instanceof ProviderPaymentVerificationError) {
+      res.status(error.statusCode).json({ success: false, code: error.code, message: error.message });
+      return;
     }
-    res.status(500).json({ message: error.message });
+    console.error('[ONBOARDING] Payment verification error:', error);
+    res.status(500).json({ success: false, message: 'Starter kit payment verification failed' });
   } finally {
     client.release();
   }

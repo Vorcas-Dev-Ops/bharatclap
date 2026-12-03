@@ -61,14 +61,14 @@ export const applyReferralCodeController = async (req: AuthRequest, res: Respons
  */
 export const triggerFirstJobRewardController = async (req: AuthRequest, res: Response): Promise<void> => {
   try {
-    const { providerId, bookingId, completedJobsCount } = req.body;
+    const { providerId, bookingId } = req.body;
 
     if (!providerId || !bookingId) {
       res.status(400).json({ message: 'providerId and bookingId are required' });
       return;
     }
 
-    const result = await evaluateAndProcessFirstJobReward(providerId, bookingId, completedJobsCount || 1);
+    const result = await evaluateAndProcessFirstJobReward(String(providerId), String(bookingId));
     res.json(result);
   } catch (error: any) {
     res.status(500).json({ message: error.message });

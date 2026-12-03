@@ -70,7 +70,7 @@ async function main() {
 
   console.log(`[FRONTEND] Port ${PORT} is free. Starting Next.js dev server...`);
   const frontendDir = path.resolve(__dirname, '../frontend');
-  const child = spawn('npx', ['next', 'dev'], {
+  const child = spawn('npx', ['next', 'dev', '-H', '0.0.0.0'], {
     cwd: frontendDir,
     stdio: 'inherit',
     shell: true

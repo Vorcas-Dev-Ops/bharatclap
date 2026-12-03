@@ -11,8 +11,8 @@ export const getAnalyticsStats = async (req: AuthRequest, res: Response): Promis
     const db = getDb();
     const result = await db.query(`
       SELECT 
-        COUNT(*) FILTER (WHERE status IN ('unassigned_timeout', 'HIGH_DEMAND_TIMEOUT'))::int AS timed_out_count,
-        COUNT(*) FILTER (WHERE status IN ('unassigned_timeout', 'HIGH_DEMAND_TIMEOUT', 'pending', 'provider_searching', 'cancelled'))::int AS total_investigated_count,
+        COUNT(*) FILTER (WHERE status IN ('unassigned_timeout', 'no_availability', 'HIGH_DEMAND_TIMEOUT'))::int AS timed_out_count,
+        COUNT(*) FILTER (WHERE status IN ('unassigned_timeout', 'no_availability', 'HIGH_DEMAND_TIMEOUT', 'pending', 'provider_searching', 'cancelled'))::int AS total_investigated_count,
         COUNT(*) FILTER (WHERE status IN ('pending', 'provider_searching'))::int AS pending_count
       FROM booking.bookings
       WHERE deleted_at IS NULL
@@ -56,7 +56,7 @@ export const getAnalyticsList = async (req: AuthRequest, res: Response): Promise
     let pIdx = 1;
 
     if (statusFilter === 'timeout') {
-      conditions.push(`status IN ('unassigned_timeout', 'HIGH_DEMAND_TIMEOUT')`);
+      conditions.push(`status IN ('unassigned_timeout', 'no_availability', 'HIGH_DEMAND_TIMEOUT')`);
     } else if (statusFilter === 'pending') {
       conditions.push(`status IN ('pending', 'provider_searching')`);
     } else if (statusFilter) {
@@ -104,7 +104,7 @@ export const getAnalyticsList = async (req: AuthRequest, res: Response): Promise
     const mappedBookings = bookings.map((b: any) => {
       const user = userMap.get(String(b.user_id));
       const subservice = subserviceMap.get(String(b.subservice_id));
-      const isTimeout = b.status === 'unassigned_timeout' || b.status === 'HIGH_DEMAND_TIMEOUT';
+      const isTimeout = ['unassigned_timeout', 'no_availability', 'HIGH_DEMAND_TIMEOUT'].includes(b.status);
 
       return {
         _id: b.id,
@@ -148,7 +148,7 @@ export const getBookingResponseDetails = async (req: AuthRequest, res: Response)
     const bookingRes = await db.query(`
       SELECT *
       FROM booking.bookings
-      WHERE (id::text = $1 OR legacy_mongo_id = $1 OR booking_id = $1)
+      WHERE (id = public.try_uuid($1) OR legacy_mongo_id = $1 OR booking_id = $1)
         AND deleted_at IS NULL
       LIMIT 1
     `, [bookingId]);
@@ -173,7 +173,7 @@ export const getBookingResponseDetails = async (req: AuthRequest, res: Response)
     const activities = activitiesRes.rows;
     const user = users.length > 0 ? users[0] : null;
     const subservice = catalogData.subservices.length > 0 ? catalogData.subservices[0] : null;
-    const isTimeout = booking.status === 'unassigned_timeout' || booking.status === 'HIGH_DEMAND_TIMEOUT';
+    const isTimeout = ['unassigned_timeout', 'no_availability', 'HIGH_DEMAND_TIMEOUT'].includes(booking.status);
 
     const candidateProviders = [
       {
@@ -341,7 +341,7 @@ export const exportAnalyticsReport = async (req: AuthRequest, res: Response): Pr
     const result = await db.query(`
       SELECT booking_id, status, created_at, payable_amount
       FROM booking.bookings
-      WHERE status IN ('unassigned_timeout', 'HIGH_DEMAND_TIMEOUT', 'pending', 'provider_searching')
+      WHERE status IN ('unassigned_timeout', 'no_availability', 'HIGH_DEMAND_TIMEOUT', 'pending', 'provider_searching')
         AND deleted_at IS NULL
       LIMIT 100
     `);

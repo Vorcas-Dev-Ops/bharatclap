@@ -1,8 +1,14 @@
 import Redis from 'ioredis';
 import { createAdapter } from '@socket.io/redis-adapter';
 import { Server, Socket } from 'socket.io';
-import jwt from 'jsonwebtoken';
 import { ProviderRepository } from '../repositories/providerRepository';
+import {
+  authenticateSocketToken,
+  bookingIdFromRoom,
+  canAccessAdminTracking,
+  canAccessBookingRoom,
+  type SocketBookingQuery,
+} from './socketAuthorization';
 import { getDb } from '../config/db';
 import { LOCATION_CONFIG } from '../config/locationConfig';
 
@@ -18,18 +24,20 @@ try {
   redisClient = new Redis(redisUrl, {
     maxRetriesPerRequest: 1,
     retryStrategy(times) {
-      if (times > 3) return null;
+      // Returning null permanently stops ioredis from reconnecting. Keep
+      // retrying with a capped, growing delay so a transient Redis outage
+      // does not permanently disable the Redis-backed features.
       return Math.min(times * 100, 2000);
     }
   });
 
   redisClient.on('connect', () => {
-    console.log('🚀 [SOCKET SERVER] Redis connected for live location caching');
+    console.log('🚀 [SOCKET SERVER] Redis connected');
     isRedisAvailable = true;
   });
 
   redisClient.on('error', (err) => {
-    console.warn('⚠️ [SOCKET SERVER] Redis error (using in-memory fallback):', err.message);
+    console.warn('⚠️ [SOCKET SERVER] Redis error:', err.message);
     isRedisAvailable = false;
   });
 
@@ -56,9 +64,6 @@ try {
   console.warn('⚠️ Failed to initialize Redis:', error.message);
 }
 
-// In-memory fallback cache if Redis unavailable
-const localLiveLocationMap = new Map<string, any>();
-
 export interface SocketUser {
   _id: string;
   role: string;
@@ -82,67 +87,55 @@ export const initSocket = (server: any) => {
     } catch {}
   }
 
-  // 1. JWT Authentication Middleware for Socket connections
+  // 1. Every private socket connection requires a verified HS256 identity.
   io.use((socket: Socket, next) => {
+    const authorization = socket.handshake.headers?.authorization;
     const token =
       socket.handshake.auth?.token ||
       socket.handshake.query?.token ||
-      socket.handshake.headers?.authorization?.replace('Bearer ', '');
-
-    if (!token) {
-      // Allow guest/anonymous connections for user tracking views, but socket user data will be undefined
-      return next();
-    }
+      (typeof authorization === 'string' && authorization.startsWith('Bearer ')
+        ? authorization.slice('Bearer '.length)
+        : undefined);
 
     try {
-      const secret = process.env.JWT_SECRET;
-      if (!secret) {
-        console.error('⚠️ [SOCKET AUTH] JWT_SECRET is not configured');
-        return next(new Error('Server configuration error: JWT_SECRET missing'));
-      }
-      const decoded = jwt.verify(token, secret) as any;
-      (socket as any).user = {
-        _id: decoded.id || decoded._id,
-        role: decoded.role || 'user',
-        admin_role: decoded.admin_role || 'super_admin',
-        name: decoded.name,
-      } as SocketUser;
+      (socket as any).user = authenticateSocketToken(token, process.env.JWT_SECRET) as SocketUser;
       next();
-    } catch (err: any) {
-      console.warn(`⚠️ [SOCKET AUTH] JWT verification failed on socket ${socket.id}:`, err.message);
-      next(); // Connect as unauthenticated client
+    } catch {
+      next(new Error('Authentication required'));
     }
   });
 
   io.on('connection', (socket: Socket) => {
     const user: SocketUser | undefined = (socket as any).user;
-    console.log(`📡 Socket connected: ${socket.id} (User: ${user?._id || 'guest'}, Role: ${user?.role || 'guest'})`);
+    console.log(`📡 Socket connected: ${socket.id} (User: ${user?._id}, Role: ${user?.role})`);
 
     if (user?._id) {
       socket.join(user._id);
     }
 
-    // Handle 'join' event from frontend (for connecting unauthenticated/guest clients to their user room)
-    socket.on('join', (data: { userId: string; role: string }) => {
-      const { userId } = data;
-      if (userId) {
-        socket.join(userId.toString());
-        console.log(`📡 Socket ${socket.id} joined user room via 'join' event: ${userId}`);
-      }
-    });
+    // Audience rooms used by platform broadcasts (notification-service ->
+    // POST /api/internal/emit-broadcast). They are joined from the verified JWT
+    // only, never from client-supplied input.
+    if (user?._id) {
+      const isProvider = user.role === 'provider';
+      socket.join(isProvider ? 'providers' : 'customers');
+      socket.join('all');
+    }
 
     // 2. Room Join Authorization Rules
-    socket.on('join_room', async (data: { room: string; booking_id?: string }) => {
-      const { room } = data;
+    socket.on('join_room', async (data: { room?: unknown; booking_id?: string }) => {
+      const room = typeof data?.room === 'string' ? data.room : '';
 
       if (!room) return;
 
-      // Rule: admin:tracking → Admin/Super Admin only
+      // Rule: admin:tracking → an operational admin principal whose signed
+      // sub-role can update bookings. Support/finance roles do not receive the
+      // fleet-wide live location stream.
       if (room === 'admin:tracking') {
-        if (user?.role === 'admin') {
+        if (canAccessAdminTracking(user)) {
           socket.join('admin:tracking');
           socket.emit('room_joined', { room, success: true });
-          console.log(`🔒 Admin ${user._id} joined room admin:tracking`);
+          console.log(`🔒 Admin ${user?._id} joined room admin:tracking`);
         } else {
           socket.emit('error', {
             code: 'UNAUTHORIZED_ROOM_ACCESS',
@@ -152,16 +145,45 @@ export const initSocket = (server: any) => {
         return;
       }
 
-      // Rule: booking:<booking_id> → Allowed for assigned customer or provider
-      if (room.startsWith('booking:')) {
+      // Rule: booking:<booking_id> → the owner, assigned provider auth-user,
+      // or an admin whose signed sub-role permits booking support. Membership
+      // is resolved from PostgreSQL; a client can never nominate another room.
+      const bookingId = bookingIdFromRoom(room);
+      if (bookingId) {
+        let allowed = false;
+        try {
+          allowed = await canAccessBookingRoom(
+            user,
+            bookingId,
+            getDb() as unknown as SocketBookingQuery
+          );
+        } catch (err: any) {
+          console.error(`⚠️ [SOCKET AUTH] Booking room lookup failed for ${bookingId}:`, err.message);
+          socket.emit('error', {
+            code: 'ROOM_ACCESS_CHECK_FAILED',
+            message: 'Room access could not be verified',
+          });
+          return;
+        }
+
+        if (!allowed) {
+          socket.emit('error', {
+            code: 'UNAUTHORIZED_ROOM_ACCESS',
+            message: 'Forbidden: You are not a participant in this booking',
+          });
+          return;
+        }
+
         socket.join(room);
         socket.emit('room_joined', { room, success: true });
         console.log(`🔒 Socket ${socket.id} joined ${room}`);
         return;
       }
 
-      // Legacy fallback join
-      socket.join(room);
+      socket.emit('error', {
+        code: 'UNKNOWN_ROOM',
+        message: 'Forbidden: Unsupported room',
+      });
     });
 
     socket.on('leave_room', (data: { room: string }) => {
@@ -187,7 +209,6 @@ export const initSocket = (server: any) => {
                 [now, provider.id]
               );
 
-              await removeLiveLocationFromRedis(provider.id);
               emitProviderOffline(provider.id, now, 'disconnected');
             }
           } catch (err: any) {
@@ -209,89 +230,12 @@ export const getIO = () => {
 };
 
 /**
- * Save provider live location to Redis with TTL
- */
-export async function saveLiveLocationToRedis(providerId: string, locationData: any): Promise<void> {
-  const payload = JSON.stringify({
-    ...locationData,
-    lastUpdatedAt: locationData.lastUpdatedAt || new Date().toISOString(),
-  });
-
-  if (isRedisAvailable && redisClient) {
-    try {
-      const key = `provider:live_location:${providerId}`;
-      await redisClient.set(key, payload, 'EX', LOCATION_CONFIG.LOCATION_REDIS_TTL_SECONDS);
-      await redisClient.sadd('provider:active_online_set', providerId);
-    } catch (err: any) {
-      console.warn('Redis set failed, storing locally:', err.message);
-      localLiveLocationMap.set(providerId, locationData);
-    }
-  } else {
-    localLiveLocationMap.set(providerId, locationData);
-  }
-}
-
-/**
- * Remove provider live location from Redis cache
- */
-export async function removeLiveLocationFromRedis(providerId: string): Promise<void> {
-  if (isRedisAvailable && redisClient) {
-    try {
-      await redisClient.del(`provider:live_location:${providerId}`);
-      await redisClient.srem('provider:active_online_set', providerId);
-    } catch (err: any) {
-      console.warn('Redis del failed:', err.message);
-      localLiveLocationMap.delete(providerId);
-    }
-  } else {
-    localLiveLocationMap.delete(providerId);
-  }
-}
-
-/**
- * Get all active online/busy live provider locations from Redis
- */
-export async function getLiveLocationsFromRedis(): Promise<any[]> {
-  if (isRedisAvailable && redisClient) {
-    try {
-      const providerIds = await redisClient.smembers('provider:active_online_set');
-      if (!providerIds || providerIds.length === 0) return [];
-
-      const keys = providerIds.map((id) => `provider:live_location:${id}`);
-      const rawRecords = await redisClient.mget(...keys);
-
-      const activeLocations: any[] = [];
-      const expiredIds: string[] = [];
-
-      for (let i = 0; i < rawRecords.length; i++) {
-        const record = rawRecords[i];
-        if (record) {
-          try {
-            activeLocations.push(JSON.parse(record));
-          } catch (e) {
-            // ignore bad json
-          }
-        } else {
-          expiredIds.push(providerIds[i]);
-        }
-      }
-
-      // Cleanup expired keys from set asynchronously
-      if (expiredIds.length > 0) {
-        redisClient.srem('provider:active_online_set', ...expiredIds).catch(() => {});
-      }
-
-      return activeLocations;
-    } catch (err: any) {
-      console.warn('Redis query failed, falling back to local map:', err.message);
-    }
-  }
-
-  return Array.from(localLiveLocationMap.values());
-}
-
-/**
  * Delta Event: Broadcast provider location update
+ *
+ * The consumer is the admin live-tracking map
+ * (`frontend/components/admin/live-tracking/LiveTrackingClient.tsx`), which
+ * listens on the `admin:tracking` room. The authoritative state is the
+ * database (`provider.providers.live_location`); this is only the delta.
  */
 export const emitProviderLocationChanged = (data: {
   provider_id: string;
@@ -356,6 +300,23 @@ export const emitToUser = (userId: string, event: string, data: any) => {
   if (io) {
     io.to(userId.toString()).emit(event, data);
   }
+};
+
+/**
+ * Broadcasts to an audience room ('customers' | 'providers' | 'all').
+ * Returns the number of sockets the event was sent to so the caller can report
+ * whether realtime delivery actually reached anyone.
+ */
+export const emitBroadcast = (
+  channel: 'customers' | 'providers' | 'all',
+  event: string,
+  data: any
+): number => {
+  if (!io) return 0;
+  const room = channel === 'all' ? 'all' : channel;
+  const size = io.sockets.adapter.rooms.get(room)?.size || 0;
+  io.to(room).emit(event, data);
+  return size;
 };
 
 export const isRedisHealthy = (): boolean => {

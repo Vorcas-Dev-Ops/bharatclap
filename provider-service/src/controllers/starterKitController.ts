@@ -134,7 +134,7 @@ export const updateStarterKit = async (req: Request, res: Response) => {
 
     const pool = getDb();
     const existing = await pool.query(
-      `SELECT * FROM provider.starter_kits WHERE id::text = $1 OR legacy_mongo_id = $1 LIMIT 1`,
+      `SELECT * FROM provider.starter_kits WHERE id = public.try_uuid($1) OR legacy_mongo_id = $1 LIMIT 1`,
       [id]
     );
 
@@ -216,7 +216,7 @@ export const deleteStarterKit = async (req: Request, res: Response) => {
     const result = await pool.query(
       `UPDATE provider.starter_kits
        SET status = 'deleted', updated_at = NOW()
-       WHERE id::text = $1 OR legacy_mongo_id = $1
+       WHERE id = public.try_uuid($1) OR legacy_mongo_id = $1
        RETURNING *`,
       [id]
     );

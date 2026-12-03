@@ -1,6 +1,6 @@
 import { Request, Response } from 'express';
 import { AuthRequest } from '../../middleware/authMiddleware';
-import { BookingRepository, mapBookingRow } from '../../repositories/bookingRepository';
+import { BookingRepository, mapBookingRow, mapBookingRowWith } from '../../repositories/bookingRepository';
 import { SlotCapacityRepository } from '../../repositories/slotCapacityRepository';
 import { getDb } from '../../config/db';
 import axios from 'axios';
@@ -9,6 +9,43 @@ import {
   expireJobRequestsForBookings,
   sendNotification,
 } from '../../utils/internalApi';
+import { GracePolicyRepository } from '../../repositories/gracePolicyRepository';
+import { maskPhone } from '../../modules/masking/masking.validators';
+
+/**
+ * Number-masking privacy: an app party must never receive the *other* party's
+ * real number, so the call can only be placed through the bridged click-to-call
+ * endpoint (which routes via the company virtual number). Admin views keep the
+ * real numbers for support. This scrubs every shape the counterpart phone can
+ * appear in on a booking entity (expanded object, id-expanded user, flat alias).
+ */
+function redactCounterpartyPhones(entity: any, hide: 'provider' | 'customer'): void {
+  if (!entity || typeof entity !== 'object') return;
+  const scrub = (obj: any) => {
+    if (obj && typeof obj === 'object' && typeof obj.phone === 'string' && obj.phone) {
+      obj.phone = maskPhone(obj.phone);
+    }
+  };
+  if (hide === 'provider') {
+    scrub(entity.provider);
+    if (entity.provider_id && typeof entity.provider_id === 'object') {
+      scrub(entity.provider_id);
+      scrub(entity.provider_id.user_id);
+    }
+    if (typeof entity.provider_phone === 'string' && entity.provider_phone) {
+      entity.provider_phone = maskPhone(entity.provider_phone);
+    }
+  } else {
+    scrub(entity.user);
+    scrub(entity.customer);
+    if (entity.user_id && typeof entity.user_id === 'object') {
+      scrub(entity.user_id);
+    }
+    if (typeof entity.customer_phone === 'string' && entity.customer_phone) {
+      entity.customer_phone = maskPhone(entity.customer_phone);
+    }
+  }
+}
 
 // @desc    Get all bookings (Admin)
 // @route   GET /api/bookings
@@ -57,21 +94,46 @@ export const getAllBookings = async (req: AuthRequest, res: Response): Promise<v
               u.email AS customer_email,
               p.name AS provider_name,
               p.phone AS provider_phone,
+              p.profile_image AS provider_profile_picture,
+              pp.rating_sum AS provider_rating_sum,
+              pp.rating_count AS provider_rating_count,
               ss.subservice_name,
               ss.base_price AS subservice_base_price,
+              ss.duration AS subservice_duration,
               srv.service_name,
               cat.name AS category_name,
               addr.address_line_1 AS address_line1,
+              addr.address_line_2 AS address_line2,
+              addr.house_no_building,
+              addr.area_locality,
               addr.city,
               addr.state,
-              addr.pincode
+              addr.pincode,
+              addr.landmark,
+              addr.latitude,
+              addr.longitude,
+              sh.id AS slot_hold_id,
+              sh.status AS slot_hold_status,
+              sh.provider_id AS slot_hold_provider_id,
+              sh.slot_date AS slot_hold_date,
+              sh.slot AS slot_hold_slot,
+              sh.expires_at AS slot_hold_expires_at,
+              sh.released_at AS slot_hold_released_at,
+              EXISTS (
+                SELECT 1 FROM payment.payments pay
+                WHERE pay.booking_id = b.id
+                  AND pay.payment_status IN ('Created', 'Attempted', 'Authorized')
+              ) AS payment_attempt_open
        FROM booking.bookings b
        LEFT JOIN auth.users u ON u.id = b.user_id
        LEFT JOIN auth.users p ON p.id = b.provider_id
+       LEFT JOIN provider.providers pp ON pp.user_id = b.provider_id
        LEFT JOIN catalog.subservices ss ON ss.id = b.subservice_id
        LEFT JOIN catalog.services srv ON srv.id = ss.service_id
        LEFT JOIN catalog.categories cat ON cat.id = srv.category_id
        LEFT JOIN auth.addresses addr ON addr.id = b.address_id
+       LEFT JOIN booking.slot_holds sh
+         ON sh.booking_id = b.id AND sh.status IN ('HELD', 'BOOKED')
        WHERE ${whereClause}
        ORDER BY b.created_at DESC
        LIMIT $${values.length - 1} OFFSET $${values.length}`,
@@ -99,19 +161,27 @@ export const getMyBookings = async (req: AuthRequest, res: Response): Promise<vo
     // Auto-transition stale unassigned bookings
     try {
       const timedOutRes = await db.query(
-        `UPDATE booking.bookings
-         SET status = 'unassigned_timeout',
+        `UPDATE booking.bookings b
+         SET status = CASE
+               WHEN EXISTS (SELECT 1 FROM provider.job_requests jr WHERE jr.booking_id = b.id)
+                 THEN 'unassigned_timeout'
+               ELSE 'no_availability'
+             END,
              cancelled_at = NOW(),
-             cancellation_reason = 'No provider accepted within 30 minutes',
+             cancellation_reason = CASE
+               WHEN EXISTS (SELECT 1 FROM provider.job_requests jr WHERE jr.booking_id = b.id)
+                 THEN 'No provider accepted within 30 minutes'
+               ELSE 'No partner or slot was available for the requested time'
+             END,
              version = version + 1,
              updated_at = NOW()
-         WHERE status IN ('pending', 'provider_searching')
-           AND provider_id IS NULL
+         WHERE b.status IN ('pending', 'provider_searching')
+           AND b.provider_id IS NULL
            AND (
-             (provider_search_expires_at IS NOT NULL AND provider_search_expires_at <= NOW())
-             OR (provider_search_expires_at IS NULL AND created_at <= NOW() - INTERVAL '30 minutes')
+             (b.provider_search_expires_at IS NOT NULL AND b.provider_search_expires_at <= NOW())
+             OR (b.provider_search_expires_at IS NULL AND b.created_at <= NOW() - INTERVAL '30 minutes')
            )
-         RETURNING id, booking_id, user_id`
+         RETURNING b.id, b.booking_id, b.user_id, b.status`
       );
 
       if (timedOutRes.rows.length > 0) {
@@ -123,7 +193,7 @@ export const getMyBookings = async (req: AuthRequest, res: Response): Promise<vo
             'Booking Couldn\'t Be Assigned',
             `Sorry! Your booking ${b.booking_id} couldn't be assigned. No provider was available.`,
             'booking_timeout',
-            { bookingId: String(b.id), booking_id: b.booking_id }
+            { bookingId: String(b.id), booking_id: b.booking_id, status: b.status }
           ).catch(() => {});
         }
       }
@@ -133,20 +203,24 @@ export const getMyBookings = async (req: AuthRequest, res: Response): Promise<vo
 
     let whereClause = '';
     const values: any[] = [];
+    // Financials (commission / provider payout) are only exposed to the provider
+    // whose job this is; customers and admins get their own dedicated views.
+    let isProviderView = false;
 
     if (provider && (req.user?.role === 'provider' || req.query.role === 'provider' || req.query.as === 'provider')) {
+      isProviderView = true;
       // ponytail: bookings store auth.users UUID in provider_id, not provider.providers UUID
       const providerUserId = String((provider as any).user_id || (provider as any).userId || req.user?._id);
       values.push(providerUserId);
-      whereClause = `(b.provider_id::text = $1 OR b.provider_id = (SELECT id FROM auth.users WHERE id::text = $1 OR legacy_mongo_id = $1 LIMIT 1))`;
+      whereClause = `(b.provider_id = public.try_uuid($1) OR b.provider_id = (SELECT id FROM auth.users WHERE id = public.try_uuid($1) OR legacy_mongo_id = $1 LIMIT 1))`;
     } else if (provider) {
       const providerUserId = String((provider as any).user_id || (provider as any).userId || req.user?._id);
       values.push(providerUserId, String(req.user?._id));
-      whereClause = `((b.provider_id::text = $1 OR b.provider_id = (SELECT id FROM auth.users WHERE id::text = $1 OR legacy_mongo_id = $1 LIMIT 1))
-                   OR (b.user_id::text = $2 OR b.user_id = (SELECT id FROM auth.users WHERE id::text = $2 OR legacy_mongo_id = $2 LIMIT 1)))`;
+      whereClause = `((b.provider_id = public.try_uuid($1) OR b.provider_id = (SELECT id FROM auth.users WHERE id = public.try_uuid($1) OR legacy_mongo_id = $1 LIMIT 1))
+                   OR (b.user_id = public.try_uuid($2) OR b.user_id = (SELECT id FROM auth.users WHERE id = public.try_uuid($2) OR legacy_mongo_id = $2 LIMIT 1)))`;
     } else {
       values.push(String(req.user?._id));
-      whereClause = `(b.user_id::text = $1 OR b.user_id = (SELECT id FROM auth.users WHERE id::text = $1 OR legacy_mongo_id = $1 LIMIT 1))`;
+      whereClause = `(b.user_id = public.try_uuid($1) OR b.user_id = (SELECT id FROM auth.users WHERE id = public.try_uuid($1) OR legacy_mongo_id = $1 LIMIT 1))`;
     }
 
     whereClause += ' AND b.deleted_at IS NULL';
@@ -167,28 +241,59 @@ export const getMyBookings = async (req: AuthRequest, res: Response): Promise<vo
               u.email AS customer_email,
               p.name AS provider_name,
               p.phone AS provider_phone,
+              p.profile_image AS provider_profile_picture,
+              pp.rating_sum AS provider_rating_sum,
+              pp.rating_count AS provider_rating_count,
               ss.subservice_name,
               ss.base_price AS subservice_base_price,
+              ss.duration AS subservice_duration,
               srv.service_name,
               cat.name AS category_name,
               addr.address_line_1 AS address_line1,
+              addr.address_line_2 AS address_line2,
+              addr.house_no_building,
+              addr.area_locality,
               addr.city,
               addr.state,
-              addr.pincode
+              addr.pincode,
+              addr.landmark,
+              addr.latitude,
+              addr.longitude,
+              sh.id AS slot_hold_id,
+              sh.status AS slot_hold_status,
+              sh.provider_id AS slot_hold_provider_id,
+              sh.slot_date AS slot_hold_date,
+              sh.slot AS slot_hold_slot,
+              sh.expires_at AS slot_hold_expires_at,
+              sh.released_at AS slot_hold_released_at,
+              EXISTS (
+                SELECT 1 FROM payment.payments pay
+                WHERE pay.booking_id = b.id
+                  AND pay.payment_status IN ('Created', 'Attempted', 'Authorized')
+              ) AS payment_attempt_open
        FROM booking.bookings b
        LEFT JOIN auth.users u ON u.id = b.user_id
        LEFT JOIN auth.users p ON p.id = b.provider_id
+       LEFT JOIN provider.providers pp ON pp.user_id = b.provider_id
        LEFT JOIN catalog.subservices ss ON ss.id = b.subservice_id
        LEFT JOIN catalog.services srv ON srv.id = ss.service_id
        LEFT JOIN catalog.categories cat ON cat.id = srv.category_id
        LEFT JOIN auth.addresses addr ON addr.id = b.address_id
+       LEFT JOIN booking.slot_holds sh
+         ON sh.booking_id = b.id AND sh.status IN ('HELD', 'BOOKED')
        WHERE ${whereClause}
        ORDER BY b.created_at DESC
        LIMIT $${values.length - 1} OFFSET $${values.length}`,
       values
     );
 
-    const populated = dataRes.rows.map(mapBookingRow);
+    const populated = dataRes.rows.map((row) => {
+      const entity = mapBookingRowWith(row, { includeProviderFinancials: isProviderView });
+      // A provider listing hides the customer's number; a customer listing hides
+      // the provider's number. Neither app ever needs the counterparty's digits.
+      redactCounterpartyPhones(entity, isProviderView ? 'customer' : 'provider');
+      return entity;
+    });
     res.json({ data: populated, total, page, limit, pages: Math.ceil(total / limit) });
   } catch (error: any) {
     res.status(500).json({ message: error.message });
@@ -207,18 +312,91 @@ export const getBookingById = async (req: AuthRequest, res: Response): Promise<v
     }
 
     const isOwner = String(booking.user_id) === String(req.user?._id);
-    const isAdmin = req.user?.role === 'admin' || req.user?.role === 'super_admin';
-    let isProvider = false;
-    if (req.user?.role === 'provider' && booking.provider_id) {
-      const provider = await getProviderByUserId(req.user._id).catch(() => null);
-      if (provider && String((provider as any)._id) === String(booking.provider_id)) {
-        isProvider = true;
-      }
-    }
+    // A role string alone is not scope: only an admin holding an ASSIGNED
+    // sub-role may bypass the ownership check (F1).
+    const isAdmin = (req.user?.role === 'admin' || req.user?.role === 'super_admin') && !!req.user?.admin_role;
+    // bookings.provider_id stores the assigned professional's auth-user id,
+    // not the provider-profile id.
+    const isProvider = req.user?.role === 'provider'
+      && !!req.user._id
+      && !!booking.provider_id
+      && String(booking.provider_id) === String(req.user._id);
 
     if (!isOwner && !isAdmin && !isProvider) {
       res.status(403).json({ message: 'Not authorized to view this booking' });
       return;
+    }
+
+    // Attach lightweight lineage summaries so the admin/customer UIs can render
+    // parent/child chips without a second round-trip. Both queries are cheap
+    // (partial index `ix_bookings_parent`) and use the same identity idiom as
+    // findById. Errors here fall back to the base booking shape.
+    try {
+      const db = getDb();
+      if (booking.parent_booking_id) {
+        const parentRes = await db.query(
+          `SELECT b.id, b.booking_id, b.status, b.payable_amount, b.scheduled_at
+             FROM booking.bookings b
+            WHERE b.id = $1::uuid`,
+          [String(booking.parent_booking_id)],
+        );
+        if (parentRes.rows[0]) {
+          (booking as any).parent = mapBookingRowWith(parentRes.rows[0]);
+        }
+      }
+      const childRes = await db.query(
+        `SELECT b.id, b.booking_id, b.status, b.payable_amount, b.scheduled_at, b.booking_kind
+           FROM booking.bookings b
+          WHERE b.parent_booking_id = $1::uuid
+            AND b.deleted_at IS NULL
+          ORDER BY b.created_at DESC
+          LIMIT 20`,
+        [String(booking.id)],
+      );
+      if (childRes.rows.length > 0) {
+        (booking as any).children = childRes.rows.map((r: any) => ({
+          id: r.id,
+          booking_id: r.booking_id,
+          status: r.status,
+          payable_amount: r.payable_amount,
+          scheduled_at: r.scheduled_at,
+          booking_kind: r.booking_kind,
+        }));
+      }
+    } catch (lineageErr: any) {
+      // Best-effort lineage; do not fail the booking read over it.
+      console.warn('[getBookingById] lineage summary skipped:', lineageErr?.message || lineageErr);
+    }
+
+    // Authoritative, clock-skew-proof grace countdown data (display-only; the
+    // server never trusts these on the write path). Free-cancel/free-modify windows
+    // are anchored to created_at; the client computes the countdown against the
+    // server_now offset and refreshes on expiry so the fee state is re-read.
+    // Best-effort: no active policy -> the block is simply omitted (enforcement
+    // fails closed independently at the cancel/modify endpoints).
+    try {
+      const policy = await GracePolicyRepository.getActivePolicy();
+      const createdMs = (booking as any).created_at ? new Date((booking as any).created_at).getTime() : NaN;
+      if (Number.isFinite(createdMs)) {
+        (booking as any).server_now = new Date().toISOString();
+        (booking as any).grace = {
+          free_cancel_until: new Date(createdMs + policy.free_cancel_minutes * 60000).toISOString(),
+          cancel_fee: policy.cancel_fee,
+          free_modify_until: new Date(createdMs + policy.free_modify_minutes * 60000).toISOString(),
+          modify_fee: policy.modify_fee,
+          policy_version: policy.policy_version,
+        };
+      }
+    } catch (graceErr: any) {
+      // Never fail the booking read over the grace block.
+      console.warn('[getBookingById] grace block skipped:', graceErr?.message || graceErr);
+    }
+
+    // Number-masking privacy: an app party never sees the counterparty's real
+    // number (calls go through the bridged click-to-call endpoint instead).
+    // Admin retains full numbers for support.
+    if (!isAdmin) {
+      redactCounterpartyPhones(booking, isProvider ? 'customer' : 'provider');
     }
 
     res.json(booking);
@@ -247,8 +425,28 @@ export const getBookingsBatch = async (req: Request, res: Response): Promise<voi
     }
 
     const db = getDb();
+    // The reservation and the open payment attempt travel with the row so the
+    // mapper can derive the same lifecycle state it derives everywhere else.
     const resBatch = await db.query(
-      `SELECT * FROM booking.bookings WHERE id::text = ANY($1::text[]) OR legacy_mongo_id = ANY($1::text[]) OR booking_id = ANY($1::text[])`,
+      `SELECT b.*,
+              sh.id AS slot_hold_id,
+              sh.status AS slot_hold_status,
+              sh.provider_id AS slot_hold_provider_id,
+              sh.slot_date AS slot_hold_date,
+              sh.slot AS slot_hold_slot,
+              sh.expires_at AS slot_hold_expires_at,
+              sh.released_at AS slot_hold_released_at,
+              EXISTS (
+                SELECT 1 FROM payment.payments pay
+                WHERE pay.booking_id = b.id
+                  AND pay.payment_status IN ('Created', 'Attempted', 'Authorized')
+              ) AS payment_attempt_open
+       FROM booking.bookings b
+       LEFT JOIN booking.slot_holds sh
+         ON sh.booking_id = b.id AND sh.status IN ('HELD', 'BOOKED')
+       WHERE b.id::text = ANY($1::text[])
+          OR b.legacy_mongo_id = ANY($1::text[])
+          OR b.booking_id = ANY($1::text[])`,
       [idStrings]
     );
 
@@ -269,7 +467,7 @@ export const getProviderBookingStats = async (req: Request, res: Response): Prom
               COUNT(*)::int AS count,
               COALESCE(SUM(COALESCE(provider_payout, payable_amount * 0.85)), 0)::numeric AS payout
        FROM booking.bookings
-       WHERE (provider_id::text = $1 OR provider_id = (SELECT id FROM auth.users WHERE id::text = $1 OR legacy_mongo_id = $1 LIMIT 1))
+       WHERE (provider_id = public.try_uuid($1) OR provider_id = (SELECT id FROM auth.users WHERE id = public.try_uuid($1) OR legacy_mongo_id = $1 LIMIT 1))
          AND deleted_at IS NULL
        GROUP BY status`,
       [req.params.providerId]
@@ -355,7 +553,9 @@ export const getBookingsByUserId = async (req: Request, res: Response): Promise<
 // @access  Private/Provider
 export const getBookingsByProvider = async (req: AuthRequest, res: Response): Promise<void> => {
   try {
-    const isAdmin = req.user?.role === 'admin' || req.user?.role === 'super_admin';
+    // A role string alone is not scope: only an admin holding an ASSIGNED
+    // sub-role may bypass the ownership check (F1).
+    const isAdmin = (req.user?.role === 'admin' || req.user?.role === 'super_admin') && !!req.user?.admin_role;
     if (!isAdmin) {
       const provider = await getProviderByUserId(req.user?._id || '').catch(() => null);
       if (!provider || String((provider as any)._id) !== String(req.params.providerId)) {
@@ -388,7 +588,7 @@ export const getBookingActivity = async (req: Request, res: Response): Promise<v
     const resActivities = await db.query(
       `SELECT * FROM booking.booking_activities
        WHERE booking_id::text = $1
-          OR booking_id = (SELECT id FROM booking.bookings WHERE id::text = $1 OR legacy_mongo_id = $1 OR booking_id = $1 LIMIT 1)
+          OR booking_id = (SELECT id FROM booking.bookings WHERE id = public.try_uuid($1) OR legacy_mongo_id = $1 OR booking_id = $1 LIMIT 1)
        ORDER BY created_at ASC`,
       [req.params.id]
     );
@@ -481,6 +681,27 @@ export const checkAvailability = async (req: Request, res: Response): Promise<vo
 // @desc    Get completed bookings for backfill reconciliation
 // @route   GET /api/bookings/internal/completed-unsettled?since=ISO_DATE
 // @access  Internal
+
+/**
+ * Explicit booking payment method -> settlement type. Unknown values return
+ * null: the reconciliation must skip the booking instead of guessing a type,
+ * because guessing 'online' pays a partner for money the platform never took.
+ */
+const settlementTypeOf = (paymentMethod: unknown): 'online' | 'cod' | 'provider_upi' | null => {
+  switch (String(paymentMethod || '').trim().toLowerCase()) {
+    case 'online':
+    case 'prepaid':
+      return 'online';
+    case 'cod':
+    case 'cash':
+      return 'cod';
+    case 'provider_upi':
+      return 'provider_upi';
+    default:
+      return null;
+  }
+};
+
 export const getCompletedUnsettledBookings = async (req: Request, res: Response): Promise<void> => {
   try {
     const db = getDb();
@@ -509,7 +730,8 @@ export const getCompletedUnsettledBookings = async (req: Request, res: Response)
       booking_display_id: b.booking_id,
       provider_id: b.provider_id,
       payable_amount: parseFloat(b.payable_amount || 0),
-      payment_type: b.payment_method === 'cod' ? 'cod' : 'online',
+      payment_type: settlementTypeOf(b.payment_method),
+      payment_method: b.payment_method,
       commission_percentage: parseFloat(b.commission_percentage || 15),
       service_name: b.subservice_name || b.variant_name || 'Home Service',
       variant_name: b.variant_name,

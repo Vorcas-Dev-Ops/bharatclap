@@ -1,11 +1,19 @@
 import { Response } from 'express';
 import bcrypt from 'bcryptjs';
+import { ADMIN_ROLES } from '@bharatclap/shared';
 import { AdminRepository } from '../../repositories/adminRepository';
 import { AdminLogRepository } from '../../repositories/adminLogRepository';
+import { RefreshTokenRepository } from '../../repositories/refreshTokenRepository';
 import { AuthRequest } from '../../middleware/authMiddleware';
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 // permission strings that grant admin-management power — require explicit escalation confirmation
 const ESCALATION_PERMISSIONS = ['admin_management:create', 'admin_management:edit', 'admin_management:deactivate', 'admin_management:*'];
+
+const normalizeRole = (value: unknown): string => String(value ?? '').toLowerCase();
+const isValidRole = (value: unknown): boolean =>
+  (ADMIN_ROLES as readonly string[]).includes(normalizeRole(value));
 
 /**
  * POST /api/users/admin/manage-admins
@@ -33,6 +41,20 @@ export const createAdmin = async (req: AuthRequest, res: Response): Promise<void
     if (grantsAdminMgmt && !confirmEscalation) {
       res.status(400).json({
         message: 'Creating an admin with admin_management permissions requires confirmEscalation: true',
+        requiresEscalationConfirmation: true,
+      });
+      return;
+    }
+
+    // F12: creating a super_admin is a privilege escalation in its own right and
+    // needs the same explicit confirmation as granting admin_management.
+    if (admin_role !== undefined && !isValidRole(admin_role)) {
+      res.status(400).json({ message: `Invalid admin_role. Expected one of: ${ADMIN_ROLES.join(', ')}` });
+      return;
+    }
+    if (normalizeRole(admin_role || 'support_admin') === 'super_admin' && !confirmEscalation) {
+      res.status(400).json({
+        message: 'Creating a super_admin requires confirmEscalation: true',
         requiresEscalationConfirmation: true,
       });
       return;
@@ -92,23 +114,115 @@ export const createAdmin = async (req: AuthRequest, res: Response): Promise<void
 
 /**
  * GET /api/users/admin/manage-admins
- * List all admin accounts with role/status/permissions.
+ * Administrator directory plus the role counts the panel displays. Super_admin only.
  */
 export const listAdmins = async (req: AuthRequest, res: Response): Promise<void> => {
   try {
-    const admins = await AdminRepository.listAdmins();
+    const admins = await AdminRepository.listAdminSummaries();
+    const currentUserId = req.user?.id || req.user?._id;
+
+    const byRole: Record<string, number> = {};
+    let activeCount = 0;
+    for (const admin of admins) {
+      byRole[admin.admin_role] = (byRole[admin.admin_role] || 0) + 1;
+      if (admin.status === 'active') activeCount += 1;
+    }
 
     res.json({
       count: admins.length,
-      admins: admins.map(a => ({
-        ...a,
+      activeCount,
+      suspendedCount: admins.length - activeCount,
+      byRole,
+      // The client disables the remove button from these two facts instead of
+      // guessing at permissions.
+      canRemoveAdmins: normalizeRole(req.user?.admin_role) === 'super_admin',
+      currentAdminId: currentUserId,
+      admins: admins.map((admin) => ({
+        ...admin,
         role: 'admin',
-        isLocked: !!a.otp_locked_until && new Date(a.otp_locked_until) > new Date(),
+        isSelf: admin.id === currentUserId,
       })),
     });
   } catch (error: any) {
     console.error('[ADMIN_MGMT] List error:', error.message);
     res.status(500).json({ message: 'Failed to list admins' });
+  }
+};
+
+/**
+ * DELETE /api/users/admin/manage-admins/:id
+ * Remove another administrator. Super_admin only — `admin_management` is absent
+ * from the canonical permission matrix on purpose, so only the wildcard row
+ * reaches the guard that fronts this handler.
+ */
+export const removeAdmin = async (req: AuthRequest, res: Response): Promise<void> => {
+  try {
+    const id = req.params.id as string;
+    if (!UUID_RE.test(id)) {
+      res.status(400).json({ message: 'Invalid administrator id' });
+      return;
+    }
+
+    const target = await AdminRepository.findById(id);
+    if (!target) {
+      res.status(404).json({ message: 'Administrator not found' });
+      return;
+    }
+
+    const currentUserId = req.user?.id || req.user?._id;
+    if (currentUserId && id === currentUserId) {
+      res.status(400).json({ message: 'You cannot remove your own administrator account.' });
+      return;
+    }
+
+    // The platform has to keep one way in. ux_admins_one_super_admin already
+    // limits it to a single active super administrator.
+    if (normalizeRole(target.admin_role) === 'super_admin') {
+      const superAdmins = await AdminRepository.countActiveSuperAdmins();
+      if (superAdmins <= 1) {
+        res.status(400).json({
+          message: 'This is the only super administrator. Promote another account first, then remove this one.',
+        });
+        return;
+      }
+    }
+
+    const removed = await AdminRepository.remove(id);
+    if (!removed) {
+      res.status(409).json({ message: 'This administrator was already removed.' });
+      return;
+    }
+
+    // Sign them out everywhere: token_version moved, so access tokens fail the
+    // live check, and every refresh token for the account is revoked.
+    await RefreshTokenRepository.revokeAllForAdmin(id).catch((error: any) => {
+      console.error('[ADMIN_MGMT] Session revocation failed:', error.message);
+    });
+
+    await AdminLogRepository.createLog({
+      adminId: currentUserId,
+      adminName: req.user?.name || 'Unknown',
+      action: 'ADMIN_REMOVED',
+      targetId: id,
+      details: {
+        target_email: target.email,
+        target_name: target.name,
+        admin_role: target.admin_role,
+        status_before: target.status,
+      },
+      ipAddress: req.ip,
+      userAgent: req.headers['user-agent'] as string,
+    });
+
+    const remaining = await AdminRepository.listAdminSummaries();
+    res.json({
+      message: `${target.name || target.email} can no longer sign in.`,
+      removedId: id,
+      count: remaining.length,
+    });
+  } catch (error: any) {
+    console.error('[ADMIN_MGMT] Remove error:', error.message);
+    res.status(500).json({ message: 'Failed to remove admin' });
   }
 };
 
@@ -140,6 +254,25 @@ export const updateAdmin = async (req: AuthRequest, res: Response): Promise<void
       if (grantsAdminMgmt && !confirmEscalation) {
         res.status(400).json({
           message: 'Granting admin_management permissions requires confirmEscalation: true',
+          requiresEscalationConfirmation: true,
+        });
+        return;
+      }
+    }
+
+    // F12: promoting an account to super_admin must be an explicit, confirmed
+    // act — previously only the `permissions[]` contents were checked, so
+    // `PATCH {admin_role:'super_admin'}` was a silent full-privilege grant.
+    if (admin_role !== undefined) {
+      if (!isValidRole(admin_role)) {
+        res.status(400).json({ message: `Invalid admin_role. Expected one of: ${ADMIN_ROLES.join(', ')}` });
+        return;
+      }
+      const isPromotionToSuper =
+        normalizeRole(admin_role) === 'super_admin' && normalizeRole(targetAdmin.admin_role) !== 'super_admin';
+      if (isPromotionToSuper && !confirmEscalation) {
+        res.status(400).json({
+          message: 'Promoting an admin to super_admin requires confirmEscalation: true',
           requiresEscalationConfirmation: true,
         });
         return;

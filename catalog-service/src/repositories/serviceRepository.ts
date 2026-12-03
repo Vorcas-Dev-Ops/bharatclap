@@ -108,7 +108,7 @@ export class ServiceRepository {
 
     if (options.categoryId && options.categoryId !== 'all') {
       values.push(options.categoryId);
-      conditions.push(`(s.category_id::text = $${values.length} OR c.legacy_mongo_id = $${values.length})`);
+      conditions.push(`(s.category_id = public.try_uuid($${values.length}) OR c.legacy_mongo_id = $${values.length})`);
     }
 
     if (options.gender && ['men', 'women'].includes(options.gender)) {
@@ -131,9 +131,15 @@ export class ServiceRepository {
              c.name AS category_name,
              c.icon AS category_icon,
              c.requires_gender_selection AS category_requires_gender_selection,
-             (SELECT COUNT(*)::int FROM catalog.subservices ss WHERE ss.service_id = s.id AND ss.deleted_at IS NULL) AS subservices_count
+             COALESCE(sc.subservices_count, 0) AS subservices_count
       FROM catalog.services s
       LEFT JOIN catalog.categories c ON c.id = s.category_id
+      LEFT JOIN (
+        SELECT service_id, COUNT(*)::int AS subservices_count
+        FROM catalog.subservices
+        WHERE deleted_at IS NULL
+        GROUP BY service_id
+      ) sc ON sc.service_id = s.id
       WHERE ${conditions.join(' AND ')}
       ORDER BY s.created_at DESC
       LIMIT $${values.length - 1} OFFSET $${values.length}
@@ -153,7 +159,7 @@ export class ServiceRepository {
               (SELECT COUNT(*)::int FROM catalog.subservices ss WHERE ss.service_id = s.id AND ss.deleted_at IS NULL) AS subservices_count
        FROM catalog.services s
        LEFT JOIN catalog.categories c ON c.id = s.category_id
-       WHERE (s.id::text = $1 OR s.legacy_mongo_id = $1) AND s.deleted_at IS NULL
+       WHERE (s.id = public.try_uuid($1) OR s.legacy_mongo_id = $1) AND s.deleted_at IS NULL
        LIMIT 1`,
       [id]
     );
@@ -193,7 +199,7 @@ export class ServiceRepository {
         category_id, service_name, slug, description, base_price, duration,
         images, is_featured, gender_applicability, status
       ) VALUES (
-        (SELECT id FROM catalog.categories WHERE id::text = $1 OR legacy_mongo_id = $1 LIMIT 1),
+        (SELECT id FROM catalog.categories WHERE id = public.try_uuid($1) OR legacy_mongo_id = $1 LIMIT 1),
         $2, $3, $4, $5, $6, $7, $8, $9, $10
       ) RETURNING *`,
       [
@@ -248,7 +254,7 @@ export class ServiceRepository {
     const res = await this.pool.query(
       `UPDATE catalog.services
        SET ${setClauses.join(', ')}
-       WHERE (id::text = $1 OR legacy_mongo_id = $1) AND deleted_at IS NULL
+       WHERE (id = public.try_uuid($1) OR legacy_mongo_id = $1) AND deleted_at IS NULL
        RETURNING *`,
       values
     );
@@ -259,7 +265,7 @@ export class ServiceRepository {
     const res = await this.pool.query(
       `UPDATE catalog.services
        SET deleted_at = NOW(), status = 'inactive', updated_at = NOW()
-       WHERE (id::text = $1 OR legacy_mongo_id = $1) AND deleted_at IS NULL`,
+       WHERE (id = public.try_uuid($1) OR legacy_mongo_id = $1) AND deleted_at IS NULL`,
       [id]
     );
     return (res.rowCount ?? 0) > 0;

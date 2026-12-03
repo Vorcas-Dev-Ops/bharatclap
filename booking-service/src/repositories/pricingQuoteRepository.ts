@@ -107,11 +107,11 @@ export class PricingQuoteRepository {
        ) VALUES (
          $1,
          COALESCE(
-           (SELECT id FROM auth.users WHERE id::text = $2 OR legacy_mongo_id = $2 LIMIT 1),
+           (SELECT id FROM auth.users WHERE id = public.try_uuid($2) OR legacy_mongo_id = $2 LIMIT 1),
            '00000000-0000-0000-0000-000000000000'::uuid
          ),
          COALESCE(
-           (SELECT id FROM catalog.subservices WHERE id::text = $3 OR legacy_mongo_id = $3 LIMIT 1),
+           (SELECT id FROM catalog.subservices WHERE id = public.try_uuid($3) OR legacy_mongo_id = $3 LIMIT 1),
            (SELECT id FROM catalog.subservices LIMIT 1)
          ),
          $4, $5, $6

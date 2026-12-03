@@ -1,5 +1,7 @@
 import { Pool, PoolClient } from 'pg';
 import { getDb } from '../config/db';
+import { buildDispatchMetricsSql } from '@bharatclap/shared';
+import type { DispatchCandidateMetrics } from '../services/dispatch/candidateRanking';
 
 export interface ProviderEntity {
   id: string;
@@ -17,6 +19,9 @@ export interface ProviderEntity {
   gender?: string;
   wallet_balance: number;
   walletBalance: number;
+  /** Lead-fee credits (migration 092): one credit waives one ₹100 lead fee. */
+  lead_balance: number;
+  leadBalance: number;
   reserved_balance: number;
   credit_limit: number;
   is_wallet_blocked: boolean;
@@ -45,6 +50,7 @@ export interface ProviderEntity {
   cod_due_balance: number;
   is_dispatch_blocked_by_cod: boolean;
   onboarding_status: 'DRAFT' | 'UNDER_REVIEW' | 'ACTION_REQUIRED' | 'APPROVED' | 'REJECTED' | 'SUSPENDED';
+  kyc_rejection_reason?: string | null;
   onboarding_step: number;
   onboarding_draft?: any;
   kit_payment_status?: string;
@@ -79,6 +85,14 @@ export interface ProviderEntity {
     status: string;
     verified_at?: Date;
   };
+  service_locations?: any[];
+  aadhaar_last4?: string;
+  verification_docs?: {
+    selfie_url?: string;
+    id_proof_url?: string;
+    aadhaar_front_url?: string;
+    aadhaar_back_url?: string;
+  };
 }
 
 export const mapProviderRow = (row: any): ProviderEntity => {
@@ -110,6 +124,9 @@ export const mapProviderRow = (row: any): ProviderEntity => {
     gender: row.gender,
     wallet_balance: Number(row.wallet_balance) || 0,
     walletBalance: Number(row.wallet_balance) || 0,
+    // Lead-fee credits (migration 092). One credit waives one ₹100 lead fee.
+    lead_balance: Number(row.lead_balance) || 0,
+    leadBalance: Number(row.lead_balance) || 0,
     reserved_balance: Number(row.reserved_balance) || 0,
     credit_limit: Number(row.credit_limit) || 0,
     is_wallet_blocked: Boolean(row.is_wallet_blocked),
@@ -135,6 +152,7 @@ export const mapProviderRow = (row: any): ProviderEntity => {
     cod_due_balance: Number(row.cod_due_balance) || 0,
     is_dispatch_blocked_by_cod: Boolean(row.is_dispatch_blocked_by_cod),
     onboarding_status: row.onboarding_status || 'DRAFT',
+    kyc_rejection_reason: row.kyc_rejection_reason || null,
     onboarding_step: Number(row.onboarding_step) || 0,
     onboarding_draft: row.onboarding_draft,
     kit_payment_status: row.kit_payment_status,
@@ -159,6 +177,10 @@ export const mapProviderRow = (row: any): ProviderEntity => {
     legacy_mongo_id: row.legacy_mongo_id,
     created_at: new Date(row.created_at || Date.now()),
     updated_at: new Date(row.updated_at || Date.now()),
+    // The soft-delete marker. It has to be mapped: the account-state guards
+    // check it, and an unmapped field made every "deleted provider" check
+    // unreachable.
+    deleted_at: row.deleted_at ? new Date(row.deleted_at) : null,
     bank_details: row.account_holder_name ? {
       account_holder_name: row.account_holder_name,
       account_number_last4: row.account_number_last4,
@@ -167,7 +189,11 @@ export const mapProviderRow = (row: any): ProviderEntity => {
       branch: row.branch,
       status: row.bank_status || 'pending',
       verified_at: row.bank_verified_at ? new Date(row.bank_verified_at) : undefined,
-    } : undefined
+    } : undefined,
+    // Onboarding evidence (migration 048) — consumed by the app AuthGate and admin review
+    service_locations: Array.isArray(row.service_locations) ? row.service_locations : [],
+    aadhaar_last4: row.aadhaar_last4 || undefined,
+    verification_docs: row.verification_docs && typeof row.verification_docs === 'object' ? row.verification_docs : {}
   };
 };
 
@@ -242,6 +268,78 @@ export class ProviderRepository {
       [userId]
     );
     return legacyRes.rows[0] ? mapProviderRow(legacyRes.rows[0]) : null;
+  }
+
+  /**
+   * Looks up the provider row of an auth user WITHOUT the soft-delete filter.
+   *
+   * `findByUserId` only ever sees live rows, so every "this partner has no
+   * provider profile" decision it feeds is wrong for a soft-deleted provider:
+   * the deleted row still occupies `ux_provider_user`, so a re-provision attempt
+   * dies on a unique violation and the caller turns that into a 500. This is the
+   * only lookup that can see the deleted row and let the caller answer with a
+   * deliberate state instead of an error.
+   *
+   * A live row wins over a deleted one when a user somehow has both.
+   */
+  static async findByUserIdIncludingDeleted(userId: string, client?: PoolClient): Promise<ProviderEntity | null> {
+    if (!userId) return null;
+    const q = client || this.pool;
+    if (isUuid(userId)) {
+      const res = await q.query(
+        `${BASE_PROVIDER_SELECT}
+         WHERE p.user_id = $1
+         ORDER BY (p.deleted_at IS NULL) DESC, p.created_at DESC
+         LIMIT 1`,
+        [userId]
+      );
+      if (res.rows[0]) return mapProviderRow(res.rows[0]);
+    }
+    const legacyRes = await q.query(
+      `${BASE_PROVIDER_SELECT}
+       WHERE p.legacy_mongo_id = $1
+       ORDER BY (p.deleted_at IS NULL) DESC, p.created_at DESC
+       LIMIT 1`,
+      [userId]
+    );
+    return legacyRes.rows[0] ? mapProviderRow(legacyRes.rows[0]) : null;
+  }
+
+  /**
+   * Creates the provider profile of a first-time partner, race-safe.
+   *
+   * The partner app calls GET /providers/me right after the OTP login and can
+   * fire more than one of those requests at once. A plain INSERT then lets one
+   * request win and turns the other into `duplicate key value violates unique
+   * constraint "ux_provider_user"`. ON CONFLICT DO NOTHING makes the loser fall
+   * back to the winner's row instead of failing.
+   *
+   * `created` tells the caller whether this call is the one that made the row:
+   * only the creator may run the once-only wallet bootstrap.
+   */
+  static async provisionForUser(
+    userId: string,
+    opts: { availabilityStatus?: string } = {}
+  ): Promise<{ provider: ProviderEntity; created: boolean }> {
+    const res = await this.pool.query(
+      `INSERT INTO provider.providers (
+         user_id, availability_status, kyc_status, onboarding_status, onboarding_step
+       ) VALUES ($1, COALESCE($2, 'offline'), 'pending', 'DRAFT', 0)
+       ON CONFLICT (user_id) DO NOTHING
+       RETURNING id`,
+      [userId, opts.availabilityStatus || null]
+    );
+
+    if (res.rows[0]) {
+      const created = await this.findById(res.rows[0].id);
+      if (created) return { provider: created, created: true };
+    }
+
+    // The row already existed (a concurrent request won the race, or the
+    // partner profile was soft-deleted). Re-read it so the caller can tell
+    // those two cases apart.
+    const existing = await this.findByUserIdIncludingDeleted(userId);
+    return { provider: existing!, created: false };
   }
 
   static async findByProviderCode(code: string): Promise<ProviderEntity | null> {
@@ -320,6 +418,11 @@ export class ProviderRepository {
       `p.kit_payment_status = 'PAID'`,
       `p.kit_collection_status = 'COLLECTED'`,
       `p.access_status = 'ACTIVE'`,
+      // Per-partner dispatch eligibility pause (migration 089). Independent of
+      // the global subscription-eligibility switch: a paused partner is not a
+      // candidate in ANY tier. Their bookings, wallet and app access are not
+      // affected by this flag.
+      `p.dispatch_paused = FALSE`,
       `p.is_online = TRUE`,
       `p.live_location IS NOT NULL`,
       `ST_DWithin(p.live_location, ST_SetSRID(ST_MakePoint($1, $2), 4326)::geography, $3)`
@@ -346,7 +449,7 @@ export class ProviderRepository {
       values.push(options.subserviceId);
       joinSubservice = `
         INNER JOIN provider.provider_services ps ON ps.provider_id = p.id AND ps.is_active = TRUE
-        INNER JOIN provider.provider_service_subservices pss ON pss.provider_service_id = ps.id AND (pss.subservice_id::text = $${values.length})
+        INNER JOIN provider.provider_service_subservices pss ON pss.provider_service_id = ps.id AND (pss.subservice_id = public.try_uuid($${values.length}))
       `;
     }
 
@@ -376,6 +479,65 @@ export class ProviderRepository {
       ...mapProviderRow(row),
       distance_meters: Number(row.distance_meters) || 0
     }));
+  }
+
+  /**
+   * The grouped dispatch metrics for a set of candidate partners.
+   *
+   * ONE query returns everything the dispatch machinery needs per candidate:
+   *
+   *   quotaUsedToday   — how many bookings they have been assigned today
+   *                      (the daily booking quota usage). Counted from the
+   *                      append-only `booking.assignment_history` ledger plus
+   *                      the reconciliation term for assignment shapes that
+   *                      write no ledger row.
+   *   jobsToday        — bookings assigned to them today (workload signal)
+   *   activeJobCount   — bookings they are currently working on
+   *   acceptedCount    — accepted offers in the acceptance window
+   *   declinedCount    — rejected + expired offers in the acceptance window
+   *   genuineReviewCount — completed-job reviews
+   *   ratingSum / ratingCount — the raw rating signal (never average_rating,
+   *                      which is frozen at 4.50 for every new partner)
+   *   hasPriorityPackage — the partner holds an active priority lead package
+   *
+   * The SQL is built by the SHARED module, so the provider-service candidate
+   * filter and the booking-service authoritative gate read the same numbers
+   * and cannot drift apart (D16).
+   */
+  static async getDispatchCandidateMetrics(
+    providerDocIds: string[]
+  ): Promise<Map<string, DispatchCandidateMetrics>> {
+    const result = new Map<string, DispatchCandidateMetrics>();
+    const ids = (providerDocIds || []).filter((id) => isUuid(id));
+    if (ids.length === 0) return result;
+
+    const sql = buildDispatchMetricsSql('$1', '$2');
+    try {
+      const res = await this.pool.query(sql.text, [ids, 30]);
+      for (const row of res.rows) {
+        const key = String(row.provider_doc_id);
+        result.set(key, {
+          quotaUsedToday: Number(row.quota_used_today) || 0,
+          jobsToday: Number(row.jobs_today) || 0,
+          activeJobCount: Number(row.active_job_count) || 0,
+          acceptedCount: Number(row.accepted_count) || 0,
+          declinedCount: Number(row.declined_count) || 0,
+          genuineReviewCount: Number(row.genuine_review_count) || 0,
+          ratingSum: Number(row.rating_sum) || 0,
+          ratingCount: Number(row.rating_count) || 0,
+          hasPriorityPackage: Boolean(row.has_priority_package),
+        });
+      }
+    } catch (err: any) {
+      // The metrics are an ADVISORY signal for the candidate filter. A failure
+      // to read them must never take dispatch down — fall back to the neutral
+      // defaults (every candidate looks like it has no quota usage and no
+      // rating), which reproduces today's behaviour.
+      console.warn(
+        `[DISPATCH METRICS] Could not read candidate metrics: ${err?.message || err}`
+      );
+    }
+    return result;
   }
 
   static async updateLocation(providerId: string, latitude: number, longitude: number): Promise<boolean> {

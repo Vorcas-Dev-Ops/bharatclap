@@ -16,6 +16,12 @@ export const connectRedis = async () => {
   }
 };
 
+export const closeRedis = async (): Promise<void> => {
+  if (redisClient.isOpen) {
+    await redisClient.quit();
+  }
+};
+
 const memoryStore = new Map<string, { value: string; expiresAt: number }>();
 
 export const getCache = async <T>(key: string): Promise<T | null> => {

@@ -2,6 +2,7 @@ import { Request, Response } from 'express';
 import { UserRepository } from '../../repositories/userRepository';
 import { AdminRepository } from '../../repositories/adminRepository';
 import { AdminLogRepository } from '../../repositories/adminLogRepository';
+import { listOtpAudit, otpRetentionDays } from '../../services/otpAuditService';
 import bcrypt from 'bcryptjs';
 
 // @desc    Get all users
@@ -293,6 +294,94 @@ export const searchUsersInternal = async (req: Request, res: Response): Promise<
       phone: u.phone,
       role: u.role
     })));
+  } catch (error: any) {
+    res.status(500).json({ message: error.message });
+  }
+};
+
+// Whitelists for the OTP audit log — every filter is matched against a known
+// enum so an unexpected value degrades to "no filter" instead of an error and
+// can never widen into arbitrary SQL.
+const OTP_AUDIT_PURPOSES = ['LOGIN_REGISTRATION', 'PASSWORD_RESET', 'PHONE_CHANGE', 'ACCOUNT_DELETION'];
+const OTP_AUDIT_STATUSES = ['active', 'consumed', 'locked'];
+const OTP_AUDIT_CHANNELS = ['sms', 'email'];
+
+const normDate = (v: unknown): string | undefined => {
+  const s = String(v || '').trim();
+  if (!s) return undefined;
+  const d = new Date(s);
+  return Number.isNaN(d.getTime()) ? undefined : d.toISOString();
+};
+
+// @desc    Centralized OTP audit log (customer web + partner/provider).
+//          Trace only — never the code digits. Access is itself audited.
+// @route   GET /api/users/admin/otp-log
+// @access  Private/Admin (users:view)
+export const getOtpAuditLog = async (req: Request, res: Response): Promise<void> => {
+  try {
+    const page = Math.max(1, Number(req.query.page) || 1);
+    const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 20));
+
+    let audience = String(req.query.audience || '').toLowerCase().trim();
+    if (audience === 'partner') audience = 'provider';
+    if (audience !== 'customer' && audience !== 'provider') audience = '';
+
+    const statusRaw = String(req.query.status || '').toLowerCase().trim();
+    const status = OTP_AUDIT_STATUSES.includes(statusRaw) ? statusRaw : undefined;
+
+    const channelRaw = String(req.query.channel || '').toLowerCase().trim();
+    const channel = OTP_AUDIT_CHANNELS.includes(channelRaw) ? channelRaw : undefined;
+
+    const purposeRaw = String(req.query.purpose || '').toUpperCase().trim();
+    const purpose = OTP_AUDIT_PURPOSES.includes(purposeRaw) ? purposeRaw : undefined;
+
+    const search = String(req.query.search || '').trim().slice(0, 100) || undefined;
+    const from = normDate(req.query.from);
+    const to = normDate(req.query.to);
+
+    const { data, total } = await listOtpAudit({
+      page,
+      limit,
+      audience: audience || undefined,
+      purpose,
+      status,
+      channel,
+      from,
+      to,
+      search,
+    });
+
+    // Audit that this admin opened the OTP log (who/what filters/results).
+    const adminUser: any = (req as any).user || {};
+    await AdminLogRepository.createLog({
+      adminId: adminUser.id || adminUser._id || null,
+      adminName: adminUser.name || 'Admin',
+      action: 'OTP_AUDIT_LOG_VIEWED',
+      details: {
+        page,
+        limit,
+        audience: audience || null,
+        purpose: purpose || null,
+        status: status || null,
+        channel: channel || null,
+        from: from || null,
+        to: to || null,
+        searched: Boolean(search),
+        resultCount: total,
+      },
+      ipAddress: req.ip,
+      userAgent: req.headers['user-agent'],
+    });
+
+    res.status(200).json({
+      success: true,
+      data,
+      total,
+      page,
+      limit,
+      pages: Math.max(1, Math.ceil(total / limit)),
+      retentionDays: otpRetentionDays(),
+    });
   } catch (error: any) {
     res.status(500).json({ message: error.message });
   }

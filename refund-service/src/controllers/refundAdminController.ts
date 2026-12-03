@@ -2,6 +2,125 @@ import { Request, Response } from 'express';
 import { getInternalServiceKey } from '@bharatclap/shared';
 import { getDb } from '../config/db';
 import { RefundRepository } from '../repositories/refundRepository';
+import { AuthRequest } from '../middleware/authMiddleware';
+
+/**
+ * Finance & Revenue read surface (Phase 1) — refund-service owns the refund
+ * lifecycle over `payment.refunds`. Date-scoped so the admin BFF can place a
+ * refund in the correct period on the refund COMPLETION basis (processed_at),
+ * with still-pending refunds shown separately (Correction D; acceptance gate
+ * 4: a payment captured in one period and refunded in another appears in both,
+ * each on its own basis). Money is summed as NUMERIC and returned as strings.
+ */
+export const getFinanceRefundSummary = async (req: AuthRequest, res: Response): Promise<void> => {
+  try {
+    const pool = getDb();
+    const tz = String(req.query.tz || 'Asia/Kolkata');
+    const fromStr = String(req.query.from || '').trim();
+    const toStr = String(req.query.to || '').trim();
+
+    // Completed refunds windowed on completion ts; pending windowed on request
+    // time, kept as a SEPARATE lane so money never double-counts.
+    const bounds: any[] = [];
+    if (fromStr) bounds.push(new Date(fromStr));
+    if (toStr) bounds.push(new Date(toStr));
+
+    let completedClause = '';
+    { let c = 1; if (fromStr) completedClause += ` AND processed_at >= $${c++}`; if (toStr) completedClause += ` AND processed_at < $${c++}`; }
+
+    let monthlyClause = '';
+    { let c = 2; if (fromStr) monthlyClause += ` AND processed_at >= $${c++}`; if (toStr) monthlyClause += ` AND processed_at < $${c++}`; }
+
+    let pendingClause = '';
+    { let c = 1; if (fromStr) pendingClause += ` AND created_at >= $${c++}`; if (toStr) pendingClause += ` AND created_at < $${c++}`; }
+
+    const [completedRes, monthlyRes, pendingRes] = await Promise.all([
+      pool.query(
+        `SELECT COUNT(*)::int AS count, COALESCE(SUM(refund_amount), 0)::text AS amount
+         FROM payment.refunds
+         WHERE status = 'COMPLETED'${completedClause}`,
+        bounds
+      ),
+      pool.query(
+        `SELECT to_char(date_trunc('month', processed_at AT TIME ZONE $1), 'YYYY-MM') AS month,
+                COUNT(*)::int AS count, COALESCE(SUM(refund_amount), 0)::text AS amount
+         FROM payment.refunds
+         WHERE status = 'COMPLETED'${monthlyClause}
+         GROUP BY 1 ORDER BY 1 ASC`,
+        [tz, ...bounds]
+      ),
+      pool.query(
+        `SELECT COUNT(*)::int AS count, COALESCE(SUM(refund_amount), 0)::text AS amount
+         FROM payment.refunds
+         WHERE status IN ('MANUAL_REVIEW', 'REQUESTED', 'PROCESSING', 'PENDING_GATEWAY')${pendingClause}`,
+        bounds
+      ),
+    ]);
+
+    res.json({
+      success: true,
+      data: {
+        dateBasis: { completed: 'refund_completion_ts', pending: 'refund_request_ts' },
+        timezone: tz,
+        completed: {
+          count: Number(completedRes.rows[0]?.count || 0),
+          amount: completedRes.rows[0]?.amount || '0.00',
+        },
+        pending: {
+          count: Number(pendingRes.rows[0]?.count || 0),
+          amount: pendingRes.rows[0]?.amount || '0.00',
+        },
+        monthly: monthlyRes.rows.map((m: any) => ({
+          month: m.month,
+          count: Number(m.count || 0),
+          amount: m.amount,
+        })),
+      },
+    });
+  } catch (err: any) {
+    res.status(500).json({ success: false, message: err?.message });
+  }
+};
+
+/**
+ * Per-booking REFUND state, batched, reading ONLY payment.refunds (refund-
+ * service owns the refund lifecycle). The admin BFF merges this onto booking-
+ * service transaction rows by booking id, so a refund captured in one period
+ * and completed in another is attributed correctly (Correction D / gate 4).
+ */
+export const getFinanceRefundState = async (req: AuthRequest, res: Response): Promise<void> => {
+  try {
+    const pool = getDb();
+    const ids = String(req.query.ids || '').split(',').map((s) => s.trim()).filter(Boolean).slice(0, 500);
+    if (ids.length === 0) {
+      res.json({ success: true, data: { byBookingId: {} } });
+      return;
+    }
+    const r = await pool.query(
+      `SELECT booking_id::text AS booking_id,
+              BOOL_OR(status = 'COMPLETED')                                     AS refunded,
+              COALESCE(SUM(refund_amount) FILTER (WHERE status = 'COMPLETED'), 0)::text AS refunded_amount,
+              MAX(processed_at) FILTER (WHERE status = 'COMPLETED')             AS completed_at,
+              BOOL_OR(status IN ('MANUAL_REVIEW','REQUESTED','PROCESSING','PENDING_GATEWAY')) AS pending
+       FROM payment.refunds
+       WHERE booking_id = ANY($1::uuid[])
+       GROUP BY booking_id`,
+      [ids]
+    );
+    const byBookingId: Record<string, any> = {};
+    for (const row of r.rows) {
+      byBookingId[String(row.booking_id)] = {
+        refunded: !!row.refunded,
+        refundedAmount: row.refunded_amount ?? '0.00',
+        refundedAt: row.completed_at ? new Date(row.completed_at).toISOString() : null,
+        pending: !!row.pending,
+      };
+    }
+    res.json({ success: true, data: { byBookingId } });
+  } catch (err: any) {
+    res.status(500).json({ success: false, message: err?.message });
+  }
+};
 
 export const getStats = async (req: Request, res: Response): Promise<void> => {
   try {

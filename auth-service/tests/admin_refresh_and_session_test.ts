@@ -8,7 +8,10 @@ import { issueSession, sessionResponse } from '../src/services/sessionService';
 import { createAdmin } from '../src/controllers/admin/adminManagementController';
 import { ACCESS_COOKIE, REFRESH_COOKIE, REFRESH_PATH } from '../src/utils/authCookies';
 
-const JWT_SECRET = process.env.JWT_SECRET || 'e54a5ea657fd1d25d021433b58a9c6e101d63feb4f6549cc9520bd3c2d815222';
+// The suites sign and verify with the same value, so a throwaway secret is
+// enough when no environment is present. A real signing key must never be
+// committed as a fallback here.
+const JWT_SECRET = process.env.JWT_SECRET || 'auth_service_test_only_jwt_secret_not_used_for_real_traffic';
 process.env.JWT_SECRET = JWT_SECRET;
 process.env.JWT_REFRESH_SECRET = process.env.JWT_REFRESH_SECRET || JWT_SECRET;
 
@@ -65,7 +68,16 @@ export async function runIntegrationTests() {
   };
 
   const webTokenBody = await issueSession(mockReqWeb, mockResWeb, testAdminUser, { subject_type: 'admin' });
-  assert.deepStrictEqual(webTokenBody, {}, 'TEST 2A FAILED: Web client response body must NOT contain token field');
+  // The access token IS part of the shipped web contract. The browser app
+  // stores it (frontend/components/login/login.tsx -> loginSuccess() reads
+  // data.token) and sends it back as a bearer header, and
+  // frontend/utils/authFetch.ts reads it out of the refresh response. The
+  // httpOnly cookies asserted below are an ADDITIONAL path, never the only
+  // one, so the body token cannot be dropped without logging every web
+  // client out. An earlier expectation of an empty body encoded a
+  // "cookies only" design that was never implemented.
+  assert.ok(webTokenBody.token, 'TEST 2A FAILED: Web session must carry the access token in the body');
+  assert.strictEqual(webTokenBody.accessToken, webTokenBody.token, 'TEST 2A FAILED: accessToken must mirror token');
 
   // Cookie checks
   const accessCookieEntry = cookiesWeb[`${ACCESS_COOKIE}:/`];
@@ -83,7 +95,7 @@ export async function runIntegrationTests() {
   const decodedWeb: any = jwt.verify(accessCookieEntry.val, JWT_SECRET);
   assert.strictEqual(decodedWeb.subject_type, 'admin', 'TEST 2A FAILED: Web JWT missing subject_type: admin');
   assert.strictEqual(decodedWeb.role, 'admin', 'TEST 2A FAILED: Web JWT missing role: admin');
-  console.log('✔ TEST 2A PASSED: Web issueSession sets access_token (Path=/) and jwt (Path=/api/users/refresh, SameSite=Strict), with bodyToken = {}.');
+  console.log('✔ TEST 2A PASSED: Web issueSession sets access_token (Path=/) and jwt (Path=/api/users/refresh, SameSite=Strict), and carries the access token in the body.');
 
   // 2B: Mobile Client (Bearer token in body)
   let cookiesMobile: Record<string, { val: string; opts: any }> = {};

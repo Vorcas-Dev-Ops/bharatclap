@@ -42,7 +42,7 @@ export class WalletRepository {
     const q = client || this.pool;
     const res = await q.query(
       `SELECT * FROM provider.wallets
-       WHERE (provider_id::text = $1 OR legacy_mongo_id = $1)
+       WHERE (provider_id = public.try_uuid($1) OR legacy_mongo_id = $1)
        LIMIT 1`,
       [providerId]
     );
@@ -70,7 +70,7 @@ export class WalletRepository {
       `INSERT INTO provider.wallets (
          provider_id, balance, fencing_token, version
        ) VALUES (
-         (SELECT id FROM provider.providers WHERE id::text = $1 OR legacy_mongo_id = $1 LIMIT 1),
+         (SELECT id FROM provider.providers WHERE id = public.try_uuid($1) OR legacy_mongo_id = $1 LIMIT 1),
          0, 0, 1
        )
        ON CONFLICT (provider_id) DO UPDATE SET updated_at = NOW()
@@ -107,14 +107,15 @@ export class WalletRepository {
     correlationId?: string;
     traceId?: string;
     metadata?: any;
+    client?: PoolClient;
   }): Promise<{ transaction: WalletTransactionEntity; newBalance: number; fencingToken: number }> {
-    return withTransaction(this.pool, async (client: PoolClient) => {
+    const record = async (client: PoolClient) => {
       // 1. Lock and fetch wallet
       await this.getOrCreateWallet(options.providerId, client);
 
       const walletRes = await client.query(
         `SELECT * FROM provider.wallets
-         WHERE (provider_id::text = $1 OR legacy_mongo_id = $1)
+         WHERE (provider_id = public.try_uuid($1) OR legacy_mongo_id = $1)
          FOR UPDATE`,
         [options.providerId]
       );
@@ -159,7 +160,7 @@ export class WalletRepository {
          SET wallet_balance = $1,
              fencing_token = $2,
              updated_at = NOW()
-         WHERE (id::text = $3 OR legacy_mongo_id = $3)`,
+         WHERE (id = public.try_uuid($3) OR legacy_mongo_id = $3)`,
         [balanceAfter, nextFencingToken, options.providerId]
       );
 
@@ -233,12 +234,18 @@ export class WalletRepository {
       );
 
       // 9. Insert wallet outbox event
+      //    `event_id` is NOT NULL and UNIQUE (migration 004). It is derived
+      //    from the wallet transaction id, so the event is unique per
+      //    transaction and a replay of the same transaction cannot create a
+      //    second one. Without it the insert fails and takes the whole wallet
+      //    transaction with it.
       await client.query(
         `INSERT INTO provider.wallet_outbox (
-           event_type, provider_id, payload
+           event_id, event_type, provider_id, payload
          ) VALUES (
-           'WALLET_TRANSACTION_RECORDED', $1, $2
-         )`,
+           'wallet_tx:' || $3::text, 'WALLET_TRANSACTION_RECORDED', $1, $2
+         )
+         ON CONFLICT (event_id) DO NOTHING`,
         [
           wallet.provider_id,
           JSON.stringify({
@@ -248,7 +255,8 @@ export class WalletRepository {
             balanceAfter,
             fencingToken: nextFencingToken,
             referenceId: options.referenceId
-          })
+          }),
+          txRes.rows[0].id
         ]
       );
 
@@ -278,21 +286,25 @@ export class WalletRepository {
         newBalance: balanceAfter,
         fencingToken: nextFencingToken
       };
-    });
+    };
+
+    return options.client
+      ? record(options.client)
+      : withTransaction(this.pool, record);
   }
 
   static async getTransactions(providerId: string, limit: number = 20, offset: number = 0): Promise<{ transactions: WalletTransactionEntity[]; total: number }> {
     const [txRes, countRes] = await Promise.all([
       this.pool.query(
         `SELECT * FROM provider.wallet_transactions
-         WHERE (provider_id::text = $1 OR legacy_mongo_id = $1)
+         WHERE (provider_id = public.try_uuid($1) OR legacy_mongo_id = $1)
          ORDER BY created_at DESC
          LIMIT $2 OFFSET $3`,
         [providerId, limit, offset]
       ),
       this.pool.query(
         `SELECT COUNT(*)::int AS total FROM provider.wallet_transactions
-         WHERE (provider_id::text = $1 OR legacy_mongo_id = $1)`,
+         WHERE (provider_id = public.try_uuid($1) OR legacy_mongo_id = $1)`,
         [providerId]
       )
     ]);

@@ -1,9 +1,72 @@
 import crypto from 'crypto';
-import { PricingContext, IPricingRulePlugin, RuleEvaluationResult } from './types';
-import { getActiveMembershipFeatures, getCatalogBatch } from '../../utils/internalApi';
+import { PricingContext, IPricingRulePlugin, RuleEvaluationResult, QuoteLine } from './types';
+import { getActiveMembershipFeatures, getCatalogBatch, InternalSubService } from '../../utils/internalApi';
 import axios from 'axios';
 
 const CATALOG_SERVICE_URL = process.env.CATALOG_SERVICE_URL || 'http://127.0.0.1:5002';
+
+type ContextItem = PricingContext['items'][number];
+
+const toNum = (v: any): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : 0;
+};
+
+/**
+ * Resolves one time_block item SERVER-SIDE from its 064 pricing model:
+ * base = ceil(rate_per_hour * minutes / 60), minutes clamped to [min, max];
+ * selected option choices and add-on references contribute price deltas.
+ * Returns the effective unit price plus its explainable lines.
+ */
+export const resolveTimeBlockItem = (
+  item: ContextItem,
+  sub: InternalSubService
+): { price: number; durationMinutes?: number; lines: QuoteLine[] } => {
+  const cfg = sub.pricing_config || {};
+  const ratePerHour = toNum(cfg.rate_per_hour);
+  const min = toNum(cfg.min_minutes);
+  const max = toNum(cfg.max_minutes);
+  const requested = item.durationMinutes ?? item.price ?? 0;
+  let minutes = Math.max(min, Math.min(max, requested));
+  if (!Number.isFinite(minutes) || minutes <= 0) minutes = min;
+
+  const base = Math.ceil((ratePerHour * minutes) / 60);
+  const lines: QuoteLine[] = [{
+    source: 'BASE_RATE',
+    label: `${minutes} min @ ₹${ratePerHour}/hr`,
+    amount: base,
+  }];
+
+  const qty = item.quantity > 1 ? ` x${item.quantity}` : '';
+  for (const line of lines) line.amount = Math.round(line.amount * item.quantity);
+
+  // Selected options/add-ons can also extend the job length (scheduling only —
+  // the extra time is covered by the option/add-on price, not re-billed here).
+  let extraMinutes = 0;
+  const sel = item.selections || {};
+  for (const group of sub.option_groups || []) {
+    const chosenId = sel.options?.[String(group.id)];
+    if (!chosenId) continue;
+    const choice = (group.choices || []).find((c: any) => String(c.id) === String(chosenId));
+    if (!choice) continue;
+    const delta = toNum(choice.price_delta) * item.quantity;
+    if (delta !== 0) {
+      lines.push({ source: 'OPTION', refId: String(choice.id), label: `${group.name}: ${choice.label}${qty}`, amount: delta });
+    }
+    if (toNum(choice.extra_minutes) > 0) extraMinutes += toNum(choice.extra_minutes);
+  }
+
+  for (const addonId of sel.addonIds || []) {
+    const addon = (sub.addons || []).find((a: any) => String(a.accessory_id ?? a.id) === String(addonId));
+    if (!addon) continue;
+    const delta = toNum(addon.price) * item.quantity;
+    lines.push({ source: 'ADDON', refId: String(addonId), label: `Add-on: ${addon.name}${qty}`, amount: delta });
+    if (toNum(addon.extra_minutes) > 0) extraMinutes += toNum(addon.extra_minutes);
+  }
+
+  const price = lines.reduce((acc, l) => acc + l.amount, 0);
+  return { price, durationMinutes: minutes + extraMinutes, lines };
+};
 
 export class TimeSlotRulePlugin implements IPricingRulePlugin {
 
@@ -169,15 +232,88 @@ export class GenericPricingEngine {
     return crypto.createHmac('sha256', secret).update(payload).digest('hex');
   }
 
+  /**
+   * Recomputes the quote HMAC from a persisted pricing_breakdown and compares
+   * it to the signature stored alongside it. Used to re-establish zero-trust
+   * when a client returns a quote_id at booking confirmation: the resolved
+   * per-item prices and (for time_block) durations are authenticated here, so
+   * a tampered amount or job length is rejected before it can be booked.
+   */
+  public verifyQuoteSignature(breakdown: any): boolean {
+    if (!breakdown || typeof breakdown !== 'object') return false;
+    const stored = breakdown.hmacSignature;
+    if (typeof stored !== 'string' || !stored) return false;
+    let expected: string;
+    try {
+      expected = this.generateHMAC({
+        subtotal: breakdown.subtotal,
+        final_total: breakdown.final_total,
+        slot_charge: breakdown.slot_charge,
+        items: breakdown.items,
+      });
+    } catch {
+      return false;
+    }
+    if (expected.length !== stored.length) return false;
+    try {
+      return crypto.timingSafeEqual(Buffer.from(expected, 'hex'), Buffer.from(stored, 'hex'));
+    } catch {
+      return false;
+    }
+  }
+
   public async calculateQuote(context: PricingContext) {
     const startTime = Date.now();
 
-    const itemsSummary = context.items.map(item => ({
-      subservice_id: item.subserviceId,
-      quantity: item.quantity,
-      base_price: item.price,
-      subtotal: item.price * item.quantity
-    }));
+    // ---- Step 0: pricing-model resolution (migration 064) ----
+    // fixed_package items keep the existing caller-priced path untouched.
+    // time_block items are priced SERVER-SIDE from the catalog model; a
+    // catalog failure degrades to the client price (warn) instead of
+    // breaking quoting for everyone.
+    const lines: QuoteLine[] = [];
+    let resolvedItems = context.items;
+
+    const needsCatalog = context.items.some(i => i.durationMinutes !== undefined || (i.selections && (i.selections.options || i.selections.addonIds)));
+    if (needsCatalog && context.items.length > 0) {
+      try {
+        const catalogData = await getCatalogBatch(context.items.map(i => i.subserviceId), [], [], []);
+        const byId = new Map<string, InternalSubService>();
+        for (const s of catalogData.subservices || []) {
+          if (s.id) byId.set(String(s.id), s);
+          if (s._id) byId.set(String(s._id), s);
+        }
+        resolvedItems = context.items.map(item => {
+          const sub = byId.get(String(item.subserviceId));
+          if (!sub || sub.pricing_model_type !== 'time_block') return item;
+          const r = resolveTimeBlockItem(item, sub);
+          lines.push(...r.lines);
+          // resolveTimeBlockItem.price is the ITEM TOTAL (quantity already
+          // applied). Keep `price` as the resolved UNIT so itemsSummary's
+          // `subtotal = price * quantity` stays correct instead of multiplying
+          // quantity a second time.
+          const qty = item.quantity > 0 ? item.quantity : 1;
+          const unit = r.price / qty;
+          return { ...item, price: unit, __resolvedSubtotal: r.price, __resolvedDuration: r.durationMinutes } as ContextItem & Record<string, any>;
+        });
+      } catch (err) {
+        console.warn('[PricingEngine] Step-0 model resolution failed, falling back to client prices:', err);
+        resolvedItems = context.items;
+      }
+    }
+
+    const itemsSummary = resolvedItems.map(item => {
+      const anyItem = item as Record<string, any>;
+      const row: Record<string, any> = {
+        subservice_id: item.subserviceId,
+        quantity: item.quantity,
+        base_price: item.price,
+        subtotal: anyItem.__resolvedSubtotal ?? item.price * item.quantity,
+      };
+      // Signed with the quote: the server-resolved job length, so a tampered
+      // duration fails verification and reaches scheduling unchanged.
+      if (anyItem.__resolvedDuration != null) row.duration_minutes = anyItem.__resolvedDuration;
+      return row;
+    });
 
     const baseSubtotal = itemsSummary.reduce((acc, i) => acc + i.subtotal, 0);
     let runningTotal = baseSubtotal;
@@ -232,6 +368,10 @@ export class GenericPricingEngine {
       tax_amount: taxAmount,
       final_total: finalTotal,
       items: itemsSummary,
+      // Item-level explainable breakdown (owner decision: snapshot at booking
+      // time). Deliberately NOT part of the HMAC payload — items[] keeps the
+      // legacy signature contract intact.
+      lines,
       pricingSnapshot: {
         appliedRules,
         explainabilityTrace,

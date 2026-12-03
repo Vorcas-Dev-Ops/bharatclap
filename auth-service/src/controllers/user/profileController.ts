@@ -3,7 +3,9 @@ import { AuthRequest } from '../../middleware/authMiddleware';
 import { UserRepository } from '../../repositories/userRepository';
 import { AdminRepository } from '../../repositories/adminRepository';
 import { OtpRepository } from '../../repositories/otpRepository';
+import { getDb } from '../../config/db';
 import { sendProviderNotification } from '../../utils/internalApi';
+import { resolveAccountState, AccountPortal, AccountPortalError } from '../../services/accountStateService';
 import bcrypt from 'bcryptjs';
 
 // @desc    Get current logged-in user profile
@@ -37,7 +39,24 @@ export const getMe = async (req: AuthRequest, res: Response): Promise<void> => {
       return;
     }
     const { password, password_hash, totp_secret, two_factor_recovery, ...safeUser } = user as any;
-    res.json(safeUser);
+
+    // Apps pass ?portal=customer|provider so this endpoint can be the single
+    // source of truth for routing: it rejects wrong-portal sessions and
+    // attaches the account state the client maps to a screen.
+    const rawPortal = String(req.query?.portal || (req as any).user?.role || '');
+    const portal: AccountPortal | undefined =
+      rawPortal === 'provider' || rawPortal === 'customer' ? rawPortal : undefined;
+
+    if (portal && !isAdmin && user.role !== portal) {
+      res.status(403).json({ message: new AccountPortalError(user.role).message });
+      return;
+    }
+
+    const accountState = !isAdmin && portal
+      ? await resolveAccountState(userId, portal).catch(() => null)
+      : undefined;
+
+    res.json({ ...safeUser, ...(accountState ? { accountState } : {}) });
   } catch (error: any) {
     res.status(500).json({ message: error.message });
   }
@@ -67,7 +86,21 @@ export const updateMe = async (req: AuthRequest, res: Response): Promise<void> =
     if (req.body.name !== undefined) updates.name = req.body.name;
     if (req.body.email !== undefined) updates.email = req.body.email;
     if (req.body.phone !== undefined) updates.phone = req.body.phone;
-    if (req.body.profile_image !== undefined) updates.profile_image = req.body.profile_image;
+    if (req.body.profile_image !== undefined) {
+      // Anti-tamper: a provider's selfie/profile photo is locked once KYC is verified.
+      if (user.role === 'provider') {
+        const db = getDb();
+        const kycRes = await db.query(
+          `SELECT kyc_status FROM provider.providers WHERE user_id = $1`,
+          [userId]
+        );
+        if (kycRes.rows[0]?.kyc_status === 'verified') {
+          res.status(403).json({ message: 'Your profile photo is locked after KYC verification. Contact support to update it.' });
+          return;
+        }
+      }
+      updates.profile_image = req.body.profile_image;
+    }
     if (req.body.title !== undefined) updates.title = req.body.title;
     if (req.body.gender !== undefined) updates.gender = req.body.gender;
     if (req.body.date_of_birth !== undefined) updates.date_of_birth = req.body.date_of_birth;

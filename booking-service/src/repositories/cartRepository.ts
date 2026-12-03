@@ -49,8 +49,8 @@ export class CartRepository {
   static async findByUserId(userId: string): Promise<CartEntity | null> {
     const res = await this.pool.query(
       `SELECT * FROM booking.carts
-       WHERE user_id::text = $1 OR legacy_mongo_id = $1
-          OR user_id = (SELECT id FROM auth.users WHERE id::text = $1 OR legacy_mongo_id = $1 LIMIT 1)
+       WHERE user_id = public.try_uuid($1) OR legacy_mongo_id = $1
+          OR user_id = (SELECT id FROM auth.users WHERE id = public.try_uuid($1) OR legacy_mongo_id = $1 LIMIT 1)
        ORDER BY updated_at DESC
        LIMIT 1`,
       [userId]
@@ -77,7 +77,7 @@ export class CartRepository {
       const res = await this.pool.query(
         `INSERT INTO booking.carts (user_id, items, total)
          VALUES (
-           (SELECT id FROM auth.users WHERE id::text = $1 OR legacy_mongo_id = $1 LIMIT 1),
+           (SELECT id FROM auth.users WHERE id = public.try_uuid($1) OR legacy_mongo_id = $1 LIMIT 1),
            $2, $3
          ) RETURNING *`,
         [userId, JSON.stringify(items), calculatedTotal]
@@ -90,8 +90,8 @@ export class CartRepository {
     const res = await this.pool.query(
       `UPDATE booking.carts
        SET items = '[]'::jsonb, total = 0, updated_at = NOW()
-       WHERE user_id::text = $1 OR legacy_mongo_id = $1
-          OR user_id = (SELECT id FROM auth.users WHERE id::text = $1 OR legacy_mongo_id = $1 LIMIT 1)`,
+       WHERE user_id = public.try_uuid($1) OR legacy_mongo_id = $1
+          OR user_id = (SELECT id FROM auth.users WHERE id = public.try_uuid($1) OR legacy_mongo_id = $1 LIMIT 1)`,
       [userId]
     );
     return (res.rowCount ?? 0) > 0;
@@ -100,8 +100,8 @@ export class CartRepository {
   static async deleteCart(userId: string): Promise<boolean> {
     const res = await this.pool.query(
       `DELETE FROM booking.carts
-       WHERE user_id::text = $1 OR legacy_mongo_id = $1
-          OR user_id = (SELECT id FROM auth.users WHERE id::text = $1 OR legacy_mongo_id = $1 LIMIT 1)`,
+       WHERE user_id = public.try_uuid($1) OR legacy_mongo_id = $1
+          OR user_id = (SELECT id FROM auth.users WHERE id = public.try_uuid($1) OR legacy_mongo_id = $1 LIMIT 1)`,
       [userId]
     );
     return (res.rowCount ?? 0) > 0;

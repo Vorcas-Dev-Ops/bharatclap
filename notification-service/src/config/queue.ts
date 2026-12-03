@@ -1,9 +1,14 @@
 // BullMQ bundles its own ioredis internally.
 // Pass raw connection options (not a Redis instance) to avoid the
 // dual-ioredis TypeScript structural type mismatch (TS2322).
+import { config } from '@bharatclap/shared';
+
 export const redisConnectionOptions = {
-  host: process.env.REDIS_HOST || '127.0.0.1',
-  port: Number(process.env.REDIS_PORT) || 6379,
+  // config.redis.host / .port fall back to REDIS_URL, so the queue reaches the
+  // same Redis as the rest of the service even when only REDIS_URL is set
+  // (docker-compose sets no REDIS_HOST).
+  host: config.redis.host,
+  port: config.redis.port,
   maxRetriesPerRequest: null as null,
 };
 

@@ -1,70 +1,72 @@
 import { AuthClient } from '../clients/auth.client';
 import { BookingClient } from '../clients/booking.client';
-import { PaymentClient } from '../clients/payment.client';
-import { RefundClient } from '../clients/refund.client';
 import { CacheService } from '../cache/cache.service';
 import { CacheKeys } from '../cache/cacheKeys';
 import { CacheTTL } from '../cache/cacheTTL';
 import { Customer360DTO } from '../dto/Customer360.dto';
+import { maskPhone, maskEmail } from '../utils/pii';
 
 export class Customer360Service {
-  static async getCustomer360(customerId: string): Promise<Customer360DTO> {
+  /**
+   * Aggregates the customer profile from authoritative upstreams only.
+   * Phone/email are masked (admin console identifies records by id/code);
+   * fields with no upstream source are null with a matching `sources` flag
+   * instead of fabricated values.
+   */
+  static async getCustomer360(customerId: string, authorization?: string): Promise<Customer360DTO | null> {
     const cacheKey = CacheKeys.customer360(customerId);
     const cached = await CacheService.get<Customer360DTO>(cacheKey);
     if (cached) return cached;
 
-    const [user, bookings, addresses, payments, refunds, complaints] = await Promise.all([
-      AuthClient.getCustomerProfile(customerId),
-      BookingClient.getBookingsByUser(customerId),
+    // Throws if auth-service is unreachable — caller must fail closed, not serve mocks
+    const user = await AuthClient.getUserInternal(customerId);
+    if (!user || user.isDeleted) return null;
+
+    const [bookings, addresses, complaints] = await Promise.all([
+      BookingClient.getBookingsByUser(customerId, authorization),
       AuthClient.getCustomerAddresses(customerId),
-      PaymentClient.getPaymentsByUser(customerId),
-      RefundClient.getRefundsByUser(customerId),
-      BookingClient.getComplaintsByUser(customerId),
+      BookingClient.getComplaintsByUser(customerId, authorization),
     ]);
 
-    const totalSpent = payments.reduce((acc: number, p: any) => acc + (p.amount || 0), 0);
     const completedBookings = bookings.filter((b: any) => b.status === 'completed').length;
+    const cancelledBookings = bookings.filter((b: any) => b.status === 'cancelled').length;
 
     const dto: Customer360DTO = {
       _id: customerId,
       user_code: `CUST-${customerId.slice(-6).toUpperCase()}`,
-      name: user?.name || 'Priya Sundaram',
-      phone: user?.phone || '+91 91234 56789',
-      email: user?.email || 'priya.sundaram@gmail.com',
-      status: user?.status || 'active',
+      name: user?.name || null,
+      phone: maskPhone(user?.phone),
+      email: maskEmail(user?.email),
+      status: user?.status || null,
       role: user?.role || 'user',
-      createdAt: user?.createdAt || new Date().toISOString(),
-      avatar: user?.profile_image || 'https://images.unsplash.com/photo-1494790108377-be9c29b29330?w=150',
+      createdAt: user?.created_at || user?.createdAt || null,
+      avatar: user?.profile_image || user?.avatar || null,
       stats: {
         totalBookings: bookings.length,
         completedBookings,
-        cancelledBookings: bookings.filter((b: any) => b.status === 'cancelled').length,
-        totalSpent,
-        walletBalance: user?.wallet_balance || 450,
-        membershipTier: 'Clap Plus Pro',
-        avgRatingGiven: 4.9,
+        cancelledBookings,
+        // No per-user payment aggregation endpoint exposed to admin-service
+        totalSpent: null,
+        walletBalance: typeof user?.wallet_balance === 'number' ? user.wallet_balance : null,
+        membershipTier: user?.membership_tier || null,
+        avgRatingGiven: null,
       },
-      addresses: addresses.length > 0 ? addresses : [
-        { _id: 'addr_1', address_line1: 'Flat 302, Green Glen Layout', city: 'Bengaluru', state: 'Karnataka', pincode: '560103', is_default: true }
-      ],
+      membership: null,
+      referral: null,
+      addresses,
       bookings,
-      payments,
-      refunds,
+      payments: [],
+      refunds: [],
       complaints,
-      membership: {
-        tier: 'Clap Plus Pro',
-        active: true,
-        expiresAt: '2026-12-31',
-        totalSavings: 1420
+      sources: {
+        user: true,
+        bookings: bookings.length > 0 || Boolean(authorization),
+        payments: false,
+        refunds: false,
+        wallet: typeof user?.wallet_balance === 'number',
+        membership: false,
+        referrals: false,
       },
-      referral: {
-        code: `CLAP-${customerId.slice(-4).toUpperCase()}`,
-        referredCount: 4,
-        totalEarnings: 800
-      },
-      auditLogs: [
-        { _id: 'aud_1', action: 'Customer Login', timestamp: new Date().toISOString(), ip: '103.145.72.14' }
-      ]
     };
 
     await CacheService.set(cacheKey, dto, CacheTTL.CUSTOMER_360);

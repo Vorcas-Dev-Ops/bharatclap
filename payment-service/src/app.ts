@@ -6,7 +6,6 @@ import paymentRoutes from "./routes/paymentRoutes";
 import refundRoutes from "./routes/refundRoutes";
 import userMembershipRoutes from "./routes/userMembershipRoutes";
 import couponUsageRoutes from "./routes/couponUsageRoutes";
-import { errorHandler } from "./middleware/errorHandler";
 
 const app = express();
 
@@ -30,18 +29,6 @@ app.use(cors({
   credentials: true
 }));
 
-app.use((req, res, next) => {
-  const originalJson = res.json;
-  res.json = function (body) {
-    if (res.statusCode === 500) {
-      // Log full body (includes Razorpay error.response.data) but pass it through unchanged
-      console.error('[500 ERROR INTERCEPTOR]', JSON.stringify(body));
-    }
-    return originalJson.call(this, body);
-  };
-  next();
-});
-
 app.use(express.json({
   verify: (req: any, _res, buf) => {
     req.rawBody = buf;
@@ -58,7 +45,6 @@ app.use((req, res, next) => {
   next();
 });
 
-import mongoose from "mongoose";
 import { correlationMiddleware, globalErrorHandler, sendSuccess, sendError, ErrorCodes, logRoutes } from "@bharatclap/shared";
 
 app.use(correlationMiddleware);

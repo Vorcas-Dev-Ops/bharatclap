@@ -6,21 +6,21 @@ import {
   getHistoricalBalanceController,
   verifyLedgerCryptographicIntegrityController
 } from '../controllers/provider/walletAuditController';
-import { protect, admin, providerOnly } from '../middleware/authMiddleware';
+import { protect, admin, checkPermission, providerOnly } from '../middleware/authMiddleware';
 
 const router = express.Router();
 
 router.get('/me', protect, providerOnly, getMyWallet);
 router.post('/withdraw', protect, providerOnly, withdrawMoney);
 
-router.get('/admin/reconciliation/stats', protect, admin, getReconciliationDashboardStatsController);
-router.post('/admin/reconciliation/trigger', protect, admin, triggerReconciliationJobAdminController);
+router.get('/admin/reconciliation/stats', protect, admin, checkPermission('wallet', 'audit'), getReconciliationDashboardStatsController);
+router.post('/admin/reconciliation/trigger', protect, admin, checkPermission('wallet', 'audit'), triggerReconciliationJobAdminController);
 
-router.get('/admin/providers/:providerId/historical-balance', protect, admin, getHistoricalBalanceController);
-router.post('/admin/providers/:providerId/verify-integrity', protect, admin, verifyLedgerCryptographicIntegrityController);
+router.get('/admin/providers/:providerId/historical-balance', protect, admin, checkPermission('wallet', 'view'), getHistoricalBalanceController);
+router.post('/admin/providers/:providerId/verify-integrity', protect, admin, checkPermission('wallet', 'audit'), verifyLedgerCryptographicIntegrityController);
 
 // Defect M: Admin wallet adjustment with full audit trail
-router.post('/admin/providers/:providerId/adjust', protect, admin, async (req: any, res: any) => {
+router.post('/admin/providers/:providerId/adjust', protect, admin, checkPermission('wallet', 'credit_wallet'), async (req: any, res: any) => {
   try {
     const { providerId } = req.params;
     const { amount, type, reason, correlationId } = req.body;
@@ -68,7 +68,7 @@ router.post('/admin/providers/:providerId/adjust', protect, admin, async (req: a
     const { getDb } = await import('../config/db');
     const db = getDb();
     const walletRes = await db.query(
-      `SELECT balance FROM provider.wallets WHERE provider_id::text = $1`,
+      `SELECT balance FROM provider.wallets WHERE provider_id = public.try_uuid($1)`,
       [providerId]
     );
 

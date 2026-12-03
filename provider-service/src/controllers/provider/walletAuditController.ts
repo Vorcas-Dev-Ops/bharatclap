@@ -25,9 +25,16 @@ export const createWalletAdjustmentAdmin = async (req: Request, res: Response): 
       return;
     }
 
-    const adminUser = (req as any).user || { _id: null, name: 'Admin', role: 'super_admin', admin_role: 'super_admin' };
-    const adminRole = adminUser.admin_role || adminUser.role || 'super_admin';
-    const isSuperOrFinance = adminRole === 'super_admin' || adminRole === 'finance_admin' || adminUser.role === 'super_admin';
+    // Fail closed: a missing principal used to synthesise a super admin, and
+    // `admin_role || role || 'super_admin'` escalated a role-only token. The
+    // sub-role is read from the live admin record only (F1/F2).
+    const adminUser = (req as any).user;
+    if (!adminUser || !adminUser._id) {
+      res.status(401).json({ message: 'Not authorized' });
+      return;
+    }
+    const adminRole = (adminUser.admin_role || '').toLowerCase();
+    const isSuperOrFinance = adminRole === 'super_admin' || adminRole === 'finance_admin';
 
     const amtMoney = Money.from(amount);
     const isHighValue = amtMoney.gt(Money.from(5000));
@@ -98,7 +105,7 @@ export const freezeWalletAdmin = async (req: Request, res: Response): Promise<vo
     const result = await db.query(
       `UPDATE provider.providers
        SET wallet_status = 'frozen_manual', is_wallet_blocked = TRUE, updated_at = NOW()
-       WHERE (id::text = $1 OR legacy_mongo_id = $1)
+       WHERE (id = public.try_uuid($1) OR legacy_mongo_id = $1)
        RETURNING id, wallet_balance, wallet_status`,
       [providerId]
     );
@@ -107,6 +114,19 @@ export const freezeWalletAdmin = async (req: Request, res: Response): Promise<vo
       res.status(404).json({ message: 'Provider not found.' });
       return;
     }
+
+    // Persist audit trail for the freeze action
+    const adminUser = (req as any).user || { _id: null };
+    await db.query(
+      `INSERT INTO provider.wallet_audit_logs (provider_id, action, actor_type, actor_id, balance_before, balance_after, metadata)
+       VALUES ($1, 'Wallet Frozen', 'admin', $2, $3, $3, $4)`,
+      [
+        result.rows[0].id,
+        adminUser._id ? String(adminUser._id) : null,
+        result.rows[0].wallet_balance,
+        JSON.stringify({ reason: reason || 'Admin action', wallet_status: 'frozen_manual' })
+      ]
+    ).catch(() => {}); // Non-blocking: audit write should not fail the action
 
     res.json({
       success: true,
@@ -120,12 +140,13 @@ export const freezeWalletAdmin = async (req: Request, res: Response): Promise<vo
 export const unfreezeWalletAdmin = async (req: Request, res: Response): Promise<void> => {
   try {
     const { providerId } = req.params;
+    const { reason } = req.body;
 
     const db = getDb();
     const result = await db.query(
       `UPDATE provider.providers
        SET wallet_status = 'active', is_wallet_blocked = FALSE, updated_at = NOW()
-       WHERE (id::text = $1 OR legacy_mongo_id = $1)
+       WHERE (id = public.try_uuid($1) OR legacy_mongo_id = $1)
        RETURNING id, wallet_balance, wallet_status`,
       [providerId]
     );
@@ -134,6 +155,19 @@ export const unfreezeWalletAdmin = async (req: Request, res: Response): Promise<
       res.status(404).json({ message: 'Provider not found.' });
       return;
     }
+
+    // Persist audit trail for the unfreeze action
+    const adminUser = (req as any).user || { _id: null };
+    await db.query(
+      `INSERT INTO provider.wallet_audit_logs (provider_id, action, actor_type, actor_id, balance_before, balance_after, metadata)
+       VALUES ($1, 'Wallet Unfrozen', 'admin', $2, $3, $3, $4)`,
+      [
+        result.rows[0].id,
+        adminUser._id ? String(adminUser._id) : null,
+        result.rows[0].wallet_balance,
+        JSON.stringify({ reason: reason || 'Admin unfreeze', wallet_status: 'active' })
+      ]
+    ).catch(() => {});
 
     res.json({
       success: true,
@@ -179,7 +213,7 @@ export const approveHighValueAdjustmentAdmin = async (req: Request, res: Respons
     const db = getDb();
 
     const auditRes = await db.query(
-      `SELECT * FROM provider.wallet_audit_logs WHERE id::text = $1`,
+      `SELECT * FROM provider.wallet_audit_logs WHERE id = public.try_uuid($1)`,
       [auditLogId]
     );
 
@@ -268,7 +302,7 @@ export const getHistoricalBalanceController = async (req: Request, res: Response
     const db = getDb();
     const result = await db.query(
       `SELECT * FROM provider.wallet_transactions
-       WHERE (provider_id::text = $1 OR legacy_mongo_id = $1)
+       WHERE (provider_id = public.try_uuid($1) OR legacy_mongo_id = $1)
          AND status = 'success'
          AND created_at <= $2
        ORDER BY created_at ASC`,
@@ -307,7 +341,7 @@ export const verifyLedgerCryptographicIntegrityController = async (req: Request,
 
     const result = await db.query(
       `SELECT * FROM provider.wallet_transactions
-       WHERE (provider_id::text = $1 OR legacy_mongo_id = $1)
+       WHERE (provider_id = public.try_uuid($1) OR legacy_mongo_id = $1)
          AND status = 'success'
        ORDER BY fencing_token ASC`,
       [providerId]

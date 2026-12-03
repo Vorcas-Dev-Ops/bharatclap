@@ -56,7 +56,8 @@ export const processExpiredBookings = async (): Promise<number> => {
       }
     }
 
-    // 2. Transition stale unassigned bookings to 'unassigned_timeout'
+    // 2. Close stale unassigned bookings: 'unassigned_timeout' when offers went
+    //    out, 'no_availability' when no partner was ever offered the job.
     const staleRes = await db.query(
       `SELECT * FROM booking.bookings
        WHERE status IN ('pending', 'provider_searching')
@@ -78,17 +79,32 @@ export const processExpiredBookings = async (): Promise<number> => {
         const acquired = await redis.set(lockKey, ownerToken, 'EX', 120, 'NX').catch(() => null);
         if (!acquired) continue;
 
+        // The funnel separates "no slot found" from "offers went out but nobody
+        // took one": a booking no provider was ever offered cannot be blamed on
+        // a partner ignoring it, so it closes as no_availability.
+        const offersRes = await db.query(
+          `SELECT EXISTS (
+             SELECT 1 FROM provider.job_requests WHERE booking_id = $1
+           ) AS had_offers`,
+          [booking.id]
+        );
+        const hadOffers = Boolean(offersRes.rows[0]?.had_offers);
+        const nextStatus = hadOffers ? 'unassigned_timeout' : 'no_availability';
+        const cancellationReason = hadOffers
+          ? 'No provider accepted within the search window'
+          : 'No partner or slot was available for the requested time';
+
         // Atomic transition
         const updatedRes = await db.query(
           `UPDATE booking.bookings
-           SET status = 'unassigned_timeout',
+           SET status = $2,
                cancelled_at = NOW(),
-               cancellation_reason = 'No provider accepted within the search window',
+               cancellation_reason = $3,
                version = version + 1,
                updated_at = NOW()
            WHERE id = $1 AND status IN ('pending', 'provider_searching')
            RETURNING *`,
-          [booking.id]
+          [booking.id, nextStatus, cancellationReason]
         );
 
         if (updatedRes.rows.length === 0) {
@@ -106,10 +122,16 @@ export const processExpiredBookings = async (): Promise<number> => {
         await axios.post(`${PROVIDER_SERVICE_URL}/api/internal/emit`, {
           room: String(booking.user_id),
           event: 'booking_status_update',
-          data: { booking_id: booking.id, status: 'unassigned_timeout', message: 'Sorry! We couldn\'t find a provider. Please try another time.' }
+          data: {
+            booking_id: booking.id,
+            status: nextStatus,
+            message: hadOffers
+              ? 'Sorry! We couldn\'t find a provider. Please try another time.'
+              : 'No partner was available for this slot. Please pick another time.',
+          }
         }, { headers: { 'x-internal-service-key': INTERNAL_KEY } }).catch(() => {});
 
-        console.log(`[TIMEOUT WORKER] ⌛ Stale unassigned booking ${booking.booking_id} transitioned to UNASSIGNED_TIMEOUT.`);
+        console.log(`[TIMEOUT WORKER] ⌛ Stale unassigned booking ${booking.booking_id} transitioned to ${nextStatus.toUpperCase()}.`);
         processedCount++;
 
         const currentLock = await redis.get(lockKey);
@@ -148,7 +170,7 @@ export const processExpiredBookings = async (): Promise<number> => {
         if (booking.provider_id) {
           await db.query(
             `INSERT INTO booking.booking_previous_providers (booking_id, provider_id, accepted_at, unassigned_at, reason)
-             VALUES ($1, (SELECT id FROM auth.users WHERE id::text = $2 OR legacy_mongo_id = $2 LIMIT 1), $3, NOW(), $4)`,
+             VALUES ($1, (SELECT id FROM auth.users WHERE id = public.try_uuid($2) OR legacy_mongo_id = $2 LIMIT 1), $3, NOW(), $4)`,
             [booking.id, booking.provider_id, booking.accepted_at || booking.created_at, `Service not started within ${graceMinutes}-min grace period`]
           ).catch(() => {});
 

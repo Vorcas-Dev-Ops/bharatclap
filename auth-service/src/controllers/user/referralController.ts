@@ -98,6 +98,23 @@ export const onBookingCompletedInternal = async (req: Request, res: Response): P
       return;
     }
 
+    const bookingRes = await getDb().query(
+      `SELECT id, user_id, status, deleted_at
+       FROM booking.bookings
+       WHERE (id = public.try_uuid($1) OR legacy_mongo_id = $1 OR booking_id = $1)
+       LIMIT 1`,
+      [String(bookingId)]
+    );
+    const booking = bookingRes.rows[0];
+    if (!booking || booking.deleted_at || !['completed', 'service_completed'].includes(booking.status)) {
+      res.status(409).json({ status: 'ignored', message: 'A trusted completed booking is required' });
+      return;
+    }
+    if (String(booking.user_id) !== String(userId)) {
+      res.status(403).json({ status: 'ignored', message: 'Booking customer does not match referral referee' });
+      return;
+    }
+
     const referral = await ReferralRepository.findPendingByReferee(String(userId));
     if (!referral) {
       res.json({ status: 'ignored', message: 'No pending referral found for this user' });
@@ -122,7 +139,7 @@ export const onBookingCompletedInternal = async (req: Request, res: Response): P
     // ACID PostgreSQL Wallet Credit & Ledger operation
     const pool = getDb();
     const ledger = await withTransaction(pool, async (client) => {
-      return ReferralRepository.completeReferralTx(client, referral.id, referrer.id, referee.id, 100);
+      return ReferralRepository.completeReferralTx(client, referral.id, referrer.id, referee.id);
     });
 
     res.json({ status: 'rewarded', ledger });

@@ -83,7 +83,7 @@ export class AddressRepository {
   static async findByUserId(userId: string): Promise<AddressRecord[]> {
     const res = await this.pool.query(
       `SELECT * FROM auth.addresses
-       WHERE user_id::text = $1 AND deleted_at IS NULL
+       WHERE user_id = public.try_uuid($1) AND deleted_at IS NULL
        ORDER BY is_default DESC, created_at DESC`,
       [userId]
     );
@@ -92,10 +92,10 @@ export class AddressRepository {
 
   static async findById(id: string, userId?: string): Promise<AddressRecord | null> {
     const params: any[] = [id];
-    let query = `SELECT * FROM auth.addresses WHERE (id::text = $1 OR legacy_mongo_id = $1) AND deleted_at IS NULL`;
+    let query = `SELECT * FROM auth.addresses WHERE (id = public.try_uuid($1) OR legacy_mongo_id = $1) AND deleted_at IS NULL`;
     if (userId) {
       params.push(userId);
-      query += ` AND user_id::text = $2`;
+      query += ` AND user_id = public.try_uuid($2)`;
     }
     const res = await this.pool.query(query, params);
     return res.rows[0] ? mapAddressRow(res.rows[0]) : null;
@@ -123,7 +123,7 @@ export class AddressRepository {
   }): Promise<AddressRecord> {
     if (data.isDefault) {
       await this.pool.query(
-        `UPDATE auth.addresses SET is_default = FALSE WHERE user_id::text = $1`,
+        `UPDATE auth.addresses SET is_default = FALSE WHERE user_id = public.try_uuid($1)`,
         [data.userId]
       );
     }
@@ -168,7 +168,7 @@ export class AddressRepository {
   static async update(id: string, userId: string, updates: Partial<AddressRecord>): Promise<AddressRecord | null> {
     if (updates.isDefault || updates.is_default) {
       await this.pool.query(
-        `UPDATE auth.addresses SET is_default = FALSE WHERE user_id::text = $1 AND id::text != $2`,
+        `UPDATE auth.addresses SET is_default = FALSE WHERE user_id = public.try_uuid($1) AND id != public.try_uuid($2)`,
         [userId, id]
       );
     }
@@ -224,7 +224,7 @@ export class AddressRepository {
     const res = await this.pool.query(
       `UPDATE auth.addresses
        SET ${setClauses.join(', ')}
-       WHERE (id::text = $1 OR legacy_mongo_id = $1) AND user_id::text = $2 AND deleted_at IS NULL
+       WHERE (id = public.try_uuid($1) OR legacy_mongo_id = $1) AND user_id = public.try_uuid($2) AND deleted_at IS NULL
        RETURNING *`,
       values
     );
@@ -233,12 +233,12 @@ export class AddressRepository {
 
   static async setDefault(id: string, userId: string): Promise<void> {
     await this.pool.query(
-      `UPDATE auth.addresses SET is_default = FALSE WHERE user_id::text = $1`,
+      `UPDATE auth.addresses SET is_default = FALSE WHERE user_id = public.try_uuid($1)`,
       [userId]
     );
     await this.pool.query(
       `UPDATE auth.addresses SET is_default = TRUE, updated_at = NOW()
-       WHERE (id::text = $1 OR legacy_mongo_id = $1) AND user_id::text = $2 AND deleted_at IS NULL`,
+       WHERE (id = public.try_uuid($1) OR legacy_mongo_id = $1) AND user_id = public.try_uuid($2) AND deleted_at IS NULL`,
       [id, userId]
     );
   }
@@ -246,7 +246,7 @@ export class AddressRepository {
   static async softDelete(id: string, userId: string): Promise<boolean> {
     const res = await this.pool.query(
       `UPDATE auth.addresses SET deleted_at = NOW(), updated_at = NOW()
-       WHERE (id::text = $1 OR legacy_mongo_id = $1) AND user_id::text = $2 AND deleted_at IS NULL`,
+       WHERE (id = public.try_uuid($1) OR legacy_mongo_id = $1) AND user_id = public.try_uuid($2) AND deleted_at IS NULL`,
       [id, userId]
     );
     return (res.rowCount ?? 0) > 0;
@@ -254,7 +254,7 @@ export class AddressRepository {
 
   static async countByUserId(userId: string): Promise<number> {
     const res = await this.pool.query(
-      `SELECT COUNT(*)::int AS count FROM auth.addresses WHERE user_id::text = $1 AND deleted_at IS NULL`,
+      `SELECT COUNT(*)::int AS count FROM auth.addresses WHERE user_id = public.try_uuid($1) AND deleted_at IS NULL`,
       [userId]
     );
     return res.rows[0]?.count ?? 0;

@@ -171,8 +171,8 @@ export class Money {
   }
 
   /**
-   * Raw number (ONLY for Mongoose backward compatibility during migration).
-   * Do NOT use for new PG code.
+   * Raw number. ONLY for JSON payloads and numerics that JSONB/NUMERIC absorbs.
+   * Never use it for arithmetic on money — keep the Decimal instance instead.
    */
   toNumber(): number {
     return this._value.toNumber();

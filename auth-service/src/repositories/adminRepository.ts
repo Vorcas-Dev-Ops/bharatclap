@@ -8,6 +8,8 @@ export interface AdminEntity {
   phone?: string | null;
   password_hash: string;
   totp_secret?: string | null;
+  pending_totp_secret?: string | null;
+  pending_totp_expires_at?: Date | null;
   two_factor_enabled?: boolean;
   two_factor_recovery?: string[];
   failed_otp_attempts?: number;
@@ -23,6 +25,21 @@ export interface AdminEntity {
   deleted_at?: Date | null;
 }
 
+export interface AdminSummary {
+  id: string;
+  email: string;
+  name: string;
+  phone?: string | null;
+  admin_role: string;
+  status: string;
+  two_factor_enabled: boolean;
+  is_locked: boolean;
+  last_login: Date | null;
+  created_at: Date;
+  created_by?: string | null;
+  permissions: string[];
+}
+
 const mapAdminRow = (row: any): AdminEntity => ({
   id: row.id,
   email: row.email,
@@ -30,6 +47,8 @@ const mapAdminRow = (row: any): AdminEntity => ({
   phone: row.phone,
   password_hash: row.password_hash,
   totp_secret: row.totp_secret,
+  pending_totp_secret: row.pending_totp_secret,
+  pending_totp_expires_at: row.pending_totp_expires_at,
   two_factor_enabled: Boolean(row.totp_secret),
   two_factor_recovery: row.two_factor_recovery || [],
   failed_otp_attempts: row.failed_otp_attempts || 0,
@@ -54,6 +73,7 @@ export class AdminRepository {
     try {
       const res = await this.pool.query(
         `SELECT a.id, a.email, a.name, a.phone, a.password_hash, a.totp_secret, a.admin_role,
+                a.pending_totp_secret, a.pending_totp_expires_at,
                 a.two_factor_recovery, a.failed_otp_attempts, a.otp_locked_until, a.last_login,
                 a.status, a.token_version, a.created_by, a.created_at, a.updated_at, a.deleted_at,
                 COALESCE(array_remove(array_agg(p.permission), NULL), '{}') as permissions
@@ -77,6 +97,7 @@ export class AdminRepository {
     try {
       const res = await this.pool.query(
         `SELECT a.id, a.email, a.name, a.phone, a.password_hash, a.totp_secret, a.admin_role,
+                a.pending_totp_secret, a.pending_totp_expires_at,
                 a.two_factor_recovery, a.failed_otp_attempts, a.otp_locked_until, a.last_login,
                 a.status, a.token_version, a.created_by, a.created_at, a.updated_at, a.deleted_at,
                 COALESCE(array_remove(array_agg(p.permission), NULL), '{}') as permissions
@@ -136,6 +157,7 @@ export class AdminRepository {
   static async update(id: string, updates: Record<string, any>): Promise<AdminEntity | null> {
     const allowedCols = [
       'name', 'email', 'phone', 'password_hash', 'totp_secret',
+      'pending_totp_secret', 'pending_totp_expires_at',
       'two_factor_recovery', 'failed_otp_attempts', 'otp_locked_until',
       'last_login', 'admin_role', 'status', 'token_version', 'deleted_at'
     ];
@@ -170,26 +192,82 @@ export class AdminRepository {
     return this.findById(id);
   }
 
-  static async listAdmins(): Promise<AdminEntity[]> {
+  /**
+   * Safe projection for the administrator directory. Never selects
+   * password_hash, totp_secret or two_factor_recovery — the previous version
+   * spread the full row into the JSON response and leaked both secrets.
+   */
+  static async listAdminSummaries(): Promise<AdminSummary[]> {
     try {
       const res = await this.pool.query(
-        `SELECT a.id, a.email, a.name, a.phone, a.password_hash, a.totp_secret, a.admin_role,
-                a.two_factor_recovery, a.failed_otp_attempts, a.otp_locked_until, a.last_login,
-                a.status, a.token_version, a.created_by, a.created_at, a.updated_at, a.deleted_at,
-                COALESCE(array_remove(array_agg(p.permission), NULL), '{}') as permissions
+        `SELECT a.id, a.email, a.name, a.phone, a.admin_role, a.status,
+                (a.totp_secret IS NOT NULL) AS two_factor_enabled,
+                (a.otp_locked_until IS NOT NULL AND a.otp_locked_until > NOW()) AS is_locked,
+                a.last_login, a.created_at, a.created_by,
+                COALESCE(array_remove(array_agg(DISTINCT p.permission), NULL), '{}') AS permissions
          FROM auth.admins a
          LEFT JOIN auth.admin_permissions p ON p.admin_id = a.id
          WHERE a.deleted_at IS NULL
          GROUP BY a.id
-         ORDER BY a.created_at DESC`
+         ORDER BY a.created_at ASC`
       );
-      return res.rows.map(mapAdminRow);
+      return res.rows.map((row: any) => ({
+        id: row.id,
+        email: row.email,
+        name: row.name,
+        phone: row.phone,
+        admin_role: row.admin_role,
+        status: row.status,
+        two_factor_enabled: Boolean(row.two_factor_enabled),
+        is_locked: Boolean(row.is_locked),
+        last_login: row.last_login,
+        created_at: row.created_at,
+        created_by: row.created_by,
+        permissions: row.permissions || [],
+      }));
     } catch (err: any) {
       if (err.code === '42P01') {
         return [];
       }
       throw err;
     }
+  }
+
+  /** Active super administrators — used to keep the last one from removing itself. */
+  static async countActiveSuperAdmins(): Promise<number> {
+    try {
+      const res = await this.pool.query(
+        `SELECT COUNT(*)::int AS count
+         FROM auth.admins
+         WHERE admin_role = 'super_admin' AND status = 'active' AND deleted_at IS NULL`
+      );
+      return res.rows[0]?.count ?? 0;
+    } catch (err: any) {
+      if (err.code === '42P01') {
+        return 0;
+      }
+      throw err;
+    }
+  }
+
+  /**
+   * Retire an administrator. This is a soft removal on purpose: a hard DELETE is
+   * rejected by the immutable-audit trigger, because the FK from
+   * auth.admin_activity_logs is ON DELETE SET NULL and that UPDATE is blocked.
+   * Bumping token_version signs every existing session out immediately.
+   */
+  static async remove(id: string): Promise<boolean> {
+    const res = await this.pool.query(
+      `UPDATE auth.admins
+          SET status = 'blocked',
+              deleted_at = NOW(),
+              token_version = token_version + 1,
+              updated_at = NOW()
+        WHERE id = $1 AND deleted_at IS NULL
+        RETURNING id`,
+      [id]
+    );
+    return (res.rowCount ?? 0) > 0;
   }
 
   static async incrementTokenVersion(id: string): Promise<number> {

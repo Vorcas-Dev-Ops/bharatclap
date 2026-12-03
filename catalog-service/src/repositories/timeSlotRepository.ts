@@ -77,7 +77,7 @@ export class TimeSlotRepository {
 
     if (filter?.categoryId) {
       values.push(filter.categoryId);
-      conditions.push(`(t.category_id::text = $${values.length} OR c.legacy_mongo_id = $${values.length})`);
+      conditions.push(`(t.category_id = public.try_uuid($${values.length}) OR c.legacy_mongo_id = $${values.length})`);
     }
 
     if (filter?.status === 'active') {
@@ -116,7 +116,7 @@ export class TimeSlotRepository {
       `SELECT t.*, c.name AS category_name
        FROM catalog.time_slot_rules t
        LEFT JOIN catalog.categories c ON c.id = t.category_id
-       WHERE t.id::text = $1 OR t.legacy_mongo_id = $1
+       WHERE t.id = public.try_uuid($1) OR t.legacy_mongo_id = $1
        LIMIT 1`,
       [id]
     );
@@ -160,7 +160,7 @@ export class TimeSlotRepository {
     const res = await this.pool.query(
       `INSERT INTO catalog.time_slot_rules (category_id, day_of_week, start_time, end_time, multiplier, is_active)
        VALUES (
-         (SELECT id FROM catalog.categories WHERE id::text = $1 OR legacy_mongo_id = $1 LIMIT 1),
+         (SELECT id FROM catalog.categories WHERE id = public.try_uuid($1) OR legacy_mongo_id = $1 LIMIT 1),
          $2, $3, $4, $5, $6
        ) RETURNING *`,
       [
@@ -216,7 +216,7 @@ export class TimeSlotRepository {
     }
 
     const res = await this.pool.query(
-      `UPDATE catalog.time_slot_rules SET ${setClauses.join(', ')} WHERE id::text = $1 OR legacy_mongo_id = $1 RETURNING *`,
+      `UPDATE catalog.time_slot_rules SET ${setClauses.join(', ')} WHERE id = public.try_uuid($1) OR legacy_mongo_id = $1 RETURNING *`,
       values
     );
     return res.rows[0] ? this.findById(res.rows[0].id) : null;
@@ -224,7 +224,7 @@ export class TimeSlotRepository {
 
   static async delete(id: string): Promise<boolean> {
     const res = await this.pool.query(
-      `DELETE FROM catalog.time_slot_rules WHERE id::text = $1 OR legacy_mongo_id = $1`,
+      `DELETE FROM catalog.time_slot_rules WHERE id = public.try_uuid($1) OR legacy_mongo_id = $1`,
       [id]
     );
     return (res.rowCount ?? 0) > 0;
@@ -247,7 +247,7 @@ export class TimeSlotRepository {
       await this.pool.query(
         `INSERT INTO catalog.time_slot_pricing_audits (rule_id, field_changed, old_value, new_value, changed_by)
          VALUES (
-           (SELECT id FROM catalog.time_slot_rules WHERE id::text = $1 OR legacy_mongo_id = $1 LIMIT 1),
+           (SELECT id FROM catalog.time_slot_rules WHERE id = public.try_uuid($1) OR legacy_mongo_id = $1 LIMIT 1),
            $2, $3, $4, $5
          )`,
         [

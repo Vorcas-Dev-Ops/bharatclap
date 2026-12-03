@@ -6,8 +6,9 @@
   "scripts": {
     "dev": "nodemon src/server.ts",
     "migrate:provider-codes": "ts-node src/scripts/backfillProviderCodes.ts",
-    "build": "tsc",
-    "start": "node dist/server.js"
+    "build": "tsc -p tsconfig.build.json",
+    "start": "node dist/server.js",
+    "test": "node --test -r ts-node/register/transpile-only \"tests/**/*.test.ts\""
   },
   "dependencies": {
     "@bharatclap/shared": "file:../shared",

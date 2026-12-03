@@ -1,5 +1,7 @@
 import { Request, Response } from 'express';
 import { CollectionRepository } from '../repositories/collectionRepository';
+import { AuthRequest } from '../middleware/authMiddleware';
+import { sendProviderNotification, reevaluateProviderCodState } from '../utils/internalApi';
 import { sendSuccess, sendError, ErrorCodes } from '@bharatclap/shared';
 
 // 1. Admin Collections Table Endpoint
@@ -28,7 +30,8 @@ export const getAdminProviderCollections = async (req: Request, res: Response): 
       },
     });
   } catch (error: any) {
-    sendError(res, 500, 'Failed fetching admin provider collections', ErrorCodes.INTERNAL_ERROR, { message: error?.message });
+    console.error('[ADMIN_COLLECTION] request failed:', error);
+    sendError(res, 500, 'Failed fetching admin provider collections', ErrorCodes.INTERNAL_ERROR);
   }
 };
 
@@ -90,28 +93,92 @@ export const getAdminCollectionMetrics = async (req: Request, res: Response): Pr
       },
     });
   } catch (error: any) {
-    sendError(res, 500, 'Failed fetching admin collection metrics', ErrorCodes.INTERNAL_ERROR, { message: error?.message });
+    console.error('[ADMIN_COLLECTION] request failed:', error);
+    sendError(res, 500, 'Failed fetching admin collection metrics', ErrorCodes.INTERNAL_ERROR);
   }
 };
 
 // 3. Admin Cash Remittance Reconciliation
-export const reconcileCashRemittance = async (req: Request, res: Response): Promise<void> => {
+export const reconcileCashRemittance = async (req: AuthRequest, res: Response): Promise<void> => {
   try {
-    const { remittanceId } = req.body;
+    const { remittanceId, notes, verificationRef, bankReference, verifiedAmount, amountCredited } = req.body;
 
-    const remittance = await CollectionRepository.updateRemittance(remittanceId, 'verified');
-    if (!remittance) {
+    if (!remittanceId) {
+      sendError(res, 400, 'remittanceId is required', ErrorCodes.VALIDATION_ERROR);
+      return;
+    }
+
+    // #14: capture the reconciling admin from the authenticated session (not the
+    // request body) so the audit trail cannot be spoofed.
+    const adminId = req.user?._id ? String(req.user._id) : undefined;
+    const credited = verifiedAmount ?? amountCredited;
+
+    let result;
+    try {
+      result = await CollectionRepository.verifyRemittance({
+        remittanceId,
+        adminUserId: adminId,
+        // Bank statement reference that proves the credit landed.
+        verificationRef: verificationRef || bankReference || null,
+        notes: notes ? String(notes) : null,
+        verifiedAmount: credited !== undefined && credited !== null ? Number(credited) : null,
+      });
+    } catch (verifyErr: any) {
+      if (verifyErr?.statusCode === 400) {
+        sendError(res, 400, verifyErr.message, ErrorCodes.VALIDATION_ERROR);
+        return;
+      }
+      throw verifyErr;
+    }
+
+    if (!result) {
       sendError(res, 404, 'Cash remittance record not found', ErrorCodes.NOT_FOUND);
       return;
     }
 
-    sendSuccess(res, 200, 'Cash remittance reconciled successfully', {
+    const { remittance, alreadyVerified } = result;
+
+    // #14: notify the provider who deposited the cash that the remittance was
+    // reconciled/verified. Best-effort — never fail the reconciliation on a
+    // notification error.
+    if (!alreadyVerified) {
+      try {
+        const providerUserId = await CollectionRepository.findProviderUserId(remittance.providerId);
+        if (providerUserId) {
+          await sendProviderNotification(
+            providerUserId,
+            'Cash Remittance Reconciled',
+            `Your cash remittance of \u20B9${Number(remittance.amount).toLocaleString('en-IN')} has been verified and reconciled by our team.`,
+            'payment_alert',
+            { remittanceId: remittance._id, amount: remittance.amount, reconciledBy: adminId || 'admin' }
+          );
+        }
+      } catch (notifyErr: any) {
+        console.error('[ADMIN_COLLECTION] provider reconciliation notification failed:', notifyErr?.message || notifyErr);
+      }
+    }
+
+    // Verifying the remittance cleared the partner's COD due in this service;
+    // ask provider-service to re-evaluate so a suspension lifts right away
+    // instead of waiting for the cron sweep. Best-effort by design.
+    if (!alreadyVerified) {
+      void reevaluateProviderCodState(String(remittance.provider_id));
+    }
+
+    sendSuccess(res, 200, alreadyVerified
+      ? 'Cash remittance was already verified'
+      : 'Cash remittance reconciled successfully', {
       remittanceId: remittance._id,
       status: remittance.status,
-      reconciledAt: new Date(),
+      alreadyVerified,
+      utr: remittance.utr,
+      verificationRef: remittance.verification_ref,
+      reconciledBy: adminId || null,
+      reconciledAt: remittance.verified_at || new Date(),
     });
   } catch (error: any) {
-    sendError(res, 500, 'Failed reconciling cash remittance', ErrorCodes.INTERNAL_ERROR, { message: error?.message });
+    console.error('[ADMIN_COLLECTION] request failed:', error);
+    sendError(res, 500, 'Failed reconciling cash remittance', ErrorCodes.INTERNAL_ERROR);
   }
 };
 
@@ -144,6 +211,7 @@ export const resolvePaymentDispute = async (req: Request, res: Response): Promis
       remarks,
     });
   } catch (error: any) {
-    sendError(res, 500, 'Failed resolving payment dispute', ErrorCodes.INTERNAL_ERROR, { message: error?.message });
+    console.error('[ADMIN_COLLECTION] request failed:', error);
+    sendError(res, 500, 'Failed resolving payment dispute', ErrorCodes.INTERNAL_ERROR);
   }
 };

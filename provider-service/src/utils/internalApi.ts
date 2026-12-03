@@ -1,6 +1,7 @@
 import axios from 'axios';
 import http from 'http';
 import https from 'https';
+import { getInternalServiceKey, installCircuitBreaker } from '@bharatclap/shared';
 
 // ponytail: keep-alive agents reuse TCP connections across inter-service calls
 const keepAliveAgent = new http.Agent({ keepAlive: true, maxSockets: 50 });
@@ -12,12 +13,14 @@ const internalClient = axios.create({
   httpsAgent: keepAliveHttpsAgent,
 });
 
+// A dead peer must not burn the caller's whole timeout budget on every
+// request. After repeated failures the breaker opens and the call fails fast.
+installCircuitBreaker(internalClient, { serviceName: 'provider-service' });
+
 const AUTH_SERVICE_URL = process.env.AUTH_SERVICE_URL || 'http://127.0.0.1:5001';
 const CATALOG_SERVICE_URL = process.env.CATALOG_SERVICE_URL || 'http://127.0.0.1:5002';
 const BOOKING_SERVICE_URL = process.env.BOOKING_SERVICE_URL || 'http://127.0.0.1:5004';
 const NOTIFICATION_SERVICE_URL = process.env.NOTIFICATION_SERVICE_URL || 'http://127.0.0.1:5006';
-
-import { getInternalServiceKey } from '@bharatclap/shared';
 
 /**
  * Returns the x-internal-service-key header for service-to-service calls.
