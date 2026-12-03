@@ -5,8 +5,9 @@ import { createPortal } from 'react-dom';
 import { ShieldAlert, X } from 'lucide-react';
 import Button from '../common/Button';
 import { Provider } from '../types';
-import axios from 'axios';
-import { API_URL } from '@/config/api';
+
+import { API_URL, apiClient } from '@/config/api';
+import { authHeaders } from "@/utils/sessionToken";
 
 interface RejectVerificationModalProps {
   isOpen: boolean;
@@ -50,15 +51,15 @@ const RejectVerificationModal: React.FC<RejectVerificationModalProps> = ({
     if (selectedReasons.length === 0 && !additionalNotes.trim()) return;
     setIsSending(true);
     try {
-      const token = localStorage.getItem('token');
-      await axios.post(
+
+      await apiClient.post(
         `${API_URL}/providers/${provider._id}/verification-action`,
         {
           action_type: 'rejected',
           reasons: selectedReasons,
           custom_message: additionalNotes,
         },
-        { headers: { Authorization: `Bearer ${token}` } }
+        { headers: { ...authHeaders() } }
       );
       onRejected();
       onClose();
@@ -88,7 +89,7 @@ const RejectVerificationModal: React.FC<RejectVerificationModalProps> = ({
               </p>
             </div>
           </div>
-          <button onClick={onClose} className="p-2 hover:bg-red-100 rounded-xl transition-colors">
+          <button type="button" onClick={onClose} className="p-2 hover:bg-red-100 rounded-xl transition-colors">
             <X size={16} className="text-gray-400" />
           </button>
         </div>
@@ -101,7 +102,7 @@ const RejectVerificationModal: React.FC<RejectVerificationModalProps> = ({
             </p>
             <div className="flex flex-wrap gap-2">
               {REJECTION_REASONS.map(reason => (
-                <button
+                <button type="button"
                   key={reason}
                   onClick={() => toggleReason(reason)}
                   className={`px-3 py-1.5 rounded-xl text-[10px] font-black uppercase tracking-wide border transition-all ${

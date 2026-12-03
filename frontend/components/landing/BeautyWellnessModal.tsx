@@ -62,7 +62,7 @@ export const BeautyWellnessModal: React.FC<BeautyWellnessModalProps> = ({
                 <h2 className="text-lg font-black text-slate-800 tracking-tight">
                   Beauty &amp; Wellness
                 </h2>
-                <button
+                <button type="button"
                   onClick={handleClose}
                   className="p-1.5 hover:bg-slate-50 rounded-full transition-all text-slate-400 hover:text-slate-600"
                   aria-label="Close"

@@ -1,18 +1,21 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
-import { X, ShieldCheck, Gift, Calendar, Check, AlertCircle, Clock, History } from 'lucide-react';
+import { X, ShieldCheck, Gift, Calendar, Check, AlertCircle, Clock, History, PauseCircle, PlayCircle } from 'lucide-react';
 import { API_URL } from '@/config/api';
 import { authFetch } from '@/utils/authFetch';
+import DispatchPauseModal from './DispatchPauseModal';
 
 interface Props {
   provider: any;
   isOpen: boolean;
   onClose: () => void;
   onSuccess: () => void;
+  /** Refreshes the page behind the modal without closing it (used after a pause). */
+  onRefresh?: () => void;
 }
 
-export default function SubscriptionManagementModal({ provider, isOpen, onClose, onSuccess }: Props) {
+export default function SubscriptionManagementModal({ provider, isOpen, onClose, onSuccess, onRefresh }: Props) {
   const [subscriptionType, setSubscriptionType] = useState<'wallet_based' | 'free_trial'>('wallet_based');
   const [accessMode, setAccessMode] = useState<'standard' | 'premium' | 'sponsored'>('standard');
   const [durationOption, setDurationOption] = useState<string>('30_days');
@@ -21,12 +24,25 @@ export default function SubscriptionManagementModal({ provider, isOpen, onClose,
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [auditLogs, setAuditLogs] = useState<any[]>([]);
+  // Per-partner dispatch pause (independent of the subscription model).
+  const [pauseModalOpen, setPauseModalOpen] = useState(false);
+  // Mirrors provider.dispatch_paused so the badge stays correct while the
+  // admin is inside this modal (the provider prop is a snapshot).
+  const [dispatchPaused, setDispatchPaused] = useState(false);
+  const [dispatchPauseReason, setDispatchPauseReason] = useState<string | null>(null);
+  const [dispatchPausedAt, setDispatchPausedAt] = useState<string | null>(null);
 
   useEffect(() => {
     if (provider) {
-      setSubscriptionType(provider.subscriptionType || (provider.isFreeAccessEnabled ? 'free_trial' : 'wallet_based'));
-      setAccessMode(provider.accessMode || 'standard');
-      setReason(provider.freeAccessReason || '');
+      // The admin providers list returns raw snake_case rows; reading camelCase
+      // keys here made every modal open with default wallet/standard values.
+      setSubscriptionType(provider.subscription_type === 'free_trial' || provider.subscriptionType === 'free_trial' ? 'free_trial' : 'wallet_based');
+      const mode = provider.access_mode || provider.accessMode || 'standard';
+      setAccessMode(['premium', 'sponsored'].includes(mode) ? mode : 'standard');
+      setReason(provider.freeAccessReason || provider.free_access_reason || '');
+      setDispatchPaused(Boolean(provider.dispatch_paused));
+      setDispatchPauseReason(provider.dispatch_paused_reason ?? null);
+      setDispatchPausedAt(provider.dispatch_paused_at ?? null);
       fetchAuditLogs(provider._id);
     }
   }, [provider]);
@@ -44,6 +60,21 @@ export default function SubscriptionManagementModal({ provider, isOpen, onClose,
   };
 
   if (!isOpen || !provider) return null;
+
+  const isDispatchPaused = dispatchPaused;
+
+  /** Called by the nested DispatchPauseModal after a successful pause/resume. */
+  const handleDispatchPauseSuccess = (state?: {
+    dispatch_paused: boolean;
+    dispatch_paused_at: string | null;
+    dispatch_paused_reason: string | null;
+  }) => {
+    setDispatchPaused((prev) => state?.dispatch_paused ?? !prev);
+    setDispatchPauseReason(state ? state.dispatch_paused_reason : null);
+    setDispatchPausedAt(state ? state.dispatch_paused_at : null);
+    fetchAuditLogs(provider._id);
+    onRefresh?.();
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -93,7 +124,7 @@ export default function SubscriptionManagementModal({ provider, isOpen, onClose,
               </p>
             </div>
           </div>
-          <button
+          <button type="button"
             onClick={onClose}
             className="p-2 text-gray-400 hover:text-gray-600 dark:hover:text-gray-200 rounded-full hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors"
           >
@@ -220,13 +251,57 @@ export default function SubscriptionManagementModal({ provider, isOpen, onClose,
           {/* Reason Input */}
           <div className="space-y-1">
             <label className="text-xs font-semibold text-gray-700 dark:text-gray-300">Reason / Admin Note</label>
-            <input
+            <input aria-label="e.g. Promotional Onboarding Offer, Operational Waiver"
               type="text"
               value={reason}
               onChange={e => setReason(e.target.value)}
               placeholder="e.g. Promotional Onboarding Offer, Operational Waiver"
               className="w-full p-3 bg-gray-50 dark:bg-gray-900/50 text-xs rounded-xl border border-gray-200 dark:border-gray-700 focus:outline-none focus:ring-1 focus:ring-indigo-500"
             />
+          </div>
+
+          {/* Dispatch Eligibility — per-partner pause, independent of the billing model */}
+          <div className="space-y-3 p-4 rounded-2xl border border-gray-100 dark:border-gray-700 bg-gray-50/60 dark:bg-gray-900/40">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <label className="text-xs font-semibold text-gray-700 dark:text-gray-300 flex items-center gap-1.5">
+                  <ShieldCheck className="w-3.5 h-3.5 text-indigo-500" />
+                  Dispatch Eligibility
+                </label>
+                <p className="text-[10px] text-gray-500 mt-1 leading-relaxed">
+                  Pausing stops NEW job offers for this partner only. Existing bookings, the wallet,
+                  payouts and the partner app keep working exactly as before.
+                </p>
+              </div>
+              <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold shrink-0 ${
+                isDispatchPaused
+                  ? 'bg-amber-50 text-amber-700 border border-amber-100'
+                  : 'bg-emerald-50 text-emerald-700 border border-emerald-100'
+              }`}>
+                {isDispatchPaused ? 'Paused' : 'Active'}
+              </span>
+            </div>
+
+            {isDispatchPaused && dispatchPauseReason && (
+              <p className="text-[10px] text-gray-500 bg-white dark:bg-gray-800 rounded-lg px-2.5 py-2 border border-gray-100 dark:border-gray-700">
+                <span className="font-bold text-gray-700 dark:text-gray-300">Paused reason:</span>{' '}
+                {dispatchPauseReason}
+                {dispatchPausedAt ? ` · ${new Date(dispatchPausedAt).toLocaleString('en-IN')}` : ''}
+              </p>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setPauseModalOpen(true)}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold rounded-xl transition ${
+                isDispatchPaused
+                  ? 'bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-100'
+                  : 'bg-amber-50 hover:bg-amber-100 text-amber-700 border border-amber-100'
+              }`}
+            >
+              {isDispatchPaused ? <PlayCircle className="w-3.5 h-3.5" /> : <PauseCircle className="w-3.5 h-3.5" />}
+              {isDispatchPaused ? 'Resume Dispatch' : 'Pause Dispatch'}
+            </button>
           </div>
 
           {/* Subscription Audit Log Timeline */}
@@ -237,19 +312,41 @@ export default function SubscriptionManagementModal({ provider, isOpen, onClose,
                 Subscription Audit History
               </h4>
               <div className="max-h-36 overflow-y-auto space-y-2 pr-1">
-                {auditLogs.map(log => (
-                  <div key={log._id} className="p-2.5 bg-gray-50 dark:bg-gray-900/60 rounded-xl text-[11px] border border-gray-100 dark:border-gray-800 flex justify-between items-start">
-                    <div>
-                      <span className="font-bold text-indigo-600 dark:text-indigo-400 capitalize">{log.action.replace(/_/g, ' ')}</span>
-                      <p className="text-gray-500">{log.reason || 'No reason specified'}</p>
+                {auditLogs.map(log => {
+                  const action = String(log.action || '');
+                  const isDispatchPauseRow =
+                    action === 'admin_dispatch_pause' || action === 'admin_dispatch_resume';
+                  return (
+                    <div key={log.id || log._id} className="p-2.5 bg-gray-50 dark:bg-gray-900/60 rounded-xl text-[11px] border border-gray-100 dark:border-gray-800 flex justify-between items-start">
+                      <div>
+                        <span className={`font-bold capitalize ${isDispatchPauseRow ? 'text-amber-600 dark:text-amber-400' : 'text-indigo-600 dark:text-indigo-400'}`}>
+                          {isDispatchPauseRow
+                            ? (action === 'admin_dispatch_pause' ? 'Dispatch paused' : 'Dispatch resumed')
+                            : action.replace(/_/g, ' ')}
+                        </span>
+                        <p className="text-gray-500">{log.new_value?.reason || log.reason || 'No reason specified'}</p>
+                        {isDispatchPauseRow ? (
+                          <p className="text-gray-400 text-[10px] mt-0.5">
+                            New job offers stopped / resumed — bookings, wallet and payouts untouched
+                          </p>
+                        ) : (
+                          log.old_value && log.new_value && (
+                            <p className="text-gray-400 text-[10px] mt-0.5">
+                              {log.old_value.subscription_type || '?'} / {log.old_value.access_mode || 'standard'}
+                              {' → '}
+                              {log.new_value.subscription_type || '?'} / {log.new_value.access_mode || 'standard'}
+                            </p>
+                          )
+                        )}
+                      </div>
+                      <div className="text-right text-[10px] text-gray-400">
+                        <span>{log.performed_by || log.performedBy || 'system'}</span>
+                        <br />
+                        <span>{new Date(log.created_at || log.createdAt).toLocaleDateString()}</span>
+                      </div>
                     </div>
-                    <div className="text-right text-[10px] text-gray-400">
-                      <span>{log.performedBy}</span>
-                      <br />
-                      <span>{new Date(log.createdAt).toLocaleDateString()}</span>
-                    </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             </div>
           )}
@@ -273,6 +370,15 @@ export default function SubscriptionManagementModal({ provider, isOpen, onClose,
           </div>
         </form>
       </div>
+
+      {pauseModalOpen && (
+        <DispatchPauseModal
+          isOpen={pauseModalOpen}
+          provider={{ ...provider, dispatch_paused: isDispatchPaused }}
+          onClose={() => setPauseModalOpen(false)}
+          onSuccess={handleDispatchPauseSuccess}
+        />
+      )}
     </div>
   );
 }

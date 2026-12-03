@@ -208,7 +208,7 @@ export default function CheckoutSummaryModal({
                   <p className="text-[10px] font-black uppercase tracking-widest text-slate-400">Review &amp; Schedule Checkout</p>
                 </div>
               </div>
-              <button onClick={onClose} className="p-2 text-slate-400 hover:text-slate-800 hover:bg-white rounded-full transition-all shadow-sm">
+              <button type="button" onClick={onClose} className="p-2 text-slate-400 hover:text-slate-800 hover:bg-white rounded-full transition-all shadow-sm">
                 <X className="w-5 h-5" />
               </button>
             </div>
@@ -259,7 +259,7 @@ export default function CheckoutSummaryModal({
                     { label: "Today", value: todayISO },
                     { label: "Tomorrow", value: tomorrowISO }
                   ].map((item) => (
-                    <button
+                    <button type="button"
                       key={item.label}
                       onClick={() => setSelectedDate(item.value)}
                       className={`py-3 px-4 rounded-2xl text-xs font-black border transition-all ${selectedDate === item.value
@@ -277,7 +277,7 @@ export default function CheckoutSummaryModal({
                   {TIME_SLOTS.map((slotStr) => {
                     const isPast = isSlotPast(slotStr, selectedDate);
                     return (
-                      <button
+                      <button type="button"
                         key={slotStr}
                         disabled={isPast}
                         onClick={() => setSelectedStartTime(slotStr)}
@@ -316,7 +316,7 @@ export default function CheckoutSummaryModal({
                         <p className="text-[10px] font-black text-amber-700 uppercase tracking-wider mb-2">Try an available start time:</p>
                         <div className="flex flex-wrap gap-2">
                           {validationResult.suggested_start_times.map((sTime: string) => (
-                            <button
+                            <button type="button"
                               key={sTime}
                               onClick={() => setSelectedStartTime(sTime)}
                               className="px-3 py-1.5 bg-amber-100 text-amber-900 text-xs font-black rounded-xl hover:bg-amber-200 transition-colors"
@@ -434,7 +434,7 @@ export default function CheckoutSummaryModal({
 
             {/* Footer Actions */}
             <div className="p-8 bg-slate-50 border-t border-slate-100 space-y-4">
-              <button
+              <button type="button"
                 onClick={() => onConfirm(scheduleToken, selectedDate, selectedStartTime)}
                 disabled={loading || validationResult?.available === false || validating || (address?.city && !isCityServiceable(address.city))}
                 className="w-full h-16 bg-[#1D2B83] text-white font-black uppercase tracking-[0.2em] rounded-2xl shadow-xl shadow-blue-900/20 flex items-center justify-center gap-2 active:scale-[0.98] transition-all hover:bg-blue-800 disabled:opacity-50"

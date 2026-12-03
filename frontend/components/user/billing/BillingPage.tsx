@@ -3,13 +3,14 @@
 import React, { useEffect, useState } from "react";
 import Navbar from "@/components/common/Navbar";
 import Footer from "@/components/common/Footer";
-import axios from "axios";
+import { apiClient } from "@/config/api";
+import { API_BASE as API_URL } from "@/utils/apiBase";
 import {
   Search, CreditCard, RefreshCw, AlertCircle,
   CheckCircle, XCircle, Clock, ReceiptText
 } from "lucide-react";
+import { authHeaders } from "@/utils/sessionToken";
 
-const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:5000/api";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 type ViewMode = "history" | "refund";
@@ -52,9 +53,9 @@ const BillingPage = () => {
     const fetch = async () => {
       setLoading(true);
       try {
-        const token = localStorage.getItem("token") || sessionStorage.getItem("token");
-        const { data } = await axios.get(`${API_URL}/payments/my`, {
-          headers: { Authorization: `Bearer ${token}` },
+
+        const { data } = await apiClient.get(`${API_URL}/payments/my`, {
+          headers: { ...authHeaders() },
         });
         const rawPayments = Array.isArray(data) ? data : (data?.data || []);
         setPayments(rawPayments);
@@ -139,7 +140,7 @@ const BillingPage = () => {
           <div className="w-full md:w-auto md:absolute md:left-0">
             <div className="relative">
               <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
-              <input
+              <input aria-label="Search history"
                 type="text"
                 placeholder="Search history..."
                 value={search}
@@ -152,7 +153,7 @@ const BillingPage = () => {
           {/* Middle: Toggle */}
           <div className="flex rounded-2xl border-2 border-slate-200 bg-white shadow-sm p-1 overflow-hidden z-10">
             {([{ key: "history", label: "Total History" }, { key: "refund", label: "Refunds" }] as const).map(v => (
-              <button
+              <button type="button"
                 key={v.key}
                 onClick={() => setView(v.key)}
                 className={`px-8 py-2.5 rounded-xl text-xs font-black transition-all duration-300 ${view === v.key

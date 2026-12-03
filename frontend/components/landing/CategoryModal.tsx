@@ -66,7 +66,7 @@ const CategoryModal: React.FC<CategoryModalProps> = ({
               transition={{ type: "spring", damping: 30, stiffness: 400 }}
               className="bg-white pointer-events-auto w-full max-w-lg rounded-[32px] shadow-[0_32px_64px_-16px_rgba(0,0,0,0.3)] overflow-hidden relative flex flex-col"
             >
-              <button
+              <button type="button"
                 onClick={onClose}
                 className="absolute top-6 right-6 p-2.5 hover:bg-slate-50 transition-all rounded-full z-10 bg-white/80 backdrop-blur-sm shadow-sm"
               >

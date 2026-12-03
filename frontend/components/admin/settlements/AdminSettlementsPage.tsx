@@ -5,8 +5,10 @@ import {
   Wallet, ArrowUpRight, Clock, AlertTriangle, CheckCircle2, XCircle,
   Download, RefreshCcw, Search, Filter, ShieldAlert, Building2, User, FileSpreadsheet, X, Calendar
 } from 'lucide-react';
-import axios from 'axios';
-import { API_URL } from '@/config/api';
+
+import { API_URL, apiClient } from '@/config/api';
+import { authHeaders } from '@/utils/sessionToken';
+import { downloadCsv } from '@/lib/csv';
 
 export default function AdminSettlementsPage() {
   const [loading, setLoading] = useState(true);
@@ -30,24 +32,45 @@ export default function AdminSettlementsPage() {
   const [showBatchModal, setShowBatchModal] = useState<boolean>(false);
   const [batchLoading, setBatchLoading] = useState<boolean>(false);
   const [forceRetryTarget, setForceRetryTarget] = useState<any>(null);
+  const [bankHolds, setBankHolds] = useState<any[]>([]);
+  const [bankHoldStats, setBankHoldStats] = useState<any>(null);
+  const [holdsLoading, setHoldsLoading] = useState<boolean>(false);
 
   useEffect(() => {
     fetchSettlements();
   }, []);
 
-  const getAuthHeaders = () => {
-    const token = localStorage.getItem('token') || localStorage.getItem('adminToken') || localStorage.getItem('jwt');
-    if (token && token !== 'null' && token !== 'undefined') {
-      return { Authorization: `Bearer ${token}` };
+  // The browser session is the httpOnly cookie. The in-memory token is only
+  // attached when this page still holds one.
+  const getAuthHeaders = () => authHeaders();
+
+  // Money that reached ready_for_payout but cannot be paid because the bank
+  // account is not verified. Fed by GET /providers/admin/payout-holds.
+  const fetchBankHolds = async () => {
+    try {
+      setHoldsLoading(true);
+      const res = await apiClient.get(`${API_URL}/providers/admin/payout-holds`, {
+        headers: getAuthHeaders(),
+        withCredentials: true,
+        params: { limit: 50 },
+      });
+      setBankHolds(Array.isArray(res.data?.holds) ? res.data.holds : []);
+      setBankHoldStats(res.data?.stats || null);
+    } catch (err: any) {
+      console.warn('Error fetching payout holds:', err?.response?.data || err?.message || err);
+      setBankHolds([]);
+      setBankHoldStats(null);
+    } finally {
+      setHoldsLoading(false);
     }
-    return {};
   };
 
   const fetchSettlements = async () => {
     try {
       setLoading(true);
-      const response = await axios.get(`${API_URL}/providers/admin/settlements`, {
+      const response = await apiClient.get(`${API_URL}/providers/admin/settlements`, {
         headers: getAuthHeaders(),
+        withCredentials: true,
       });
 
       if (response.data) {
@@ -59,6 +82,7 @@ export default function AdminSettlementsPage() {
       console.warn('Error fetching settlements:', err?.response?.data || err?.message || err);
     } finally {
       setLoading(false);
+      void fetchBankHolds();
     }
   };
 
@@ -80,10 +104,10 @@ export default function AdminSettlementsPage() {
     if (selectedIds.length === 0) return;
     try {
       setBatchLoading(true);
-      const res = await axios.post(
+      const res = await apiClient.post(
         `${API_URL}/providers/admin/settlements/batch-payout`,
         { settlement_ids: selectedIds },
-        { headers: getAuthHeaders() }
+        { headers: getAuthHeaders(), withCredentials: true }
       );
 
       alert(res.data?.message || `Batch processing initiated for ${selectedIds.length} settlements!`);
@@ -100,10 +124,10 @@ export default function AdminSettlementsPage() {
   const handleAction = async (id: string, action: 'approve' | 'hold' | 'retry') => {
     try {
       setActionLoadingId(id);
-      await axios.post(
+      await apiClient.post(
         `${API_URL}/providers/admin/settlements/${id}/action`,
         { action },
-        { headers: getAuthHeaders() }
+        { headers: getAuthHeaders(), withCredentials: true }
       );
       await fetchSettlements();
     } catch (err: any) {
@@ -123,10 +147,10 @@ export default function AdminSettlementsPage() {
     if (!window.confirm('Are you sure you want to trigger payout release for this settlement?')) return;
     try {
       setActionLoadingId(id);
-      const res = await axios.post(
+      const res = await apiClient.post(
         `${API_URL}/providers/admin/settlements/${id}/release-payout`,
         {},
-        { headers: getAuthHeaders() }
+        { headers: getAuthHeaders(), withCredentials: true }
       );
       alert(res.data?.message || 'Payout released successfully');
       await fetchSettlements();
@@ -137,31 +161,23 @@ export default function AdminSettlementsPage() {
     }
   };
 
-  // ponytail: Native browser Blob CSV Export (zero dependencies required)
   const exportCsv = () => {
     if (settlements.length === 0) return;
-
-    const headers = ['Booking ID', 'Payment Type', 'Gross Amount (₹)', 'Commission (₹)', 'GST (₹)', 'Net Payable (₹)', 'Status', 'Hold Ends / Due', 'Paid At'];
-    const rows = settlements.map(s => [
-      s.booking_display_id || s.booking_id,
-      (s.payment_type || 'online').toUpperCase(),
-      s.gross_amount || 0,
-      s.commission_amount || 0,
-      s.gst_on_commission || 0,
-      s.net_payable_amount || 0,
-      s.status,
-      s.hold_ends_at ? new Date(s.hold_ends_at).toLocaleDateString() : 'N/A',
-      s.paid_at ? new Date(s.paid_at).toLocaleDateString() : 'Unpaid'
-    ]);
-
-    const csvContent = 'data:text/csv;charset=utf-8,' + [headers.join(','), ...rows.map(e => e.join(','))].join('\n');
-    const encodedUri = encodeURI(csvContent);
-    const link = document.createElement('a');
-    link.setAttribute('href', encodedUri);
-    link.setAttribute('download', `settlements_report_${new Date().toISOString().split('T')[0]}.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+    downloadCsv(
+      `settlements_report_${new Date().toISOString().split('T')[0]}.csv`,
+      ['Booking ID', 'Payment Type', 'Gross Amount (₹)', 'Commission (₹)', 'GST (₹)', 'Net Payable (₹)', 'Status', 'Hold Ends / Due', 'Paid At'],
+      settlements.map(s => [
+        s.booking_display_id || s.booking_id,
+        (s.payment_type || 'online').toUpperCase(),
+        s.gross_amount || 0,
+        s.commission_amount || 0,
+        s.gst_on_commission || 0,
+        s.net_payable_amount || 0,
+        s.status,
+        s.hold_ends_at ? new Date(s.hold_ends_at).toLocaleDateString() : 'N/A',
+        s.paid_at ? new Date(s.paid_at).toLocaleDateString() : 'Unpaid',
+      ])
+    );
   };
 
   const filteredSettlements = settlements.filter(s => {
@@ -225,7 +241,7 @@ export default function AdminSettlementsPage() {
         </div>
         <div className="flex items-center gap-2">
           {selectedIds.length > 0 && (
-            <button
+            <button type="button"
               onClick={() => setShowBatchModal(true)}
               className="flex items-center gap-1.5 px-3.5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-black uppercase tracking-wider shadow-xs transition-all animate-pulse"
             >
@@ -233,14 +249,14 @@ export default function AdminSettlementsPage() {
               Process Selected Batch ({selectedIds.length})
             </button>
           )}
-          <button
+          <button type="button"
             onClick={fetchSettlements}
             className="p-2 bg-white border border-gray-200 hover:border-gray-300 rounded-xl text-gray-600 shadow-2xs transition-all"
             title="Refresh Settlements"
           >
             <RefreshCcw size={15} className={loading ? 'animate-spin' : ''} />
           </button>
-          <button
+          <button type="button"
             onClick={exportCsv}
             className="flex items-center gap-1.5 px-3.5 py-2 bg-gray-900 hover:bg-gray-800 text-white rounded-xl text-xs font-black uppercase tracking-wider shadow-xs transition-all"
           >
@@ -289,6 +305,106 @@ export default function AdminSettlementsPage() {
         </div>
       </div>
 
+      {/* Bank Verification Holds (money stuck in ready_for_payout) */}
+      {(bankHolds.length > 0 || holdsLoading) && (
+        <div className="bg-white rounded-2xl border border-amber-200 shadow-2xs overflow-hidden">
+          <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 bg-amber-50/60 border-b border-amber-100">
+            <div className="flex items-center gap-2">
+              <ShieldAlert className="text-amber-600" size={16} />
+              <div>
+                <h2 className="text-xs font-black uppercase tracking-wider text-amber-800">Bank Verification Holds</h2>
+                <p className="text-[10px] font-bold text-amber-600">
+                  {Number(bankHoldStats?.heldCount || 0)} settlement(s) worth ₹{Number(bankHoldStats?.heldAmount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} across {Number(bankHoldStats?.providerCount || 0)} provider(s)
+                  {Number(bankHoldStats?.manualAttentionCount || 0) > 0 && (
+                    <> · {Number(bankHoldStats.manualAttentionCount)} need manual attention (₹{Number(bankHoldStats.manualAttentionAmount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })})</>
+                  )}
+                </p>
+              </div>
+            </div>
+            <button type="button"
+              onClick={fetchBankHolds}
+              className="p-1.5 bg-white border border-amber-200 hover:border-amber-300 rounded-lg text-amber-600 transition-all"
+              title="Refresh holds"
+            >
+              <RefreshCcw size={13} className={holdsLoading ? 'animate-spin' : ''} />
+            </button>
+          </div>
+
+          {bankHolds.length === 0 ? (
+            <p className="text-[11px] font-bold text-gray-400 text-center py-5">Loading holds…</p>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse text-[11px]">
+                <thead>
+                  <tr className="bg-gray-50/80 border-b border-gray-100 text-[9px] font-black uppercase tracking-wider text-gray-400">
+                    <th className="px-2 py-2">Provider</th>
+                    <th className="px-2 py-2">Booking</th>
+                    <th className="px-2 py-2">Held Amount</th>
+                    <th className="px-2 py-2">Bank Status</th>
+                    <th className="px-2 py-2">Why It Is Held</th>
+                    <th className="px-2 py-2">Attempts</th>
+                    <th className="px-2 py-2">Held For</th>
+                    <th className="px-2 py-2">Provider Told</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-gray-50">
+                  {bankHolds.map((h) => (
+                    <tr key={h.settlementId} className="hover:bg-amber-50/30 transition-colors">
+                      <td className="px-2 py-1.5">
+                        <p className="font-bold text-gray-800">{h.providerName || '—'}</p>
+                        <p className="text-[9px] font-bold text-gray-400">
+                          {h.providerCode || ''}{h.providerPhone ? ` · ${h.providerPhone}` : ''}
+                        </p>
+                      </td>
+                      <td className="px-2 py-1.5 font-black text-gray-900">{h.bookingDisplayId || '—'}</td>
+                      <td className="px-2 py-1.5 font-black text-gray-900 whitespace-nowrap">₹{Number(h.netPayableAmount || 0).toFixed(2)}</td>
+                      <td className="px-2 py-1.5">
+                        <span className={`px-1.5 py-0.5 rounded text-[9px] font-black uppercase whitespace-nowrap ${
+                          h.bankStatus === 'rejected' ? 'bg-rose-50 text-rose-600 border border-rose-100'
+                            : h.bankStatus === 'verified' ? 'bg-emerald-50 text-emerald-600 border border-emerald-100'
+                            : 'bg-amber-50 text-amber-700 border border-amber-100'
+                        }`}>
+                          {h.bankStatus}{h.razorpayAccountStatus ? ` / ${h.razorpayAccountStatus}` : ''}
+                        </span>
+                      </td>
+                      <td className="px-2 py-1.5 max-w-[280px]">
+                        {h.manualAttentionRequired && (
+                          <span className="inline-flex items-center gap-1 mr-1.5 px-1.5 py-0.5 rounded bg-rose-600 text-white text-[8px] font-black uppercase tracking-wider">
+                            <AlertTriangle size={9} /> Manual
+                          </span>
+                        )}
+                        <span className="text-gray-600 font-medium" title={h.reason}>{h.reason}</span>
+                        {h.accountNumberLast4 && (
+                          <p className="text-[9px] font-bold text-gray-400 mt-0.5">
+                            {h.bankName} · ••••{h.accountNumberLast4} · {h.ifscCode}
+                          </p>
+                        )}
+                      </td>
+                      <td className="px-2 py-1.5 font-bold text-gray-700 whitespace-nowrap">
+                        {Number(h.validationAttempts || 0)}/3
+                        {h.lastValidationAttemptAt && (
+                          <p className="text-[9px] font-bold text-gray-400">
+                            last {new Date(h.lastValidationAttemptAt).toLocaleString('en-IN')}
+                          </p>
+                        )}
+                      </td>
+                      <td className="px-2 py-1.5 font-bold text-gray-700 whitespace-nowrap">
+                        {h.heldDays === null ? '—' : `${h.heldDays} d`}
+                      </td>
+                      <td className="px-2 py-1.5 text-[10px] font-bold whitespace-nowrap">
+                        {h.payoutHoldNotifiedAt
+                          ? <span className="text-emerald-600">{new Date(h.payoutHoldNotifiedAt).toLocaleDateString('en-IN')}</span>
+                          : <span className="text-gray-400">Not yet</span>}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
+
       {/* ━━━ Period Filter Bar (Compact Left Aligned) ━━━ */}
       <div className="bg-white p-3 rounded-2xl border border-gray-100 shadow-2xs flex flex-wrap items-center justify-start gap-3">
         <div className="flex items-center gap-2">
@@ -304,7 +420,7 @@ export default function AdminSettlementsPage() {
               { id: '30days', label: '30 Days' },
               { id: 'custom', label: 'Custom Range' },
             ].map(p => (
-              <button
+              <button type="button"
                 key={p.id}
                 onClick={() => setPeriod(p.id as any)}
                 className={`px-3 py-1 rounded-lg text-xs font-bold transition-all ${
@@ -340,7 +456,7 @@ export default function AdminSettlementsPage() {
               />
             </div>
             {(fromDate || toDate) && (
-              <button
+              <button type="button"
                 onClick={() => { setFromDate(''); setToDate(''); }}
                 className="text-[10px] font-black text-blue-600 hover:underline px-1"
               >
@@ -355,7 +471,7 @@ export default function AdminSettlementsPage() {
       <div className="flex flex-col sm:flex-row gap-3 justify-start items-stretch sm:items-center">
         <div className="relative w-full sm:w-72">
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" size={14} />
-          <input
+          <input aria-label="Search Booking ID or status"
             type="text"
             placeholder="Search Booking ID or status..."
             value={searchTerm}
@@ -374,7 +490,7 @@ export default function AdminSettlementsPage() {
             { id: 'held_by_admin', label: 'Held' },
             { id: 'failed', label: 'Failed' },
           ].map(tab => (
-            <button
+            <button type="button"
               key={tab.id}
               onClick={() => setActiveTab(tab.id)}
               className={`pb-2 px-3 text-[10px] font-black uppercase tracking-wider transition-all border-b-2 whitespace-nowrap ${
@@ -496,7 +612,7 @@ export default function AdminSettlementsPage() {
                   <td className="pr-2 pl-1 py-1.5 text-right whitespace-nowrap">
                     <div className="flex items-center justify-end gap-1">
                       {s.status === 'ready_for_payout' && (
-                        <button
+                        <button type="button"
                           onClick={() => handleReleasePayout(s._id)}
                           disabled={actionLoadingId === s._id}
                           className="px-2 py-0.5 bg-green-600 hover:bg-green-700 text-white rounded text-[9px] font-black uppercase tracking-wider transition-all shadow-2xs"
@@ -512,7 +628,7 @@ export default function AdminSettlementsPage() {
                       )}
 
                       {s.status === 'pending_hold' && (
-                        <button
+                        <button type="button"
                           onClick={() => handleAction(s._id, 'approve')}
                           disabled={actionLoadingId === s._id}
                           className="px-2 py-0.5 bg-blue-50 text-blue-600 hover:bg-blue-600 hover:text-white rounded text-[9px] font-black uppercase tracking-wider transition-all"
@@ -522,7 +638,7 @@ export default function AdminSettlementsPage() {
                       )}
 
                       {s.status === 'failed' && (
-                        <button
+                        <button type="button"
                           onClick={() => setForceRetryTarget(s)}
                           disabled={actionLoadingId === s._id}
                           className="px-2 py-0.5 bg-orange-50 text-orange-600 hover:bg-orange-500 hover:text-white rounded text-[9px] font-black uppercase tracking-wider transition-all border border-orange-200"
@@ -532,7 +648,7 @@ export default function AdminSettlementsPage() {
                       )}
 
                       {s.status === 'held_by_admin' && !s.is_non_retryable && (
-                        <button
+                        <button type="button"
                           onClick={() => handleAction(s._id, 'approve')}
                           disabled={actionLoadingId === s._id}
                           className="px-2 py-0.5 bg-purple-50 text-purple-700 hover:bg-purple-600 hover:text-white rounded text-[9px] font-black uppercase tracking-wider transition-all"
@@ -542,7 +658,7 @@ export default function AdminSettlementsPage() {
                       )}
 
                       {s.status === 'held_by_admin' && s.is_non_retryable && (
-                        <button
+                        <button type="button"
                           onClick={() => setForceRetryTarget(s)}
                           disabled={actionLoadingId === s._id}
                           className="px-2 py-0.5 bg-orange-50 text-orange-600 hover:bg-orange-500 hover:text-white rounded text-[9px] font-black uppercase tracking-wider transition-all border border-orange-200"
@@ -564,7 +680,7 @@ export default function AdminSettlementsPage() {
           <div className="w-full max-w-md bg-white h-full shadow-2xl p-6 overflow-y-auto animate-in slide-in-from-right duration-300" onClick={e => e.stopPropagation()}>
             <div className="flex items-center justify-between mb-6">
               <h3 className="text-lg font-black text-gray-900">Settlement Timeline</h3>
-              <button onClick={() => setSelectedSettlement(null)} className="p-2 hover:bg-gray-100 rounded-xl"><X size={16} /></button>
+              <button type="button" onClick={() => setSelectedSettlement(null)} className="p-2 hover:bg-gray-100 rounded-xl"><X size={16} /></button>
             </div>
             <div className="space-y-3 mb-6">
               <div className="flex justify-between text-xs">
@@ -635,7 +751,7 @@ export default function AdminSettlementsPage() {
                   <p className="text-xs text-gray-500 font-bold">RazorpayX Money Movement</p>
                 </div>
               </div>
-              <button onClick={() => setShowBatchModal(false)} className="p-2 hover:bg-gray-100 rounded-xl text-gray-400">
+              <button type="button" onClick={() => setShowBatchModal(false)} className="p-2 hover:bg-gray-100 rounded-xl text-gray-400">
                 <X size={18} />
               </button>
             </div>
@@ -662,14 +778,14 @@ export default function AdminSettlementsPage() {
             </p>
 
             <div className="flex gap-3 pt-2">
-              <button
+              <button type="button"
                 onClick={() => setShowBatchModal(false)}
                 disabled={batchLoading}
                 className="flex-1 py-3 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-2xl text-xs font-black uppercase tracking-wider transition-all"
               >
                 Cancel
               </button>
-              <button
+              <button type="button"
                 onClick={handleBatchPayoutSubmit}
                 disabled={batchLoading}
                 className="flex-1 py-3 bg-blue-600 hover:bg-blue-700 text-white rounded-2xl text-xs font-black uppercase tracking-wider shadow-md transition-all flex items-center justify-center gap-2"
@@ -713,14 +829,14 @@ export default function AdminSettlementsPage() {
             )}
 
             <div className="flex gap-3">
-              <button
+              <button type="button"
                 onClick={() => setForceRetryTarget(null)}
                 disabled={actionLoadingId === forceRetryTarget._id}
                 className="flex-1 py-3 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-2xl text-xs font-black uppercase tracking-wider transition-all"
               >
                 Cancel
               </button>
-              <button
+              <button type="button"
                 onClick={handleForceRetryConfirm}
                 disabled={actionLoadingId === forceRetryTarget._id}
                 className="flex-1 py-3 bg-orange-500 hover:bg-orange-600 text-white rounded-2xl text-xs font-black uppercase tracking-wider shadow-md transition-all flex items-center justify-center gap-2"

@@ -1,9 +1,10 @@
 "use client";
 
 import React, { useState, useEffect } from 'react';
-import axios from 'axios';
-import { API_URL } from '@/config/api';
+
+import { API_URL, apiClient } from '@/config/api';
 import { Calendar, Clock, Send, XCircle, Smartphone, AlertCircle, CheckCircle2, RefreshCw } from 'lucide-react';
+import { authHeaders } from "@/utils/sessionToken";
 
 interface ScheduledCampaign {
   id: string;
@@ -33,9 +34,9 @@ export default function ScheduledTab({ onScheduleUpdate }: { onScheduleUpdate?: 
   const fetchScheduled = async () => {
     try {
       setLoading(true);
-      const token = localStorage.getItem('token');
-      const res = await axios.get(`${API_URL}/notifications/campaigns/scheduled`, {
-        headers: { Authorization: `Bearer ${token}` }
+
+      const res = await apiClient.get(`${API_URL}/notifications/campaigns/scheduled`, {
+        headers: { ...authHeaders() }
       });
       setCampaigns(res.data || []);
     } catch (err: any) {
@@ -48,9 +49,9 @@ export default function ScheduledTab({ onScheduleUpdate }: { onScheduleUpdate?: 
   const handleSendNow = async (id: string) => {
     try {
       setActionLoading(id);
-      const token = localStorage.getItem('token');
-      await axios.post(`${API_URL}/notifications/campaigns/${id}/send-now`, {}, {
-        headers: { Authorization: `Bearer ${token}` }
+
+      await apiClient.post(`${API_URL}/notifications/campaigns/${id}/send-now`, {}, {
+        headers: { ...authHeaders() }
       });
       setFeedback({ type: 'success', message: 'Campaign sent immediately!' });
       fetchScheduled();
@@ -66,9 +67,9 @@ export default function ScheduledTab({ onScheduleUpdate }: { onScheduleUpdate?: 
     if (!confirm('Are you sure you want to cancel this scheduled notification?')) return;
     try {
       setActionLoading(id);
-      const token = localStorage.getItem('token');
-      await axios.delete(`${API_URL}/notifications/campaigns/${id}`, {
-        headers: { Authorization: `Bearer ${token}` }
+
+      await apiClient.delete(`${API_URL}/notifications/campaigns/${id}`, {
+        headers: { ...authHeaders() }
       });
       setFeedback({ type: 'success', message: 'Scheduled campaign cancelled.' });
       fetchScheduled();
@@ -107,7 +108,7 @@ export default function ScheduledTab({ onScheduleUpdate }: { onScheduleUpdate?: 
             )}
             <span className="font-medium">{feedback.message}</span>
           </div>
-          <button onClick={() => setFeedback(null)} className="text-xs hover:underline">
+          <button type="button" onClick={() => setFeedback(null)} className="text-xs hover:underline">
             Dismiss
           </button>
         </div>
@@ -120,7 +121,7 @@ export default function ScheduledTab({ onScheduleUpdate }: { onScheduleUpdate?: 
             Campaigns queued for automated future dispatch ({campaigns.length})
           </p>
         </div>
-        <button
+        <button type="button"
           onClick={fetchScheduled}
           className="p-2 text-slate-500 hover:text-slate-800 hover:bg-slate-100 rounded-lg transition"
           title="Refresh"

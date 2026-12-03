@@ -1,11 +1,7 @@
 "use client";
 
-import React, { useState, useEffect, useMemo } from "react";
-import {
-  ChevronRight,
-  Home,
-  Sparkles,
-} from "lucide-react";
+import React, { useState, useEffect, useMemo, useCallback } from "react";
+import { ArrowRight } from "lucide-react";
 import { motion } from "framer-motion";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -13,7 +9,7 @@ import CategoryModal from "./CategoryModal";
 import { BeautyWellnessModal } from "./BeautyWellnessModal";
 import { API_URL } from "@/config/api";
 import { useHomeData } from "@/hooks/useHomeData";
-import CategoryIcon from "@/components/common/CategoryIcon";
+import CategoryArt from "./CategoryArt";
 
 interface Category {
   id: string;
@@ -31,48 +27,105 @@ interface Category {
   }[];
 }
 
+/** Shape returned by the BFF home payload, before it is normalised. */
+interface BffCategory {
+  _id?: string;
+  id?: string;
+  category_name?: string;
+  name?: string;
+  icon?: string;
+  image?: string;
+  description?: string;
+}
 
+/** Shape of one service row in the catalog response. */
+interface BffService {
+  _id?: string;
+  id?: string;
+  service_name?: string;
+  name?: string;
+  image?: string;
+  images?: string[];
+  imageUrl?: string;
+  category_icon?: string;
+}
 
 interface CategoryCardProps {
   cat: Category;
-  index: number;
   isActive: boolean;
   onClick: () => void;
 }
 
-const CategoryCard = ({ cat, index, isActive, onClick }: CategoryCardProps) => {
+/**
+ * One service in the index. Each entry is a centred tile under its own rule:
+ * the artwork is centred on its silhouette and the caption centred beneath it,
+ * so the caption keeps the same margin either side however long it runs.
+ */
+const CategoryCard = ({ cat, isActive, onClick }: CategoryCardProps) => {
   return (
-    <motion.button
-      initial={{ opacity: 0, y: 16 }}
-      whileInView={{ opacity: 1, y: 0 }}
-      viewport={{ once: true, margin: "-20px" }}
-      transition={{ duration: 0.3, delay: index * 0.03 }}
-      whileHover={{ y: -4 }}
-      whileTap={{ scale: 0.97 }}
+    <button
+      type="button"
       onClick={onClick}
-      className="group flex flex-col items-center text-center cursor-pointer w-full focus:outline-none"
+      aria-haspopup="dialog"
+      className="group flex w-full flex-col items-center border-t border-[var(--home-line)] pb-6 pt-6 text-center focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[var(--home-accent)]"
     >
-      {/* Icon only — larger size with subtle hover animation */}
-      <div className="w-20 h-20 sm:w-24 sm:h-24 md:w-28 md:h-28 flex items-center justify-center transition-transform duration-300 group-hover:scale-110">
-        <CategoryIcon
-          icon={cat.image}
-          name={cat.name}
-          size={120}
-          className="w-full h-full object-contain text-slate-700 stroke-[1.8]"
-        />
-      </div>
+      <CategoryArt icon={cat.image} />
 
-      {/* Category title below the icon */}
       <span
-        className={`mt-2.5 sm:mt-3 text-xs sm:text-sm md:text-[15px] font-semibold leading-snug transition-colors text-center line-clamp-2 w-full max-w-[120px] sm:max-w-[140px] md:max-w-[155px] ${
-          isActive ? "text-[#1D2B83] font-bold" : "text-neutral-900 group-hover:text-[#1D2B83]"
+        className={`mt-5 max-w-[85%] text-balance text-[14px] font-medium leading-snug transition-colors ${
+          isActive
+            ? "text-[var(--home-accent)]"
+            : "text-[var(--home-ink)] group-hover:text-[var(--home-accent)]"
         }`}
       >
         {cat.name}
       </span>
-    </motion.button>
+    </button>
   );
 };
+
+const SectionHeading = () => (
+  <div className="flex flex-col gap-6 md:flex-row md:items-end md:justify-between">
+    <div>
+      {/* The hero above already names the city; this kicker only labels the section. */}
+      <p className="home-kicker">Our services</p>
+      <h2 className="home-display home-title mt-3">
+        Home services at your doorstep
+      </h2>
+      <p className="mt-4 max-w-[46ch] text-[15px] leading-relaxed text-[var(--home-ink-2)]">
+        Verified professionals for repairs, cleaning and installation — booked in a few
+        taps, priced before you confirm.
+      </p>
+    </div>
+
+    <Link
+      href="/services"
+      className="home-link group inline-flex shrink-0 items-center gap-1.5 text-[13.5px] font-medium"
+    >
+      Explore all services
+      <ArrowRight
+        size={14}
+        className="transition-transform group-hover:translate-x-0.5"
+        aria-hidden
+      />
+    </Link>
+  </div>
+);
+
+const GridSkeleton = () => (
+  <div
+    role="status"
+    aria-label="Loading services"
+    className="mt-12 grid grid-cols-2 gap-x-6 sm:mt-16 sm:grid-cols-4 sm:gap-x-8"
+  >
+    {[...Array(8)].map((_, i) => (
+      <div key={i} className="border-t border-[var(--home-line)] pb-6 pt-6">
+        <div className="mx-auto h-[92px] w-[104px] animate-pulse rounded-lg bg-[#F1E9DD] sm:h-[116px] sm:w-[132px]" />
+        <div className="mx-auto mt-5 h-3.5 w-24 animate-pulse rounded bg-[#F1E9DD]" />
+      </div>
+    ))}
+  </div>
+);
 
 const Categories = () => {
   const router = useRouter();
@@ -85,24 +138,76 @@ const Categories = () => {
 
   const categories: Category[] = useMemo(() => {
     if (!Array.isArray(bffCategories)) return [];
-    return bffCategories.map((cat: any) => ({
-      id: cat._id?.toString() || cat.id?.toString() || cat.category_name || cat.name || "",
-      name: cat.category_name || cat.name,
-      image: cat.icon || cat.image || '',
+    return (bffCategories as BffCategory[]).map((cat) => ({
+      id: cat._id?.toString() || cat.id?.toString() || "",
+      name: cat.category_name || cat.name || "",
+      image: cat.icon || cat.image || "",
       label: cat.description || "SERVICE",
     }));
   }, [bffCategories]);
+
+  const handleCategoryClick = useCallback(
+    async (category: Category) => {
+      if (category.name === "Beauty & Wellness") {
+        setIsBeautyModalOpen(true);
+        return;
+      }
+
+      if (category.redirectPath) {
+        router.push(category.redirectPath);
+        return;
+      }
+
+      // Fetch services for this category to populate groups
+      try {
+        const response = await fetch(`${API_URL}/services?category_id=${category.id}`);
+        const servicesData = await response.json();
+
+        const rawList = Array.isArray(servicesData) ? servicesData : servicesData?.data || [];
+        const categoryWithServices: Category = {
+          ...category,
+          groups: [
+            {
+              title: "",
+              services: (rawList as BffService[]).map((s) => ({
+                id: s._id || s.id || "",
+                name: s.service_name || s.name || "",
+                image:
+                  s.image ||
+                  (Array.isArray(s.images) && s.images[0]) ||
+                  s.imageUrl ||
+                  s.category_icon ||
+                  category.image ||
+                  "",
+              })),
+            },
+          ],
+        };
+
+        setSelectedCategory(categoryWithServices);
+        setIsModalOpen(true);
+      } catch (error) {
+        console.error("Error fetching services for category:", error);
+        // Fallback: show empty modal or handle error
+        setSelectedCategory(category);
+        setIsModalOpen(true);
+      }
+    },
+    [router]
+  );
 
   useEffect(() => {
     // Listen for custom event from PromoBanners
     const handleOpenCategoryModal = (event: CustomEvent) => {
       const categorySlugOrUrl = event.detail.url; // e.g., "/services/bulk-booking"
-      
+
       let targetCat = null;
       if (categorySlugOrUrl.includes("bulk-booking") || categorySlugOrUrl.includes("bulk-ordering")) {
-        targetCat = categories.find(c => c.name.toLowerCase().includes("bulk"));
+        targetCat = categories.find((c) => c.name.toLowerCase().includes("bulk"));
       } else if (categorySlugOrUrl.includes("loan") || categorySlugOrUrl.includes("emi")) {
-        targetCat = categories.find(c => c.name.toLowerCase().includes("loan") || c.name.toLowerCase().includes("emi"));
+        targetCat = categories.find(
+          (c) => c.name.toLowerCase().includes("loan") || c.name.toLowerCase().includes("emi")
+        );
       }
 
       if (targetCat) {
@@ -111,167 +216,50 @@ const Categories = () => {
     };
 
     window.addEventListener("openCategoryModal", handleOpenCategoryModal as EventListener);
-    
+
     return () => {
       window.removeEventListener("openCategoryModal", handleOpenCategoryModal as EventListener);
     };
-  }, [categories]);
+  }, [categories, handleCategoryClick]);
 
-  const handleCategoryClick = async (category: Category) => {
-    if (category.name === "Beauty & Wellness") {
-      setIsBeautyModalOpen(true);
-      return;
-    }
-
-    if (category.redirectPath) {
-      router.push(category.redirectPath);
-      return;
-    }
-
-    // Fetch services for this category to populate groups
-    try {
-      const response = await fetch(`${API_URL}/services?category_id=${category.id}`);
-      const servicesData = await response.json();
-
-      const rawList = Array.isArray(servicesData) ? servicesData : (servicesData?.data || []);
-      const categoryWithServices: Category = {
-        ...category,
-        groups: [
-          {
-            title: "",
-            services: rawList.map((s: any) => ({
-              id: s._id || s.id,
-              name: s.service_name || s.name,
-              image: s.image || (Array.isArray(s.images) && s.images[0]) || s.imageUrl || s.category_icon || category.image || ""
-            }))
-          }
-        ]
-      };
-
-      setSelectedCategory(categoryWithServices);
-      setIsModalOpen(true);
-    } catch (error) {
-      console.error("Error fetching services for category:", error);
-      // Fallback: show empty modal or handle error
-      setSelectedCategory(category);
-      setIsModalOpen(true);
-    }
-  };
-
-  // Show simple loading state until latest icons from Admin are ready — never show old/default icons
-  const isLoading = homeLoading || categories.length === 0;
-
-  if (isLoading) {
-    return (
-      <section className="relative bg-white py-14 sm:py-20 overflow-hidden">
-        <div className="relative w-full max-w-7xl mx-auto px-2 sm:px-4">
-          {/* Heading */}
-          <div className="text-center mb-10 sm:mb-14">
-            <div className="inline-flex items-center gap-2 bg-slate-50 rounded-full px-3.5 py-1.5 mb-4 border border-slate-200/60">
-              <Home className="w-3.5 h-3.5 text-[#1D2B83]" />
-              <span className="text-[11px] font-bold text-[#1D2B83] uppercase tracking-widest">Serving Bengaluru · Our Services</span>
-              <Sparkles className="w-3 h-3 text-amber-500" />
-            </div>
-
-            <h2 className="text-2xl sm:text-3xl lg:text-4xl font-extrabold text-slate-900 tracking-tight leading-tight">
-              Home Services at{" "}
-              <span className="relative inline-block text-[#1D2B83]">
-                Your Doorstep
-              </span>
-            </h2>
-
-            <p className="mt-3 text-sm sm:text-base text-slate-500 max-w-xl mx-auto leading-relaxed">
-              Expert professionals, one tap away. Available across Bengaluru — we bring trusted services right to your home.
-            </p>
-          </div>
-
-          {/* Simple skeleton placeholders */}
-          <div className="flex flex-wrap items-start justify-center gap-x-3 gap-y-8 sm:gap-x-4 sm:gap-y-8 md:gap-x-6 md:gap-y-10 w-full mx-auto animate-pulse">
-            {[...Array(8)].map((_, i) => (
-              <div
-                key={i}
-                className="w-[calc(50%-12px)] min-[480px]:w-[calc(33.333%-16px)] sm:w-[130px] md:w-[150px] lg:w-[160px] flex flex-col items-center"
-              >
-                <div className="w-20 h-20 sm:w-24 sm:h-24 md:w-28 md:h-28 rounded-2xl bg-slate-100" />
-                <div className="mt-2.5 sm:mt-3 h-3.5 sm:h-4 w-20 sm:w-24 bg-slate-100 rounded-md" />
-              </div>
-            ))}
-          </div>
-        </div>
-      </section>
-    );
-  }
-
-  if (categories.length === 0) {
+  // Hold the grid back until the latest icons from the admin panel arrive, so an
+  // older cached icon never flashes and then swaps.
+  if (!homeLoading && categories.length === 0) {
     return null;
   }
 
   return (
-    <section className="relative bg-white py-14 sm:py-20 overflow-hidden">
-      <div className="relative w-full max-w-7xl mx-auto px-2 sm:px-4">
-        {/* Heading section */}
+    <section className="relative bg-[var(--home-paper)] py-16 sm:py-24">
+      <div className="mx-auto max-w-7xl px-5 sm:px-8">
         <motion.div
-          initial={{ opacity: 0, y: 20 }}
+          initial={{ opacity: 0, y: 12 }}
           whileInView={{ opacity: 1, y: 0 }}
           viewport={{ once: true }}
-          transition={{ duration: 0.5 }}
-          className="text-center mb-10 sm:mb-14"
+          transition={{ duration: 0.4 }}
         >
-          {/* Pill badge */}
-          <div className="inline-flex items-center gap-2 bg-slate-50 rounded-full px-3.5 py-1.5 mb-4 border border-slate-200/60">
-            <Home className="w-3.5 h-3.5 text-[#1D2B83]" />
-            <span className="text-[11px] font-bold text-[#1D2B83] uppercase tracking-widest">Serving Bengaluru · Our Services</span>
-            <Sparkles className="w-3 h-3 text-amber-500" />
-          </div>
-
-          <h2 className="text-2xl sm:text-3xl lg:text-4xl font-extrabold text-slate-900 tracking-tight leading-tight">
-            Home Services at{" "}
-            <span className="relative inline-block text-[#1D2B83]">
-              Your Doorstep
-            </span>
-          </h2>
-
-          <p className="mt-3 text-sm sm:text-base text-slate-500 max-w-xl mx-auto leading-relaxed">
-            Expert professionals, one tap away. Available across Bengaluru — we bring trusted services right to your home.
-          </p>
+          <SectionHeading />
         </motion.div>
 
-        {/* Responsive dynamic categories layout — adjusts naturally across all screen sizes */}
-        <div className="flex flex-wrap items-start justify-center gap-x-3 gap-y-8 sm:gap-x-4 sm:gap-y-8 md:gap-x-6 md:gap-y-10 w-full mx-auto">
-          {categories.map((cat, index) => (
-            <div
-              key={cat.id}
-              className="w-[calc(50%-12px)] min-[480px]:w-[calc(33.333%-16px)] sm:w-[130px] md:w-[150px] lg:w-[160px] flex justify-center flex-shrink-0"
-            >
+        {homeLoading ? (
+          <GridSkeleton />
+        ) : (
+          <motion.div
+            initial={{ opacity: 0, y: 12 }}
+            whileInView={{ opacity: 1, y: 0 }}
+            viewport={{ once: true }}
+            transition={{ duration: 0.4, delay: 0.08 }}
+            className="mt-12 grid grid-cols-2 gap-x-6 sm:mt-16 sm:grid-cols-4 sm:gap-x-8"
+          >
+            {categories.map((cat) => (
               <CategoryCard
+                key={cat.id}
                 cat={cat}
-                index={index}
                 isActive={selectedCategory?.id === cat.id}
                 onClick={() => handleCategoryClick(cat)}
               />
-            </div>
-          ))}
-        </div>
-
-        {/* CTA Button */}
-        <motion.div
-          initial={{ opacity: 0, y: 20 }}
-          whileInView={{ opacity: 1, y: 0 }}
-          viewport={{ once: true }}
-          transition={{ duration: 0.5, delay: 0.2 }}
-          className="mt-12 sm:mt-14 flex justify-center"
-        >
-          <Link href="/services">
-            <motion.button
-              whileHover={{ scale: 1.04, boxShadow: "0 12px 28px -8px rgba(29,43,131,0.3)" }}
-              whileTap={{ scale: 0.97 }}
-              className="group flex items-center gap-3 rounded-full bg-[#1D2B83] px-7 py-3.5 text-xs font-bold uppercase tracking-widest text-white shadow-lg shadow-[#1D2B83]/20 transition-all hover:bg-[#141f66]"
-            >
-              Explore All Services
-              <ChevronRight className="h-4 w-4 transition-transform group-hover:translate-x-1" />
-            </motion.button>
-          </Link>
-        </motion.div>
+            ))}
+          </motion.div>
+        )}
       </div>
 
       {/* Selection Modal */}

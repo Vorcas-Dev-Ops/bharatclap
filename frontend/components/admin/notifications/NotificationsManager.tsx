@@ -92,7 +92,7 @@ export default function NotificationsManager() {
             const Icon = tab.icon;
             const isActive = activeTab === tab.id;
             return (
-              <button
+              <button type="button"
                 key={tab.id}
                 onClick={() => {
                   if (tab.id === 'compose' && activeTab !== 'compose') {

@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import { API_URL, apiClient } from "@/config/api";
 import { reverseGeocode, GeocodeResult } from "@/utils/geocode";
+import { authHeaders, hasStoredSession } from "@/utils/sessionToken";
 
 interface AddressObject {
   _id: string;
@@ -87,13 +88,11 @@ const AddressDropdown: React.FC<AddressDropdownProps> = ({
       return;
     }
 
-    const token = localStorage.getItem("token");
-    const validToken =
-      token && token !== "null" && token !== "undefined" && token.trim() !== "";
-    setIsLoggedIn(!!validToken);
+    const loggedIn = hasStoredSession();
+    setIsLoggedIn(loggedIn);
 
-    if (validToken) {
-      fetchAddresses(token.trim());
+    if (loggedIn) {
+      fetchAddresses();
     }
   }, [isOpen]);
 
@@ -114,11 +113,11 @@ const AddressDropdown: React.FC<AddressDropdownProps> = ({
     return () => document.removeEventListener("mousedown", handleClick);
   }, [isOpen, onClose, anchorRef]);
 
-  const fetchAddresses = async (token: string) => {
+  const fetchAddresses = async () => {
     try {
       setLoading(true);
       const response = await apiClient.get(`${API_URL}/addresses`, {
-        headers: { Authorization: `Bearer ${token}` },
+        headers: { ...authHeaders() },
       });
       if (Array.isArray(response.data)) {
         setAddresses(response.data);
@@ -193,10 +192,9 @@ const AddressDropdown: React.FC<AddressDropdownProps> = ({
       .join(", ");
 
     // If logged in, save to backend address book
-    const token = localStorage.getItem("token");
     let savedId = "current-gps-location";
 
-    if (token) {
+    if (hasStoredSession()) {
       try {
         const payload = {
           address_type: addressTag,
@@ -220,7 +218,7 @@ const AddressDropdown: React.FC<AddressDropdownProps> = ({
         };
 
         const res = await apiClient.post(`${API_URL}/addresses`, payload, {
-          headers: { Authorization: `Bearer ${token}` },
+          headers: { ...authHeaders() },
         });
 
         if (res.data?._id) {
@@ -375,7 +373,7 @@ const AddressDropdown: React.FC<AddressDropdownProps> = ({
                   </div>
                   
                   {/* Active City: Bengaluru */}
-                  <button
+                  <button type="button"
                     onClick={() => {
                       onSelectAddress("Bengaluru", "bengaluru-default");
                       onClose();
@@ -414,7 +412,7 @@ const AddressDropdown: React.FC<AddressDropdownProps> = ({
                       </div>
                     </div>
                   ) : (
-                    <button
+                    <button type="button"
                       onClick={() => {
                         onAddNew();
                         onClose();
@@ -466,7 +464,7 @@ const AddressDropdown: React.FC<AddressDropdownProps> = ({
                         addr.label || addr.address_type || "Saved Address";
 
                       return (
-                        <button
+                        <button type="button"
                           key={addr._id}
                           onClick={() => {
                             const display = addr.area_locality
@@ -541,7 +539,7 @@ const AddressDropdown: React.FC<AddressDropdownProps> = ({
                     <Building className="w-3 h-3 text-[#1D2B83]" />
                     <span>House / Flat / Floor / Building No.</span>
                   </label>
-                  <input
+                  <input aria-label="e.g. Flat 302, Sunrise Apts / House #12"
                     type="text"
                     value={houseNo}
                     onChange={(e) => setHouseNo(e.target.value)}
@@ -557,7 +555,7 @@ const AddressDropdown: React.FC<AddressDropdownProps> = ({
                     <MapPin className="w-3 h-3 text-[#1D2B83]" />
                     <span>Street / Landmark (Optional)</span>
                   </label>
-                  <input
+                  <input aria-label="e.g. Near Metro Station / 100ft Road"
                     type="text"
                     value={streetLandmark}
                     onChange={(e) => setStreetLandmark(e.target.value)}

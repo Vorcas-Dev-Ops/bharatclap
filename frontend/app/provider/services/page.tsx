@@ -6,6 +6,7 @@ import EditServiceModal from "@/components/provider/modals/EditServiceModal";
 import DeleteServiceModal from "@/components/provider/modals/DeleteServiceModal";
 import ToggleServiceModal from "@/components/provider/modals/ToggleServiceModal";
 import { API_URL, apiClient } from "@/config/api";
+import { hasStoredSession } from "@/utils/sessionToken";
 import {
   Plus,
   Search,
@@ -43,8 +44,8 @@ export default function ServicesPage() {
 
   const fetchInitialData = async () => {
     try {
-      const token = localStorage.getItem("token") || localStorage.getItem("jwt");
-      if (!token) return;
+
+      if (!hasStoredSession()) return;
 
       // 1. Fetch Provider Profile
       const providerRes = await apiClient.get(`/providers/me`);
@@ -157,7 +158,7 @@ export default function ServicesPage() {
           <h1 className="text-2xl font-bold text-slate-900">Services Management</h1>
           <p className="text-slate-500 font-medium">Manage your service offerings, pricing, and availability.</p>
         </div>
-        <button
+        <button type="button"
           onClick={() => setIsAddModalOpen(true)}
           className="flex items-center gap-2 px-6 py-3 bg-primary text-white rounded-xl font-bold text-sm hover:bg-primary-dark transition-all shadow-lg shadow-primary/20"
         >
@@ -170,7 +171,7 @@ export default function ServicesPage() {
       <div className="flex flex-col md:flex-row items-center justify-between gap-4 p-4 rounded-2xl w-full">
         <div className="flex items-center gap-3 bg-white px-4 py-2.5 rounded-xl border border-slate-100 w-full md:w-96">
           <Search className="h-4 w-4 text-slate-400" />
-          <input
+          <input aria-label="Search by category, service, or subservice"
             type="text"
             placeholder="Search by category, service, or subservice..."
             className="bg-transparent border-none outline-none text-sm text-slate-600 w-full font-medium"
@@ -373,7 +374,7 @@ export default function ServicesPage() {
 
                   {/* Actions */}
                   <div className="mt-auto pt-4 border-t border-slate-50 flex items-center justify-between gap-4">
-                    <button 
+                    <button type="button" 
                       onClick={() => handleToggleClick(service)}
                       className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider transition-colors hover:opacity-80"
                     >
@@ -391,7 +392,7 @@ export default function ServicesPage() {
                     </button>
                     
                     <div className="flex items-center gap-1">
-                      <button
+                      <button type="button"
                         onClick={() => handleEditClick(service)}
                         className="p-2 text-slate-400 hover:text-primary hover:bg-primary/5 rounded-lg transition-all"
                         title="Edit Service"
@@ -407,7 +408,7 @@ export default function ServicesPage() {
           })()}
 
           {/* Add Service Placeholder */}
-          {/* <button 
+          {/* <button type="button" 
             onClick={() => setIsAddModalOpen(true)}
             className="h-full min-h-[400px] rounded-[32px] border-4 border-dashed border-slate-100 flex flex-col items-center justify-center gap-4 bg-slate-50/50 hover:bg-slate-50 transition-all group"
           >

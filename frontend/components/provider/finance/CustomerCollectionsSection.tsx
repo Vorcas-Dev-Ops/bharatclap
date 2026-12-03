@@ -2,14 +2,25 @@
 
 import React, { useState, useEffect } from "react";
 import { QrCode, Banknote, TrendingUp, AlertCircle, ArrowUpRight, CheckCircle2, RefreshCw, Send } from "lucide-react";
-import axios from "axios";
+import { apiClient } from "@/config/api";
+import { API_BASE } from "@/utils/apiBase";
+import { authHeaders } from "@/utils/sessionToken";
 
 interface CustomerCollectionsSectionProps {
   providerId: string;
-  token?: string;
 }
 
-export default function CustomerCollectionsSection({ providerId, token }: CustomerCollectionsSectionProps) {
+/** The remittance endpoint accepts 8-30 alphanumeric characters as evidence. */
+const UTR_PATTERN = /^[A-Za-z0-9]{8,30}$/;
+
+/** Remittances are requested for the platform's COD due, not the gross cash. */
+const PENDING_STATUSES = ['pending', 'PENDING_REMITTANCE'];
+const SUBMITTED_STATUSES = ['submitted', 'SUBMITTED'];
+
+const isPending = (status: string) => PENDING_STATUSES.includes(String(status || ''));
+const isSubmitted = (status: string) => SUBMITTED_STATUSES.includes(String(status || ''));
+
+export default function CustomerCollectionsSection({ providerId }: CustomerCollectionsSectionProps) {
   const [loading, setLoading] = useState(false);
   const [summary, setSummary] = useState<any>({ upiTotal: 0, cashTotal: 0, grandTotal: 0 });
   const [pendingRemittances, setPendingRemittances] = useState<any[]>([]);
@@ -17,17 +28,16 @@ export default function CustomerCollectionsSection({ providerId, token }: Custom
   const [remittanceRef, setRemittanceRef] = useState<string>("");
   const [submittingId, setSubmittingId] = useState<string | null>(null);
 
-  const PAYMENT_API = process.env.NEXT_PUBLIC_PAYMENT_SERVICE_URL || "http://localhost:5005";
 
   const fetchFinanceData = async () => {
     if (!providerId) return;
     try {
       setLoading(true);
-      const headers = token ? { Authorization: `Bearer ${token}` } : {};
+      const headers = { ...authHeaders() };
 
       const [historyRes, pendingRes] = await Promise.all([
-        axios.get(`${PAYMENT_API}/api/payments/provider-collection/history?providerId=${providerId}`, { headers }),
-        axios.get(`${PAYMENT_API}/api/payments/provider-collection/cash/pending-remittance?providerId=${providerId}`, { headers }),
+        apiClient.get(`${API_BASE}/payments/provider-collection/history?providerId=${providerId}`, { headers, withCredentials: true }),
+        apiClient.get(`${API_BASE}/payments/provider-collection/cash/pending-remittance?providerId=${providerId}`, { headers, withCredentials: true }),
       ]);
 
       if (historyRes.data?.data?.todaySummary) {
@@ -47,20 +57,25 @@ export default function CustomerCollectionsSection({ providerId, token }: Custom
 
   useEffect(() => {
     fetchFinanceData();
-  }, [providerId, token]);
+  }, [providerId]);
 
   const handleSubmitRemittance = async (remittanceId: string) => {
+    const utr = remittanceRef.trim();
+    // Never invent a reference: the server clears the due against a real bank
+    // transfer, and a made-up UTR would be rejected (or worse, reconciled).
+    if (!UTR_PATTERN.test(utr)) {
+      alert("Enter the bank UTR / deposit reference (8-30 letters or digits).");
+      return;
+    }
+
     try {
       setSubmittingId(remittanceId);
-      const headers = token ? { Authorization: `Bearer ${token}` } : {};
+      const headers = { ...authHeaders() };
 
-      await axios.post(
-        `${PAYMENT_API}/api/payments/provider-collection/cash/remit`,
-        {
-          remittanceId,
-          remittanceReference: remittanceRef || `REMIT-ONLINE-${Date.now()}`,
-        },
-        { headers }
+      await apiClient.post(
+        `${API_BASE}/payments/provider-collection/cash/remit`,
+        { remittanceId, utr },
+        { headers, withCredentials: true }
       );
 
       setRemittanceRef("");
@@ -71,6 +86,11 @@ export default function CustomerCollectionsSection({ providerId, token }: Custom
       setSubmittingId(null);
     }
   };
+
+  const seenRemittances = pendingRemittances.filter((r) => isPending(r.status) || isSubmitted(r.status));
+  const submittedTotal = pendingRemittances
+    .filter((r) => isSubmitted(r.status))
+    .reduce((sum, r) => sum + (Number(r.amount) || 0), 0);
 
   return (
     <div className="space-y-6">
@@ -93,21 +113,19 @@ export default function CustomerCollectionsSection({ providerId, token }: Custom
           </div>
         </div>
 
-        {/* Concept 2: Net Earnings */}
+        {/* Concept 2: submitted remittances awaiting reconciliation */}
         <div className="p-6 bg-white border border-slate-100 rounded-3xl shadow-sm space-y-3">
           <div className="flex items-center justify-between">
             <span className="text-[10px] font-black uppercase tracking-[0.2em] text-slate-400">
-              Your Net Earnings (After Platform Fee)
+              Submitted, Awaiting Reconciliation
             </span>
             <div className="w-9 h-9 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center">
               <TrendingUp className="w-5 h-5" />
             </div>
           </div>
-          <p className="text-3xl font-black text-slate-800">
-            ₹{Math.max(0, Math.round(summary.grandTotal * 0.85))}
-          </p>
+          <p className="text-3xl font-black text-slate-800">₹{submittedTotal}</p>
           <p className="text-xs text-slate-400 font-medium">
-            Commission auto-deducted from wallet balance
+            Cleared once admin matches the UTR against the bank statement
           </p>
         </div>
 
@@ -131,11 +149,11 @@ export default function CustomerCollectionsSection({ providerId, token }: Custom
       </div>
 
       {/* Pending Cash Remittances Action List */}
-      {pendingRemittances.length > 0 && (
+      {seenRemittances.length > 0 && (
         <div className="bg-white rounded-3xl border border-slate-100 p-6 shadow-sm space-y-4">
           <div className="flex items-center justify-between border-b border-slate-100 pb-4">
             <h4 className="text-sm font-black text-slate-800 flex items-center gap-2">
-              <AlertCircle className="w-4 h-4 text-amber-500" /> Pending Cash Remittances ({pendingRemittances.length})
+              <AlertCircle className="w-4 h-4 text-amber-500" /> Cash Remittances ({seenRemittances.length})
             </h4>
             <span className="text-xs font-bold text-slate-400 uppercase tracking-wider">
               Total Due: ₹{totalPendingCash}
@@ -143,30 +161,32 @@ export default function CustomerCollectionsSection({ providerId, token }: Custom
           </div>
 
           <div className="space-y-3">
-            {pendingRemittances.map((rem: any) => (
+            {seenRemittances.map((rem: any) => (
               <div key={rem._id} className="p-4 bg-slate-50 rounded-2xl border border-slate-100 flex flex-col md:flex-row md:items-center justify-between gap-4">
                 <div>
-                  <p className="text-sm font-black text-slate-800">Booking #{String(rem.booking_id).slice(-6)}</p>
+                  <p className="text-sm font-black text-slate-800">
+                    {rem.booking_id ? `Booking #${String(rem.booking_id).slice(-6)}` : 'Platform COD due'}
+                  </p>
                   <p className="text-xs text-slate-500 font-medium">
-                    Collected: ₹{rem.amount} on {new Date(rem.collected_at).toLocaleDateString()}
+                    Due: ₹{rem.amount} raised {new Date(rem.created_at || rem.createdAt).toLocaleDateString()}
                   </p>
                   <span className={`inline-block mt-1 text-[10px] font-black uppercase tracking-wider px-2.5 py-0.5 rounded-full ${
-                    rem.status === 'PENDING_REMITTANCE' ? 'bg-amber-100 text-amber-800' : 'bg-blue-100 text-blue-800'
+                    isPending(rem.status) ? 'bg-amber-100 text-amber-800' : 'bg-blue-100 text-blue-800'
                   }`}>
                     {rem.status}
                   </span>
                 </div>
 
-                {rem.status === 'PENDING_REMITTANCE' && (
+                {isPending(rem.status) && (
                   <div className="flex items-center gap-2">
-                    <input
+                    <input aria-label="Bank UTR / Deposit Ref"
                       type="text"
                       value={remittanceRef}
                       onChange={(e) => setRemittanceRef(e.target.value)}
                       placeholder="Bank UTR / Deposit Ref"
                       className="h-10 px-3 rounded-xl border border-slate-200 text-xs font-bold text-slate-800 bg-white"
                     />
-                    <button
+                    <button type="button"
                       onClick={() => handleSubmitRemittance(rem._id)}
                       disabled={submittingId === rem._id}
                       className="h-10 px-4 bg-[#1D2B83] text-white rounded-xl text-xs font-black uppercase tracking-wider flex items-center gap-1.5 shadow-md shadow-blue-900/10"

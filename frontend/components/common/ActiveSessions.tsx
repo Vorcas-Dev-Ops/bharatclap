@@ -1,8 +1,8 @@
 "use client";
 
 import React, { useState, useEffect } from 'react';
-import axios from 'axios';
-import { API_URL } from '@/config/api';
+
+import { API_URL, apiClient } from '@/config/api';
 import { message, Button, Modal, Spin } from 'antd';
 import { Laptop, Smartphone, Monitor, ShieldAlert, LogOut, CheckCircle2 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -30,7 +30,7 @@ export default function ActiveSessions() {
   const fetchSessions = async () => {
     try {
       setLoading(true);
-      const res = await axios.get(`${API_URL}/users/sessions`);
+      const res = await apiClient.get(`${API_URL}/users/sessions`);
       setSessions(res.data || []);
     } catch (error) {
       console.error('Failed to fetch active sessions');
@@ -49,7 +49,7 @@ export default function ActiveSessions() {
       onOk: async () => {
         try {
           setLogoutAllLoading(true);
-          await axios.delete(`${API_URL}/users/sessions`);
+          await apiClient.delete(`${API_URL}/users/sessions`);
           message.success('Successfully signed out of all devices.');
           fetchSessions();
         } catch (error) {
@@ -64,7 +64,7 @@ export default function ActiveSessions() {
   const handleRevokeSession = async (sessionId: string) => {
     try {
       setRevokingId(sessionId);
-      await axios.delete(`${API_URL}/users/sessions/${sessionId}`);
+      await apiClient.delete(`${API_URL}/users/sessions/${sessionId}`);
       message.success('Device signed out successfully');
       setSessions(prev => prev.filter(s => s._id !== sessionId));
     } catch (error) {

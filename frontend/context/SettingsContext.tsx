@@ -2,14 +2,15 @@
 
 import React, { createContext, useContext, useState, useEffect, ReactNode } from 'react';
 import { apiClient } from '@/config/api';
+import {
+  normalizePlatformSettings,
+  type NormalizedPlatformSettings,
+  type SocialLinks,
+  type LegalDocMeta,
+} from '@/utils/platformSettings';
 
-export interface SocialLinks {
-  facebook: string;
-  twitter: string;
-  instagram: string;
-  linkedin: string;
-  youtube: string;
-}
+// Re-exported so existing `import { SocialLinks, LegalDocMeta } from "@/context/SettingsContext"` keeps working.
+export type { SocialLinks, LegalDocMeta };
 
 export interface SupportStatus {
   status: "Available" | "Busy" | "Closed" | "Holiday";
@@ -17,14 +18,6 @@ export interface SupportStatus {
   textColor: string;
   bgColor: string;
   expectedResponseTime: string;
-}
-
-export interface LegalDocMeta {
-  documentId: string;
-  version: string;
-  effectiveDate: string;
-  lastUpdated: string;
-  status: 'Draft' | 'Published' | 'Archived';
 }
 
 interface SettingsContextType {
@@ -51,22 +44,8 @@ interface SettingsContextType {
   refreshSettings: () => Promise<void>;
 }
 
-const defaultSocialLinks: SocialLinks = {
-  facebook: 'https://facebook.com/bharatclap',
-  twitter: 'https://twitter.com/bharatclap',
-  instagram: 'https://instagram.com/bharatclap',
-  linkedin: 'https://linkedin.com/company/bharatclap',
-  youtube: 'https://youtube.com/c/bharatclap',
-};
-
-const defaultLegalDocs: Record<string, LegalDocMeta> = {
-  privacy: { documentId: 'DOC-PRIV-2026-V2.4', version: '2.4', effectiveDate: '2026-08-08', lastUpdated: '2026-08-08', status: 'Published' },
-  terms: { documentId: 'DOC-TRMS-2026-V2.4', version: '2.4', effectiveDate: '2026-08-08', lastUpdated: '2026-08-08', status: 'Published' },
-  refunds: { documentId: 'DOC-RFND-2026-V2.4', version: '2.4', effectiveDate: '2026-08-08', lastUpdated: '2026-08-08', status: 'Published' },
-  cookies: { documentId: 'DOC-COOK-2026-V1.2', version: '1.2', effectiveDate: '2026-08-08', lastUpdated: '2026-08-08', status: 'Published' },
-  community: { documentId: 'DOC-COMM-2026-V2.0', version: '2.0', effectiveDate: '2026-08-08', lastUpdated: '2026-08-08', status: 'Published' },
-  provider: { documentId: 'DOC-PROV-2026-V2.4', version: '2.4', effectiveDate: '2026-08-08', lastUpdated: '2026-08-08', status: 'Published' },
-};
+// Safe defaults, used when the server fetch produced nothing.
+const FALLBACK = normalizePlatformSettings(null);
 
 const computeSupportStatus = (mode: 'auto' | 'manual', manualStatus: 'Open' | 'Busy' | 'Closed' | 'Holiday'): SupportStatus => {
   if (mode === 'manual') {
@@ -141,98 +120,72 @@ const computeSupportStatus = (mode: 'auto' | 'manual', manualStatus: 'Open' | 'B
 };
 
 const SettingsContext = createContext<SettingsContextType>({
-  companyName: 'BharatClap Technologies Private Limited',
-  platformName: 'BharatClap',
-  supportEmail: 'support@bharatclap.in',
-  businessEmail: 'business@bharatclap.in',
-  platformLogo: '',
-  supportPhone: '+91 80 4567 8900',
-  companyAddress: 'BharatClap Tech Park, Indiranagar, Bengaluru, KA 560038',
-  workingHours: 'Monday – Sunday | 8:00 AM – 10:00 PM IST',
-  gstNumber: '29ABCDE1234F1Z5',
-  appVersion: '1.0.0',
-  buildNumber: '20260808.1',
-  emergencyContact: '+91 80 4567 8900 (Option 9)',
-  socialLinks: defaultSocialLinks,
-  policiesVersion: 'v2.4',
-  lastUpdated: 'August 8, 2026',
-  legalDocuments: defaultLegalDocs,
-  supportStatusMode: 'auto',
-  manualSupportStatus: 'Open',
-  supportStatus: computeSupportStatus('auto', 'Open'),
+  ...FALLBACK,
+  supportStatus: computeSupportStatus(FALLBACK.supportStatusMode, FALLBACK.manualSupportStatus),
   loading: true,
   refreshSettings: async () => {},
 });
 
-export const SettingsProvider = ({ children }: { children: ReactNode }) => {
-  const [companyName, setCompanyName] = useState('BharatClap Technologies Private Limited');
-  const [platformName, setPlatformName] = useState('BharatClap');
-  const [supportEmail, setSupportEmail] = useState('support@bharatclap.in');
-  const [businessEmail, setBusinessEmail] = useState('business@bharatclap.in');
-  const [platformLogo, setPlatformLogo] = useState('');
-  const [supportPhone, setSupportPhone] = useState('+91 80 4567 8900');
-  const [companyAddress, setCompanyAddress] = useState('BharatClap Tech Park, Indiranagar, Bengaluru, KA 560038');
-  const [workingHours, setWorkingHours] = useState('Monday – Sunday | 8:00 AM – 10:00 PM IST');
-  const [gstNumber, setGstNumber] = useState('29ABCDE1234F1Z5');
-  const [appVersion, setAppVersion] = useState('1.0.0');
-  const [buildNumber, setBuildNumber] = useState('20260808.1');
-  const [emergencyContact, setEmergencyContact] = useState('+91 80 4567 8900 (Option 9)');
-  const [socialLinks, setSocialLinks] = useState<SocialLinks>(defaultSocialLinks);
-  const [policiesVersion, setPoliciesVersion] = useState('v2.4');
-  const [lastUpdated, setLastUpdated] = useState('August 8, 2026');
-  const [legalDocuments, setLegalDocuments] = useState<Record<string, LegalDocMeta>>(defaultLegalDocs);
-  const [supportStatusMode, setSupportStatusMode] = useState<'auto' | 'manual'>('auto');
-  const [manualSupportStatus, setManualSupportStatus] = useState<'Open' | 'Busy' | 'Closed' | 'Holiday'>('Open');
-  const [supportStatus, setSupportStatus] = useState<SupportStatus>(computeSupportStatus('auto', 'Open'));
+export const SettingsProvider = ({
+  initialSettings,
+  children,
+}: {
+  initialSettings?: NormalizedPlatformSettings | null;
+  children: ReactNode;
+}) => {
+  // Seed from the server-fetched settings so the first paint (and hydration)
+  // already carry the real logo/name. Falls back to defaults if absent.
+  const seed = initialSettings ?? FALLBACK;
+
+  const [companyName, setCompanyName] = useState(seed.companyName);
+  const [platformName, setPlatformName] = useState(seed.platformName);
+  const [supportEmail, setSupportEmail] = useState(seed.supportEmail);
+  const [businessEmail, setBusinessEmail] = useState(seed.businessEmail);
+  const [platformLogo, setPlatformLogo] = useState(seed.platformLogo);
+  const [supportPhone, setSupportPhone] = useState(seed.supportPhone);
+  const [companyAddress, setCompanyAddress] = useState(seed.companyAddress);
+  const [workingHours, setWorkingHours] = useState(seed.workingHours);
+  const [gstNumber, setGstNumber] = useState(seed.gstNumber);
+  const [appVersion, setAppVersion] = useState(seed.appVersion);
+  const [buildNumber, setBuildNumber] = useState(seed.buildNumber);
+  const [emergencyContact, setEmergencyContact] = useState(seed.emergencyContact);
+  const [socialLinks, setSocialLinks] = useState<SocialLinks>(seed.socialLinks);
+  const [policiesVersion, setPoliciesVersion] = useState(seed.policiesVersion);
+  const [lastUpdated, setLastUpdated] = useState(seed.lastUpdated);
+  const [legalDocuments, setLegalDocuments] = useState<Record<string, LegalDocMeta>>(seed.legalDocuments);
+  const [supportStatusMode, setSupportStatusMode] = useState<'auto' | 'manual'>(seed.supportStatusMode);
+  const [manualSupportStatus, setManualSupportStatus] = useState<'Open' | 'Busy' | 'Closed' | 'Holiday'>(seed.manualSupportStatus);
+  const [supportStatus, setSupportStatus] = useState<SupportStatus>(computeSupportStatus(seed.supportStatusMode, seed.manualSupportStatus));
   const [loading, setLoading] = useState(false);
 
+  // Client-side refresh keeps live values current after the server render and
+  // backs the admin "save" flow (refreshSettings).
   const fetchSettings = async (): Promise<void> => {
     try {
       const res = await apiClient.get('/v1/public/settings', { silent: true });
-      const data = res.data?.data || res.data;
+      const s = normalizePlatformSettings(res.data);
 
-      if (data) {
-        const cName  = data.companyName || data.company_name || 'BharatClap Technologies Private Limited';
-        const pName  = data.platformName || data.platform_name || 'BharatClap';
-        const sEmail = data.supportEmail || data.support_email || 'support@bharatclap.in';
-        const bEmail = data.businessEmail || data.business_email || 'business@bharatclap.in';
-        const pLogo  = data.platformLogo || data.platform_logo || '';
-        const sPhone = data.supportPhone || data.support_phone || '+91 80 4567 8900';
-        const cAddr  = data.companyAddress || data.company_address || 'BharatClap Tech Park, Indiranagar, Bengaluru, KA 560038';
-        const wHours = data.workingHours || data.working_hours || 'Monday – Sunday | 8:00 AM – 10:00 PM IST';
-        const gst    = data.gstNumber || data.gst_number || '29ABCDE1234F1Z5';
-        const ver    = data.appVersion || data.app_version || '1.0.0';
-        const bNum   = data.buildNumber || data.build_number || '20260808.1';
-        const eContact = data.emergencyContact || data.emergency_contact || '+91 80 4567 8900 (Option 9)';
-        const pVer   = data.policiesVersion || 'v2.4';
-        const lUpdate = data.lastUpdated || 'August 8, 2026';
-        const lDocs  = data.legalDocuments || defaultLegalDocs;
-        const sMode  = (data.supportStatusMode === 'manual' ? 'manual' : 'auto') as 'auto' | 'manual';
-        const mStatus = (data.manualSupportStatus || 'Open') as 'Open' | 'Busy' | 'Closed' | 'Holiday';
-
-        setCompanyName(cName);
-        setPlatformName(pName);
-        setSupportEmail(sEmail);
-        setBusinessEmail(bEmail);
-        setPlatformLogo(pLogo);
-        setSupportPhone(sPhone);
-        setCompanyAddress(cAddr);
-        setWorkingHours(wHours);
-        setGstNumber(gst);
-        setAppVersion(ver);
-        setBuildNumber(bNum);
-        setEmergencyContact(eContact);
-        setPoliciesVersion(pVer);
-        setLastUpdated(lUpdate);
-        setLegalDocuments(lDocs);
-        setSupportStatusMode(sMode);
-        setManualSupportStatus(mStatus);
-        setSupportStatus(computeSupportStatus(sMode, mStatus));
-
-        if (data.socialLinks) setSocialLinks({ ...defaultSocialLinks, ...data.socialLinks });
-      }
+      setCompanyName(s.companyName);
+      setPlatformName(s.platformName);
+      setSupportEmail(s.supportEmail);
+      setBusinessEmail(s.businessEmail);
+      setPlatformLogo(s.platformLogo);
+      setSupportPhone(s.supportPhone);
+      setCompanyAddress(s.companyAddress);
+      setWorkingHours(s.workingHours);
+      setGstNumber(s.gstNumber);
+      setAppVersion(s.appVersion);
+      setBuildNumber(s.buildNumber);
+      setEmergencyContact(s.emergencyContact);
+      setSocialLinks(s.socialLinks);
+      setPoliciesVersion(s.policiesVersion);
+      setLastUpdated(s.lastUpdated);
+      setLegalDocuments(s.legalDocuments);
+      setSupportStatusMode(s.supportStatusMode);
+      setManualSupportStatus(s.manualSupportStatus);
+      setSupportStatus(computeSupportStatus(s.supportStatusMode, s.manualSupportStatus));
     } catch {
-      // Keep default platform settings silently on background error
+      // Keep current platform settings silently on background error
     }
   };
 

@@ -5,6 +5,7 @@ import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import { X, Layers, Save, Tag, Activity, Palette, Users, Upload, Image as ImageIcon, Trash2 } from 'lucide-react';
 import CategoryIcon from '@/components/common/CategoryIcon';
+import DescriptionField from '../common/DescriptionField';
 import { fileToOptimizedDataUrl, optimizeDataUrl } from '@/utils/imageCompressor';
 
 interface CategoryModalProps {
@@ -162,7 +163,7 @@ const CategoryModal: React.FC<CategoryModalProps> = ({ isOpen, onClose, category
             <h2 className="text-xl font-black text-gray-900 tracking-tight uppercase tracking-[0.1em]">
               {category ? 'Edit Category' : 'New Category'}
             </h2>
-            <button onClick={onClose} className="p-2 hover:bg-gray-100 rounded-full transition-colors">
+            <button type="button" onClick={onClose} className="p-2 hover:bg-gray-100 rounded-full transition-colors">
               <X size={20} className="text-gray-400" />
             </button>
           </div>
@@ -191,7 +192,7 @@ const CategoryModal: React.FC<CategoryModalProps> = ({ isOpen, onClose, category
                     <label className="text-[10px] font-black text-gray-400 tracking-widest ml-1 flex items-center gap-2">
                       <Tag size={12} className="text-blue-500" /> Category Name
                     </label>
-                    <input
+                    <input aria-label="e.g. Electrical Services"
                       type="text"
                       required
                       placeholder="e.g. Electrical Services"
@@ -217,7 +218,7 @@ const CategoryModal: React.FC<CategoryModalProps> = ({ isOpen, onClose, category
                     <label className="text-[10px] font-black text-gray-400 tracking-widest ml-1 flex items-center gap-2">
                       <Tag size={12} className="text-indigo-500" /> Code (e.g. ELE)
                     </label>
-                    <input
+                    <input aria-label="ELE"
                       type="text"
                       maxLength={5}
                       placeholder="ELE"
@@ -236,7 +237,7 @@ const CategoryModal: React.FC<CategoryModalProps> = ({ isOpen, onClose, category
                     <label className="text-[10px] font-black text-gray-400 tracking-widest ml-1 flex items-center gap-2">
                       <Tag size={12} className="text-blue-500" /> Slug
                     </label>
-                    <input
+                    <input aria-label="e.g. electrical-services"
                       type="text"
                       required
                       placeholder="e.g. electrical-services"
@@ -301,7 +302,7 @@ const CategoryModal: React.FC<CategoryModalProps> = ({ isOpen, onClose, category
                     </button>
 
                     <div className="flex flex-1 gap-1.5">
-                      <input
+                      <input aria-label="Paste image URL (https://...) or icon name"
                         type="text"
                         placeholder="Paste image URL (https://...) or icon name"
                         value={formData.icon}
@@ -385,19 +386,11 @@ const CategoryModal: React.FC<CategoryModalProps> = ({ isOpen, onClose, category
                 </div>
 
                 {/* Description */}
-                <div className="space-y-1">
-                  <label className="text-[10px] font-black text-gray-400 tracking-widest ml-1 flex items-center gap-2">
-                    <Layers size={12} className="text-blue-500" /> Description
-                  </label>
-                  <textarea
-                    required
-                    placeholder="Describe this category..."
-                    value={formData.description}
-                    onChange={(e) => setFormData({ ...formData, description: e.target.value })}
-                    rows={3}
-                    className="w-full px-4 py-3 bg-white border border-gray-100 rounded-2xl text-xs font-bold text-gray-700 focus:outline-none focus:ring-4 focus:ring-blue-500/10 focus:border-blue-200 transition-all resize-none"
-                  />
-                </div>
+                <DescriptionField
+                  scope="category"
+                  value={formData.description}
+                  onChange={(next) => setFormData({ ...formData, description: next })}
+                />
               </div>
             </div>
 

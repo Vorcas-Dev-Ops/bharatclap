@@ -4,12 +4,28 @@ import React, { useState, useEffect } from 'react';
 import { Table, Typography, Button, Select, DatePicker, message, Pagination, Modal, Divider, Timeline } from 'antd';
 import { Download, Eye, CheckCircle, XCircle, ChevronRight, Check } from 'lucide-react';
 import Link from 'next/link';
-import axios from 'axios';
-import { API_URL } from '@/config/api';
+
+import { API_URL, apiClient } from '@/config/api';
 import { useSettings } from '@/context/SettingsContext';
 import { normalizeError } from '@/utils/errorNormalizer';
+import { authHeaders } from '@/utils/sessionToken';
+import { downloadCsv } from '@/lib/csv';
 
 const { RangePicker } = DatePicker;
+
+// provider.payouts statuses (DB CHECK): pending, processing, approved, completed, paid, failed, reversed, rejected
+const STATUS_LABELS: Record<string, string> = {
+  pending: 'Pending',
+  approved: 'Approved',
+  processing: 'Processing',
+  completed: 'Completed',
+  paid: 'Completed',
+  failed: 'Failed',
+  rejected: 'Rejected',
+  reversed: 'Reversed',
+};
+
+const fmtDate = (d?: string) => d ? new Date(d).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : '—';
 
 export default function PayoutsContent() {
   const [payouts, setPayouts] = useState([]);
@@ -47,9 +63,9 @@ export default function PayoutsContent() {
 
   const fetchProviders = async (attempt = 1) => {
     try {
-      const token = localStorage.getItem('token') || localStorage.getItem('adminToken') || localStorage.getItem('jwt');
-      const res = await axios.get(`${API_URL}/providers`, {
-        headers: { Authorization: `Bearer ${token}` }
+      const res = await apiClient.get(`${API_URL}/providers`, {
+        headers: authHeaders(),
+        withCredentials: true
       });
       const provData = Array.isArray(res.data) ? res.data : (res.data?.data || []);
       setProviders(provData);
@@ -68,24 +84,19 @@ export default function PayoutsContent() {
 
   const exportCSV = () => {
     if (payouts.length === 0) return message.warning('No data to export');
-    const headers = 'Payout ID,Provider Name,Booking ID,Service,Customer Paid,Commission Deducted,Provider Amount,Payout Method,Reference Number,Status,Payout Date';
-    const csvRows = (payouts as any[]).map((p: any) =>
-      `${p.payoutId},${p.provider},${p.bookingId},"${p.service}",${p.customerPaid},${p.commission},${p.providerAmount},${p.method},${p.refNumber},${p.status},${p.date}`
+    downloadCsv(
+      `payouts_report_${new Date().toISOString().split('T')[0]}.csv`,
+      ['Payout Reference', 'Provider', 'Amount', 'Bank', 'UTR/Reference', 'Status', 'Requested Date', 'Last Updated'],
+      (payouts as any[]).map((p: any) => [
+        p.payoutId, p.provider, p.amount, p.bank, p.refNumber, p.status, p.requested, p.updated,
+      ])
     );
-    const blob = new Blob([[headers, ...csvRows].join('\n')], { type: 'text/csv' });
-    const url = window.URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `payouts_report_${new Date().toISOString().split('T')[0]}.csv`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    window.URL.revokeObjectURL(url);
   };
 
   const downloadPayoutReceipt = () => {
     const p = selectedPayout;
     if (!p) return;
+    const bd = p.raw?.bank;
     const html = `
       <html><head><title>Payout Receipt</title>
       <style>
@@ -102,17 +113,15 @@ export default function PayoutsContent() {
       <div class="subtitle">Generated on ${new Date().toLocaleString('en-IN')}</div>
       <table>
         <tr><th>Field</th><th>Details</th></tr>
-        <tr><td>Payout ID</td><td>${p.payoutId}</td></tr>
+        <tr><td>Payout Reference</td><td>${p.payoutId}</td></tr>
         <tr><td>Provider Name</td><td>${p.provider}</td></tr>
-        <tr><td>Booking ID</td><td>${p.bookingId}</td></tr>
-        <tr><td>Service</td><td>${p.service}</td></tr>
-        <tr><td>Payout Method</td><td>${p.method}</td></tr>
-        <tr><td>Reference Number</td><td>${p.refNumber}</td></tr>
-        <tr><td>Payout Date</td><td>${p.date}</td></tr>
+        <tr><td>Bank Account</td><td>${bd ? `${bd.bank_name} •••• ${bd.account_number_last4 || ''}` : '—'}</td></tr>
+        <tr><td>IFSC Code</td><td>${bd?.ifsc_code || '—'}</td></tr>
+        <tr><td>UTR / Reference</td><td>${p.refNumber}</td></tr>
+        <tr><td>Requested On</td><td>${p.requested}</td></tr>
+        <tr><td>Last Updated</td><td>${p.updated}</td></tr>
         <tr><td>Status</td><td><span class="badge">${p.status}</span></td></tr>
-        <tr><td>Customer Paid</td><td>&#8377;${p.customerPaid?.toLocaleString()}</td></tr>
-        <tr><td>Commission Deducted (15%)</td><td>&#8377;${p.commission?.toLocaleString()}</td></tr>
-        <tr class="total"><td>Amount Transferred to Provider</td><td>&#8377;${p.providerAmount?.toLocaleString()}</td></tr>
+        <tr class="total"><td>Amount Transferred to Provider</td><td>&#8377;${p.amount?.toLocaleString()}</td></tr>
       </table>
       <script>window.onload=function(){window.print();}</script>
       </body></html>`;
@@ -120,26 +129,9 @@ export default function PayoutsContent() {
     if (w) { w.document.write(html); w.document.close(); }
   };
 
-  const downloadSettlementReport = () => {
-    const p = selectedPayout;
-    if (!p) return;
-    const headers = 'Payout ID,Provider,Booking ID,Service,Customer Paid,Commission,Provider Amount,Method,Reference,Status,Date';
-    const row = `${p.payoutId},${p.provider},${p.bookingId},"${p.service}",${p.customerPaid},${p.commission},${p.providerAmount},${p.method},${p.refNumber},${p.status},${p.date}`;
-    const blob = new Blob([[headers, row].join('\n')], { type: 'text/csv' });
-    const url = window.URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `settlement_${p.payoutId}_${new Date().toISOString().split('T')[0]}.csv`;
-    document.body.appendChild(a); a.click();
-    document.body.removeChild(a);
-    window.URL.revokeObjectURL(url);
-  };
-
   const fetchPayouts = async (attempt = 1) => {
     try {
       setLoading(true);
-      const token = localStorage.getItem('token') || localStorage.getItem('adminToken') || localStorage.getItem('jwt');
-      
       const params: any = {
         page: currentPage,
         limit: PAGE_SIZE
@@ -151,64 +143,41 @@ export default function PayoutsContent() {
         params.provider_id = providerFilter;
       }
 
-      const response = await axios.get(`${API_URL}/payouts`, {
+      const response = await apiClient.get(`${API_URL}/payouts`, {
         params,
-        headers: { Authorization: `Bearer ${token}` }
+        headers: authHeaders(),
+        withCredentials: true
       });
       
-      let totalAmount = 0;
-      let pendingAmount = 0;
-      let pendingCount = 0;
-      let completedAmount = 0;
-      let completedCount = 0;
-      let failedAmount = 0;
-      let failedCount = 0;
-
       const rawPayouts = response.data?.data || [];
       const total = response.data?.total || 0;
       setTotalRows(total);
 
-      const mappedData = rawPayouts.map((p: any) => {
-        const amt = p.amount || 0;
-        const status = p.status === 'pending' ? 'Pending' : p.status === 'processing' ? 'Processing' : p.status === 'failed' ? 'Failed' : p.status === 'approved' ? 'Approved' : p.status === 'rejected' ? 'Rejected' : 'Completed';
-        
-        totalAmount += amt;
-        
-        if (status === 'Completed' || p.status === 'paid') {
-          completedAmount += amt;
-          completedCount++;
-        } else if (status === 'Pending' || status === 'Processing' || status === 'Approved') {
-          pendingAmount += amt;
-          pendingCount++;
-        } else if (status === 'Failed') {
-          failedAmount += amt;
-          failedCount++;
-        }
+      // All-time aggregates come from the server, not the current page
+      const st = response.data?.stats;
+      if (st) {
+        setDashboardStats([
+          { title: 'Total Payout Amount', value: `₹ ${Number(st.totalAmount || 0).toLocaleString()}`, subtitle: 'All Time', icon: '₹', color: 'bg-blue-100 text-blue-600' },
+          { title: 'Pending Payouts', value: `₹ ${Number(st.pendingAmount || 0).toLocaleString()}`, subtitle: `${st.pendingCount || 0} Payouts`, icon: '₹', color: 'bg-orange-100 text-orange-600' },
+          { title: 'Completed Payouts', value: `₹ ${Number(st.completedAmount || 0).toLocaleString()}`, subtitle: `${st.completedCount || 0} Payouts`, icon: <Check size={18} />, color: 'bg-emerald-100 text-emerald-600' },
+          { title: 'Failed Payouts', value: `₹ ${Number(st.failedAmount || 0).toLocaleString()}`, subtitle: `${st.failedCount || 0} Payouts`, icon: <XCircle size={18} />, color: 'bg-red-100 text-red-600' },
+        ]);
+      }
 
-        return {
-          key: p._id,
-          payoutId: p.payoutId || p._id.substring(0, 8).toUpperCase(),
-          provider: p.provider_id?.user_id?.name || p.provider_name || 'Unknown',
-          bookingId: p.booking_id?.booking_id || p.booking_id || '—',
-          service: p.booking_id?.subservice_id?.name || p.service || '—',
-          customerPaid: p.booking_id?.payable_amount || p.customerPaid || 0,
-          commission: p.booking_id?.commission_amount || p.commission || 0,
-          providerAmount: amt,
-          method: p.payment_method === 'bank_transfer' ? 'Bank Transfer' : p.payment_method?.toUpperCase() || 'Bank Transfer',
-          refNumber: p.refNumber || p.transaction_id || '—',
-          status: status,
-          date: p.processedAt ? new Date(p.processedAt).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : '--',
-          raw: p
-        };
-      });
-      
+      const mappedData = rawPayouts.map((p: any) => ({
+        key: p._id,
+        payoutId: p.payout_reference || String(p._id || '').substring(0, 8).toUpperCase(),
+        provider: p.provider_name || 'Unknown',
+        amount: p.amount || 0,
+        bank: p.bank ? `${p.bank.bank_name} •••• ${p.bank.account_number_last4 || ''}`.trim() : '—',
+        refNumber: p.utr || p.payout_reference || '—',
+        status: STATUS_LABELS[p.status] || String(p.status || '').replace(/_/g, ' '),
+        requested: fmtDate(p.created_at),
+        updated: fmtDate(p.updated_at),
+        raw: p
+      }));
+
       setPayouts(mappedData);
-      setDashboardStats([
-        { title: 'Total Payout Amount', value: `₹ ${totalAmount.toLocaleString()}`, subtitle: 'All Time', icon: '₹', color: 'bg-blue-100 text-blue-600' },
-        { title: 'Pending Payouts', value: `₹ ${pendingAmount.toLocaleString()}`, subtitle: `${pendingCount} Payouts`, icon: '₹', color: 'bg-orange-100 text-orange-600' },
-        { title: 'Completed Payouts', value: `₹ ${completedAmount.toLocaleString()}`, subtitle: `${completedCount} Payouts`, icon: <Check size={18} />, color: 'bg-emerald-100 text-emerald-600' },
-        { title: 'Failed Payouts', value: `₹ ${failedAmount.toLocaleString()}`, subtitle: `${failedCount} Payouts`, icon: <XCircle size={18} />, color: 'bg-red-100 text-red-600' },
-      ]);
       setLoading(false);
     } catch (error: any) {
       const status = error?.response?.status;
@@ -227,11 +196,13 @@ export default function PayoutsContent() {
 
   const handleUpdatePayoutStatus = async (id: string, newStatus: string) => {
     try {
-      const token = localStorage.getItem('token');
-      await axios.put(`${API_URL}/payouts/${id}/status`, {
+      // The browser session is the httpOnly cookie; the in-memory token is
+      // only attached when this page still holds one.
+      await apiClient.put(`${API_URL}/payouts/${id}/status`, {
         status: newStatus
       }, {
-        headers: { Authorization: `Bearer ${token}` }
+        headers: authHeaders(),
+        withCredentials: true
       });
       message.success(`Payout transitioned to ${newStatus} successfully`);
       setIsModalVisible(false);
@@ -244,15 +215,11 @@ export default function PayoutsContent() {
   };
 
   const columns = [
-    { title: 'Payout ID', dataIndex: 'payoutId', key: 'payoutId', render: (text: string) => <span className="text-blue-600 font-medium">{text}</span> },
+    { title: 'Payout Reference', dataIndex: 'payoutId', key: 'payoutId', render: (text: string) => <span className="text-blue-600 font-medium">{text}</span> },
     { title: 'Provider Name', dataIndex: 'provider', key: 'provider' },
-    { title: 'Booking ID', dataIndex: 'bookingId', key: 'bookingId', render: (text: string) => <span className="text-blue-600 font-medium">{text}</span> },
-    { title: 'Service Name', dataIndex: 'service', key: 'service' },
-    { title: 'Customer Paid', dataIndex: 'customerPaid', key: 'customerPaid', render: (val: number) => `₹${val.toLocaleString()}` },
-    { title: 'Commission Deducted', dataIndex: 'commission', key: 'commission', render: (val: number) => `₹${val.toLocaleString()}` },
-    { title: 'Provider Amount', dataIndex: 'providerAmount', key: 'providerAmount', render: (val: number) => `₹${val.toLocaleString()}` },
-    { title: 'Payout Method', dataIndex: 'method', key: 'method' },
-    { title: 'Reference Number', dataIndex: 'refNumber', key: 'refNumber' },
+    { title: 'Amount', dataIndex: 'amount', key: 'amount', render: (val: number) => `₹${val.toLocaleString()}` },
+    { title: 'Bank Account', dataIndex: 'bank', key: 'bank' },
+    { title: 'UTR / Reference', dataIndex: 'refNumber', key: 'refNumber' },
     {
       title: 'Status',
       dataIndex: 'status',
@@ -263,12 +230,13 @@ export default function PayoutsContent() {
         if (status === 'Pending') colorClass = 'bg-orange-50 text-orange-500 border border-orange-200';
         if (status === 'Approved') colorClass = 'bg-indigo-50 text-indigo-500 border border-indigo-200';
         if (status === 'Processing') colorClass = 'bg-blue-50 text-blue-500 border border-blue-200';
-        if (status === 'Failed' || status === 'Rejected') colorClass = 'bg-red-50 text-red-500 border border-red-200';
+        if (status === 'Failed' || status === 'Rejected' || status === 'Reversed') colorClass = 'bg-red-50 text-red-500 border border-red-200';
 
         return <span className={`px-3 py-1 rounded-full text-xs font-medium ${colorClass}`}>{status}</span>;
       }
     },
-    { title: 'Payout Date', dataIndex: 'date', key: 'date' },
+    { title: 'Requested', dataIndex: 'requested', key: 'requested' },
+    { title: 'Last Updated', dataIndex: 'updated', key: 'updated' },
     {
       title: 'Action',
       key: 'actions',
@@ -367,7 +335,7 @@ export default function PayoutsContent() {
                 { value: 'pending', label: 'Pending' },
                 { value: 'approved', label: 'Approved' },
                 { value: 'processing', label: 'Processing' },
-                { value: 'paid', label: 'Paid' },
+                { value: 'completed', label: 'Completed' },
                 { value: 'failed', label: 'Failed' },
                 { value: 'rejected', label: 'Rejected' },
               ]}
@@ -424,8 +392,8 @@ export default function PayoutsContent() {
 
       {/* Modal View Details */}
       <Modal
-        title="Settlement Details"
-        visible={isModalVisible}
+        title="Payout Details"
+        open={isModalVisible}
         onCancel={() => setIsModalVisible(false)}
         footer={null}
         width={750}
@@ -438,10 +406,11 @@ export default function PayoutsContent() {
                 <div className="bg-slate-50 p-4 rounded-xl border border-slate-100">
                   <div className="space-y-2.5">
                     {[
-                      ['Bank Name', 'HDFC Bank'],
-                      ['Account Holder', selectedPayout.provider],
-                      ['Account Number', 'XXXXXXXX4589'],
-                      ['IFSC Code', 'HDFC0001234'],
+                      ['Bank Name', selectedPayout.raw?.bank?.bank_name || '—'],
+                      ['Account Holder', selectedPayout.raw?.bank?.account_holder_name || selectedPayout.provider],
+                      ['Account Number', selectedPayout.raw?.bank?.account_number_last4 ? `XXXXXXXX${selectedPayout.raw.bank.account_number_last4}` : '—'],
+                      ['IFSC Code', selectedPayout.raw?.bank?.ifsc_code || '—'],
+                      ['Verification', selectedPayout.raw?.bank?.status === 'verified' ? 'Verified' : selectedPayout.raw?.bank?.status || '—'],
                     ].map(([label, value]) => (
                       <div key={label} className="flex justify-between items-center">
                         <span className="text-xs text-slate-500">{label}</span>
@@ -456,7 +425,7 @@ export default function PayoutsContent() {
                 <h3 className="text-sm font-bold text-slate-800 mb-3 border-b border-slate-100 pb-2">Payout Details</h3>
                 <div className="space-y-2 text-xs">
                   <div className="flex justify-between">
-                    <span className="text-gray-500">Payout ID</span>
+                    <span className="text-gray-500">Payout Reference</span>
                     <span className="font-bold text-gray-800">{selectedPayout.payoutId}</span>
                   </div>
                   <div className="flex justify-between">
@@ -464,12 +433,16 @@ export default function PayoutsContent() {
                     <span className="font-bold text-blue-600 uppercase">{selectedPayout.status}</span>
                   </div>
                   <div className="flex justify-between">
-                    <span className="text-gray-500">Customer Paid</span>
-                    <span className="font-bold text-gray-800">₹{selectedPayout.customerPaid}</span>
+                    <span className="text-gray-500">UTR / Reference</span>
+                    <span className="font-bold text-gray-800">{selectedPayout.refNumber}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-gray-500">Requested</span>
+                    <span className="font-bold text-gray-800">{selectedPayout.requested}</span>
                   </div>
                   <div className="flex justify-between font-bold text-sm pt-2 border-t border-gray-100">
-                    <span className="text-gray-800">Partner Earnings</span>
-                    <span className="text-green-600">₹{selectedPayout.providerAmount}</span>
+                    <span className="text-gray-800">Payout Amount</span>
+                    <span className="text-green-600">₹{selectedPayout.amount?.toLocaleString()}</span>
                   </div>
                 </div>
               </div>
@@ -494,6 +467,7 @@ export default function PayoutsContent() {
                   <Button type="primary" className="bg-emerald-600 hover:bg-emerald-700 font-medium border-none" onClick={() => handleUpdatePayoutStatus(selectedPayout.key, 'paid')}>Mark Paid</Button>
                 </>
               )}
+              <Button icon={<Download size={14} />} className="border-slate-300 text-slate-600 font-medium" onClick={downloadPayoutReceipt}>Receipt</Button>
               <Button className="border-slate-300 text-slate-600 font-medium" onClick={() => setIsModalVisible(false)}>Close</Button>
             </div>
           </div>

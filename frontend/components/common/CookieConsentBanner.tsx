@@ -80,7 +80,7 @@ export default function CookieConsentBanner() {
             <ShieldCheck className="w-5 h-5 flex-shrink-0" />
             <span className="text-xs font-black uppercase tracking-wider">Privacy &amp; Cookie Consent</span>
           </div>
-          <button
+          <button type="button"
             onClick={() => handleSave(false, false)}
             className="text-slate-400 hover:text-white p-1"
             title="Dismiss & Reject Non-Essential"
@@ -133,13 +133,13 @@ export default function CookieConsentBanner() {
           <div className="flex items-center gap-2">
             {!showPreferences ? (
               <>
-                <button
+                <button type="button"
                   onClick={() => handleSave(false, false)}
                   className="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold rounded-xl border border-slate-700 transition-colors"
                 >
                   Reject Non-Essential
                 </button>
-                <button
+                <button type="button"
                   onClick={() => handleSave(true, true)}
                   className="px-4 py-1.5 bg-[#1D2B83] hover:bg-blue-900 text-white text-xs font-bold rounded-xl transition-colors shadow-sm"
                 >
@@ -147,7 +147,7 @@ export default function CookieConsentBanner() {
                 </button>
               </>
             ) : (
-              <button
+              <button type="button"
                 onClick={() => handleSave(preferences.analytics, preferences.marketing)}
                 className="px-4 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-xl transition-colors"
               >

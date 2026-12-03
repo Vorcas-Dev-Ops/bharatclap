@@ -208,7 +208,7 @@ export default function PrivacyPageClient() {
               <p><strong>Name / Designation:</strong> Data Protection Officer &amp; Grievance Officer</p>
               <p className="flex items-center gap-2">
                 <Mail className="w-4 h-4 text-blue-400" />
-                <strong>Email:</strong> <code>dpo@bharatclap.com</code> / <code>privacy@bharatclap.com</code>
+                <strong>Email:</strong> <code>dpo@bharatclap.in</code> / <code>privacy@bharatclap.in</code>
               </p>
               <p><strong>Postal Address:</strong> {companyAddress || "BharatClap Legal Dept, Bengaluru, Karnataka, India"}</p>
               <p><strong>Response SLA:</strong> Acknowledgment within 48 hours; resolution within 30 days per DPDP Rules.</p>

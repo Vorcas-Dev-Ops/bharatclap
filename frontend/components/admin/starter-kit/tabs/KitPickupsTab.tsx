@@ -100,7 +100,7 @@ export default function KitPickupsTab() {
     const isUpdating = updatingId === order._id;
     if (order.fulfillmentStatus === 'awaiting_approval') {
       return (
-        <button
+        <button type="button"
           disabled={isUpdating}
           onClick={() => handleStatusTransition(order._id, 'ready_for_pickup')}
           className="bg-blue-600 hover:bg-blue-700 text-white text-xs font-black px-4 py-2.5 rounded-xl transition-all duration-200 shadow-sm shadow-blue-600/10"
@@ -111,7 +111,7 @@ export default function KitPickupsTab() {
     }
     if (order.fulfillmentStatus === 'ready_for_pickup') {
       return (
-        <button
+        <button type="button"
           disabled={isUpdating}
           onClick={() => handleStatusTransition(order._id, 'collected')}
           className="bg-green-600 hover:bg-green-700 text-white text-xs font-black px-4 py-2.5 rounded-xl transition-all duration-200 shadow-sm shadow-green-600/10"
@@ -178,7 +178,7 @@ export default function KitPickupsTab() {
                 </td>
                 <td className="px-6 py-4.5 text-right">
                   <div className="flex items-center justify-end gap-3">
-                    <button
+                    <button type="button"
                       onClick={() => setSelectedOrder(order)}
                       className="p-2 text-slate-400 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors"
                       title="View Details"
@@ -219,7 +219,7 @@ export default function KitPickupsTab() {
                     <h3 className="text-2xl font-black text-slate-800">Order Details</h3>
                     <p className="text-sm font-bold text-slate-400 mt-1">{selectedOrder.razorpayOrderId || selectedOrder._id}</p>
                   </div>
-                  <button onClick={() => setSelectedOrder(null)} className="p-2 bg-slate-100 text-slate-500 hover:bg-slate-200 hover:text-slate-800 rounded-full transition-colors">
+                  <button type="button" onClick={() => setSelectedOrder(null)} className="p-2 bg-slate-100 text-slate-500 hover:bg-slate-200 hover:text-slate-800 rounded-full transition-colors">
                     <X size={20} />
                   </button>
                 </div>
@@ -262,7 +262,7 @@ export default function KitPickupsTab() {
                 )}
 
                 <div className="flex justify-end">
-                  <button onClick={() => setSelectedOrder(null)} className="px-6 py-2.5 bg-slate-900 text-white text-sm font-bold rounded-xl hover:bg-slate-800 transition-colors">Close</button>
+                  <button type="button" onClick={() => setSelectedOrder(null)} className="px-6 py-2.5 bg-slate-900 text-white text-sm font-bold rounded-xl hover:bg-slate-800 transition-colors">Close</button>
                 </div>
               </div>
             </motion.div>

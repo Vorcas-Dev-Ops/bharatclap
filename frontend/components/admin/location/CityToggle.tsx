@@ -11,9 +11,10 @@ import { ILocation } from '../types';
 
 // --- Integrated Hub Registry ---
 
-import axios from 'axios';
-import { API_URL } from '@/config/api';
+
+import { API_URL, apiClient } from '@/config/api';
 import dynamic from 'next/dynamic';
+import { authHeaders } from "@/utils/sessionToken";
 
 const MapComponent = dynamic(() => import('./MapComponent'), {
   ssr: false,
@@ -42,7 +43,7 @@ const CityToggleRegistry: React.FC = () => {
   const fetchLocations = async () => {
     try {
       setLoading(true);
-      const resp = await axios.get(`${API_URL}/locations`);
+      const resp = await apiClient.get(`${API_URL}/locations`);
       setLocations(resp.data);
     } catch (e) {
       console.error(e);
@@ -53,14 +54,14 @@ const CityToggleRegistry: React.FC = () => {
 
   const handleSave = async (formData: any) => {
     try {
-      const token = localStorage.getItem('token');
+
       if (editingLocation) {
-        await axios.put(`${API_URL}/locations/${editingLocation._id}`, formData, {
-          headers: { Authorization: `Bearer ${token}` }
+        await apiClient.put(`${API_URL}/locations/${editingLocation._id}`, formData, {
+          headers: { ...authHeaders() }
         });
       } else {
-        await axios.post(`${API_URL}/locations`, formData, {
-          headers: { Authorization: `Bearer ${token}` }
+        await apiClient.post(`${API_URL}/locations`, formData, {
+          headers: { ...authHeaders() }
         });
       }
       fetchLocations();
@@ -77,11 +78,11 @@ const CityToggleRegistry: React.FC = () => {
   const confirmToggle = async () => {
     if (!locationToToggle) return;
     try {
-      const token = localStorage.getItem('token');
-      await axios.put(`${API_URL}/locations/${locationToToggle._id}`, {
+
+      await apiClient.put(`${API_URL}/locations/${locationToToggle._id}`, {
         status: locationToToggle.status === 'active' ? 'inactive' : 'active'
       }, {
-        headers: { Authorization: `Bearer ${token}` }
+        headers: { ...authHeaders() }
       });
       fetchLocations();
     } catch (e) {
@@ -100,9 +101,9 @@ const CityToggleRegistry: React.FC = () => {
   const confirmDelete = async () => {
     if (!locationToDelete) return;
     try {
-      const token = localStorage.getItem('token');
-      await axios.delete(`${API_URL}/locations/${locationToDelete._id}`, {
-        headers: { Authorization: `Bearer ${token}` }
+
+      await apiClient.delete(`${API_URL}/locations/${locationToDelete._id}`, {
+        headers: { ...authHeaders() }
       });
       fetchLocations();
     } catch (e) {
@@ -134,7 +135,7 @@ const CityToggleRegistry: React.FC = () => {
       <div className="flex flex-col sm:flex-row items-center justify-between gap-2">
         <div className="relative group w-full sm:w-80">
           <Search size={12} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-400 group-focus-within:text-blue-600 transition-colors" />
-          <input
+          <input aria-label="Search operational nodes"
             type="text"
             placeholder="Search operational nodes..."
             className="w-full pl-10 pr-4 py-2 bg-white border border-gray-100 rounded-xl text-[10px] font-bold text-gray-800 focus:border-blue-200 transition-all outline-none shadow-sm"
@@ -208,7 +209,7 @@ const CityToggleRegistry: React.FC = () => {
               <div className="bg-white/95 backdrop-blur-md px-3 py-2 rounded-xl border border-[#e2e8f0] shadow-xl">
                 <p className="text-[10px] font-black text-[#2563eb] uppercase tracking-wider">Spatial Sync Active</p>
               </div>
-              <button
+              <button type="button"
                 onClick={() => bangaloreHub && handleToggleRequest(bangaloreHub)}
                 className={`px-5 py-2.5 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all shadow-xl active:scale-95 ${bangaloreHub?.status === 'active' ? 'bg-[#2563eb] text-white hover:bg-blue-700' : 'bg-red-500 text-white hover:bg-red-600'}`}
               >
@@ -238,14 +239,14 @@ const CityToggleRegistry: React.FC = () => {
                   <Navigation size={14} />
                 </div>
                 <div className="flex gap-1">
-                  <button
+                  <button type="button"
                     onClick={() => { setEditingLocation(area); setIsModalOpen(true); }}
                     className="p-1.5 hover:bg-gray-50 rounded-lg text-gray-400 hover:text-blue-600 transition-all"
                     title="Edit Location"
                   >
                     <Edit2 size={12} />
                   </button>
-                  <button
+                  <button type="button"
                     onClick={() => handleDeleteRequest(area)}
                     className="p-1.5 hover:bg-gray-50 rounded-lg text-gray-400 hover:text-red-500 transition-all"
                     title="Delete Location"
@@ -282,7 +283,7 @@ const CityToggleRegistry: React.FC = () => {
                     <MapPin size={8} className="text-blue-500" />
                     <span className="text-[7px] font-black text-gray-500 uppercase">Tier 1</span>
                   </div>
-                  <button
+                  <button type="button"
                     onClick={() => handleToggleRequest(area)}
                     className={`w-8 h-4.5 rounded-full relative p-0.5 transition-colors ${area.status === 'active' ? 'bg-blue-600' : 'bg-gray-200'}`}
                   >

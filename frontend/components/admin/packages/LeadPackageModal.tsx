@@ -2,8 +2,9 @@
 
 import React, { useState, useEffect } from 'react';
 import { X, Gift, Check, ShieldAlert, Sparkles, Award } from 'lucide-react';
-import axios from 'axios';
-import { API_URL } from '@/config/api';
+
+import { API_URL, apiClient } from '@/config/api';
+import { authHeaders } from "@/utils/sessionToken";
 
 interface LeadPackageModalProps {
   isOpen: boolean;
@@ -77,13 +78,13 @@ const LeadPackageModal: React.FC<LeadPackageModalProps> = ({
     setError('');
 
     try {
-      const token = localStorage.getItem('token');
-      const headers = { Authorization: `Bearer ${token}` };
+
+      const headers = { ...authHeaders() };
 
       if (packageData?._id) {
-        await axios.put(`${API_URL}/providers/admin/lead-packages/${packageData._id}`, formData, { headers });
+        await apiClient.put(`${API_URL}/providers/admin/lead-packages/${packageData._id}`, formData, { headers });
       } else {
-        await axios.post(`${API_URL}/providers/admin/lead-packages`, formData, { headers });
+        await apiClient.post(`${API_URL}/providers/admin/lead-packages`, formData, { headers });
       }
 
       onSuccess();
@@ -110,7 +111,7 @@ const LeadPackageModal: React.FC<LeadPackageModalProps> = ({
               <p className="text-xs text-gray-500 font-medium">Configure price, lead limits, bonus leads, and priority dispatch boost.</p>
             </div>
           </div>
-          <button
+          <button type="button"
             onClick={onClose}
             className="p-2 text-gray-400 hover:text-gray-600 hover:bg-gray-100 rounded-xl transition-all"
           >
@@ -129,7 +130,7 @@ const LeadPackageModal: React.FC<LeadPackageModalProps> = ({
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div>
               <label className="block text-[10px] font-black uppercase tracking-wider text-gray-600 mb-1">Package Name</label>
-              <input
+              <input aria-label="e.g. Starter, Gold, Festival Special"
                 type="text"
                 placeholder="e.g. Starter, Gold, Festival Special"
                 value={formData.name}
@@ -176,7 +177,7 @@ const LeadPackageModal: React.FC<LeadPackageModalProps> = ({
 
             <div>
               <label className="block text-[10px] font-black uppercase tracking-wider text-gray-600 mb-1">Validity (Days)</label>
-              <input
+              <input aria-label="e.g. 30, 60, 90"
                 type="number"
                 min="1"
                 placeholder="e.g. 30, 60, 90"
@@ -189,7 +190,7 @@ const LeadPackageModal: React.FC<LeadPackageModalProps> = ({
 
             <div>
               <label className="block text-[10px] font-black uppercase tracking-wider text-gray-600 mb-1">Badge Text (Optional)</label>
-              <input
+              <input aria-label="e.g. 10 Bonus, Best Value"
                 type="text"
                 placeholder="e.g. 10 Bonus, Best Value"
                 value={formData.badgeText}

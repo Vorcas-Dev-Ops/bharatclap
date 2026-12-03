@@ -171,7 +171,7 @@ const TimeSlotModal: React.FC<TimeSlotModalProps> = ({
                 </p>
                 <h2 className="text-lg font-black text-slate-800 leading-tight">{serviceName}</h2>
               </div>
-              <button
+              <button type="button"
                 onClick={onClose}
                 className="p-2 hover:bg-slate-100 rounded-xl transition-colors text-slate-400 hover:text-slate-600"
               >
@@ -195,7 +195,7 @@ const TimeSlotModal: React.FC<TimeSlotModalProps> = ({
                     const isSelected = formatDateISO(day) === formatDateISO(selectedDate);
                     const label = i === 0 ? "Today" : "Tomorrow";
                     return (
-                      <button
+                      <button type="button"
                         key={label}
                         onClick={() => { setSelectedDate(day); setSelectedSlot(null); setValidationError(null); }}
                         className={`
@@ -239,7 +239,7 @@ const TimeSlotModal: React.FC<TimeSlotModalProps> = ({
                     const extraCharge = surchargeInfo?.extraCharge || 0;
 
                     return (
-                      <button
+                      <button type="button"
                         key={slot}
                         disabled={isPast}
                         onClick={() => { setSelectedSlot(slot); setValidationError(null); }}
@@ -309,13 +309,13 @@ const TimeSlotModal: React.FC<TimeSlotModalProps> = ({
 
             {/* Footer */}
             <div className="px-6 pb-6 pt-4 border-t border-slate-100 flex gap-3">
-              <button
+              <button type="button"
                 onClick={onClose}
                 className="flex-1 h-12 rounded-2xl border-2 border-slate-200 text-slate-600 font-black text-sm hover:bg-slate-50 transition-colors"
               >
                 Cancel
               </button>
-              <button
+              <button type="button"
                 onClick={handleConfirm}
                 className="flex-1 h-12 rounded-2xl bg-[#1D2B83] hover:bg-[#162268] text-white font-black text-sm transition-colors shadow-lg shadow-blue-900/20"
               >

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState, useCallback } from "react";
+import { useEffect, useState, useCallback } from "react";
 import { useRouter } from "next/navigation";
 import {
   CheckCircle2,
@@ -11,15 +11,48 @@ import {
   Minus,
   Truck,
   Shield,
-  X,
   AlertCircle,
 } from "lucide-react";
 import Image from "next/image";
+import { API_URL } from "@/config/api";
 
-declare global {
-  interface Window {
-    Razorpay: any;
-  }
+interface ProviderProfile {
+  onboarding_status?: string;
+  kit_payment_status?: string;
+  kit_collection_status?: string;
+  access_status?: string;
+  user_id?: { name?: string; email?: string };
+}
+interface StarterKitOrderResponse {
+  alreadyProcessed?: boolean;
+  key_id?: string;
+  orderId?: string;
+  amount?: number;
+  currency?: string;
+  dbOrderId?: string;
+}
+interface RazorpayPaymentResponse {
+  razorpay_order_id: string;
+  razorpay_payment_id: string;
+  razorpay_signature: string;
+}
+interface RazorpayFailure {
+  error?: { description?: string };
+}
+interface RazorpayCheckoutOptions {
+  key: string;
+  amount: number;
+  currency: string;
+  name: string;
+  description: string;
+  order_id: string;
+  handler: (response: RazorpayPaymentResponse) => Promise<void>;
+  prefill: { name: string; email: string };
+  theme: { color: string };
+}
+interface RazorpayCheckout {
+  on(event: "payment.failed", handler: (result: RazorpayFailure) => void): void;
+  open(): void;
 }
 
 interface KitItem {
@@ -54,269 +87,405 @@ interface Accessory {
   description: string;
   image: string;
   price: number;
-  gst_percent: number;
-  stock: number;
+  currency: string;
+  status: string;
+}
+interface PricingBreakdown {
+  kitBase: number;
+  kitGst: number;
+  delivery: number;
+  convenience: number;
+  accSubtotal: number;
+  accGst: number;
+  grandTotal: number;
+}
+interface QuoteAccessoryLine {
+  accessory_id: string;
+  requested_accessory_id?: string;
+  name: string;
+  quantity: number;
+  unit_price: number;
+  total_price: number;
+}
+interface OnboardingQuote {
+  kit: { id: string; name: string; size: string };
+  currency: string;
+  gstRate: number;
+  breakdown: PricingBreakdown;
+  accessories: QuoteAccessoryLine[];
 }
 
-import { API_URL } from "@/config/api";
-
+// The provider session is the httpOnly `access_token` cookie, so no token is
+// read from script-readable storage here. `X-Requested-With` marks the request
+// as script-initiated (cookie-authenticated mutations require it).
 const authHeaders = () => ({
-  Authorization: `Bearer ${
-    (typeof window !== "undefined" &&
-      (localStorage.getItem("token") || localStorage.getItem("jwt"))) ||
-    ""
-  }`,
+  "X-Requested-With": "XMLHttpRequest",
   "Content-Type": "application/json",
 });
 
+const readJson = async <T,>(res: Response): Promise<T> => {
+  const data: unknown = await res.json().catch(() => null);
+  if (!res.ok) {
+    const message =
+      typeof data === "object" && data !== null && "message" in data &&
+      typeof data.message === "string"
+        ? data.message
+        : "Request failed. Please try again.";
+    throw new Error(message);
+  }
+  return data as T;
+};
+
+const errorMessage = (error: unknown, fallback: string): string =>
+  error instanceof Error ? error.message : fallback;
+
+const isNonNegativeAmount = (value: unknown): value is number =>
+  typeof value === "number" && Number.isFinite(value) && value >= 0;
+
+let fallbackPaymentAttempt: { configuration: string; key: string } | null = null;
+
+const getPaymentAttemptKey = (configuration: string): string => {
+  const storageKey = "kit_payment_attempt";
+  try {
+    const existing = JSON.parse(sessionStorage.getItem(storageKey) || "null");
+    if (existing?.configuration === configuration && typeof existing.key === "string") {
+      return existing.key;
+    }
+  } catch {
+    // A malformed or unavailable session store must not block a fresh attempt.
+  }
+
+  if (fallbackPaymentAttempt?.configuration === configuration) {
+    return fallbackPaymentAttempt.key;
+  }
+  const uuid =
+    typeof crypto.randomUUID === "function"
+      ? crypto.randomUUID()
+      : Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) =>
+          byte.toString(16).padStart(2, "0"),
+        ).join("");
+  const attempt = { configuration, key: `KIT-PAY-${uuid}` };
+  fallbackPaymentAttempt = attempt;
+  try {
+    sessionStorage.setItem(storageKey, JSON.stringify(attempt));
+  } catch {
+    // The in-memory attempt still protects retries in this browser session.
+  }
+  return attempt.key;
+};
+
 export default function ProviderKitCheckoutPage() {
   const router = useRouter();
-  const [provider, setProvider] = useState<any>(null);
+  const [provider, setProvider] = useState<ProviderProfile | null>(null);
   const [kit, setKit] = useState<StarterKit | null>(null);
   const [accessories, setAccessories] = useState<Accessory[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState("");
   const [needsAccessories, setNeedsAccessories] = useState(false);
+  const [accessoriesLoading, setAccessoriesLoading] = useState(false);
+  const [accessoriesError, setAccessoriesError] = useState("");
   const [cart, setCart] = useState<Record<string, number>>({});
   const [selectedSize, setSelectedSize] = useState("");
+  const [quote, setQuote] = useState<OnboardingQuote | null>(null);
+  const [quoteLoading, setQuoteLoading] = useState(false);
+  const [quoteError, setQuoteError] = useState("");
+  const [quoteRefreshKey, setQuoteRefreshKey] = useState(0);
   const [submitting, setSubmitting] = useState(false);
+  const [paymentError, setPaymentError] = useState("");
   const [termsAccepted, setTermsAccepted] = useState(false);
   const [skipError, setSkipError] = useState("");
 
   // ─── Fetch kit + provider info ──────────────────────────────────────────────
-  useEffect(() => {
-    const fetchData = async () => {
-      try {
-        const [provRes, kitRes] = await Promise.all([
-          fetch(`${API_URL}/providers/me`, { headers: authHeaders() }),
-          fetch(`${API_URL}/providers/onboarding/starter-kit`, {
-            headers: authHeaders(),
-          }),
-        ]);
+  const loadData = useCallback(async () => {
+    setLoading(true);
+    setLoadError("");
+    try {
+      const [provRes, kitRes] = await Promise.all([
+        fetch(`${API_URL}/providers/me`, { headers: authHeaders(), credentials: "include" }),
+        fetch(`${API_URL}/providers/onboarding/starter-kit`, {
+          headers: authHeaders(),
+          credentials: "include",
+        }),
+      ]);
+      const pd = await readJson<ProviderProfile>(provRes);
+      const kd = await readJson<StarterKit>(kitRes);
 
-        if (provRes.ok) {
-          const pd = await provRes.json();
-          setProvider(pd);
-          if (pd.kit_payment_status === "PAID") {
-            if (pd.kit_collection_status !== "COLLECTED") {
-              router.replace("/provider/onboarding/kit-collection");
-            } else if (pd.access_status !== "ACTIVE") {
-              router.replace("/provider/onboarding/access-plan");
-            } else {
-              router.replace("/provider/dashboard");
-            }
-            return;
-          }
-          if (pd.onboarding_status !== "APPROVED") {
-            router.replace("/provider/pending");
-            return;
-          }
-        }
-
-        let kd: StarterKit | null = null;
-        if (kitRes.ok) {
-          kd = await kitRes.json();
+      setProvider(pd);
+      if (pd.kit_payment_status === "PAID") {
+        if (pd.kit_collection_status !== "COLLECTED") {
+          router.replace("/provider/onboarding/kit-collection");
+        } else if (pd.access_status !== "ACTIVE") {
+          router.replace("/provider/onboarding/access-plan");
         } else {
-          try {
-            const fallbackRes = await fetch(`${API_URL}/starter-kits`);
-            if (fallbackRes.ok) {
-              const list = await fallbackRes.json();
-              if (Array.isArray(list) && list.length > 0) {
-                kd = list[0];
-              }
-            }
-          } catch (fbErr) {
-            console.warn("Fallback starter-kits fetch failed:", fbErr);
-          }
+          router.replace("/provider/dashboard");
         }
-
-        if (kd) {
-          setKit(kd);
-          if (kd.sizes?.length) {
-            const firstActive = kd.sizes.find((s) => s.active);
-            if (firstActive) setSelectedSize(firstActive.size);
-          }
-        }
-      } catch (e) {
-        console.error("Error fetching onboarding data", e);
-      } finally {
-        setLoading(false);
+        return;
       }
-    };
-    fetchData();
+      if (pd.onboarding_status !== "APPROVED") {
+        router.replace("/provider/pending");
+        return;
+      }
+      if (!kd?._id || !Array.isArray(kd.sizes)) {
+        throw new Error("Starter kit details are unavailable");
+      }
+
+      const firstAvailable = kd.sizes.find(
+        (size) => size.active && Number.isSafeInteger(size.stock) && size.stock > 0,
+      );
+      if (!firstAvailable) {
+        throw new Error("No starter kit sizes are currently available");
+      }
+      setKit(kd);
+      setSelectedSize(firstAvailable.size);
+    } catch (error: unknown) {
+      console.error("Error fetching onboarding data", error);
+      setLoadError(errorMessage(error, "Unable to load starter kit checkout"));
+    } finally {
+      setLoading(false);
+    }
   }, [router]);
+
+  useEffect(() => {
+    void loadData();
+  }, [loadData]);
 
   // ─── Fetch accessories when checkbox is ticked ───────────────────────────────
   const fetchAccessories = useCallback(async () => {
-    if (accessories.length > 0) return; // already loaded
+    setAccessoriesLoading(true);
+    setAccessoriesError("");
     try {
       const res = await fetch(`${API_URL}/providers/onboarding/accessories`, {
         headers: authHeaders(),
+        credentials: "include",
       });
-      if (res.ok) {
-        const data = await res.json();
-        setAccessories(data.accessories || []);
-      }
-    } catch (e) {
-      console.error("Error fetching accessories", e);
+      const data = await readJson<Accessory[]>(res);
+      if (!Array.isArray(data)) throw new Error("Accessories are temporarily unavailable");
+      setAccessories(
+        data.filter(
+          (item) =>
+            item?._id &&
+            item.status === "active" &&
+            item.currency === "INR" &&
+            typeof item.price === "number" &&
+            Number.isFinite(item.price) &&
+            item.price > 0,
+        ),
+      );
+    } catch (error: unknown) {
+      console.error("Error fetching accessories", error);
+      setAccessoriesError(errorMessage(error, "Unable to load accessories"));
+    } finally {
+      setAccessoriesLoading(false);
     }
-  }, [accessories.length]);
+  }, []);
 
   const handleAccessoriesToggle = (checked: boolean) => {
     setNeedsAccessories(checked);
-    if (checked) fetchAccessories();
+    if (checked) void fetchAccessories();
     if (!checked) setCart({});
   };
 
   const updateCart = (id: string, delta: number) => {
+    const accessory = accessories.find((item) => item._id === id);
+    if (!accessory) return;
     setCart((prev) => {
-      const next = (prev[id] || 0) + delta;
-      if (next <= 0) {
-        const { [id]: _, ...rest } = prev;
-        return rest;
+      const next = Math.min(20, Math.max(0, (prev[id] || 0) + delta));
+      if (next === 0) {
+        const nextCart = { ...prev };
+        delete nextCart[id];
+        return nextCart;
       }
       return { ...prev, [id]: next };
     });
   };
 
-  // ─── Totals ──────────────────────────────────────────────────────────────────
-  const totals = (() => {
-    if (!kit)
-      return {
-        kitBase: 0,
-        kitGst: 0,
-        delivery: 0,
-        convenience: 0,
-        accSubtotal: 0,
-        accGst: 0,
-        grand: 0,
-      };
-    const kitBase = kit.price;
-    const kitGst = Math.round(kitBase * (kit.gst / 100));
-    const delivery = kit.delivery || 0;
-    const convenience = kit.convenience || 0;
+  const kitId = kit?._id || "";
+  const quoteRequest = JSON.stringify({
+    kitId,
+    kitSize: selectedSize,
+    accessories: Object.entries(cart)
+      .map(([accessory_id, quantity]) => ({ accessory_id, quantity }))
+      .sort((a, b) => a.accessory_id.localeCompare(b.accessory_id)),
+  });
 
-    let accSubtotal = 0;
-    Object.entries(cart).forEach(([id, qty]) => {
-      const acc = accessories.find((a) => a._id === id);
-      if (acc) accSubtotal += acc.price * qty;
-    });
-    const accGst = Math.round(accSubtotal * 0.18);
-    const grand =
-      kitBase + kitGst + delivery + convenience + accSubtotal + accGst;
-    return {
-      kitBase,
-      kitGst,
-      delivery,
-      convenience,
-      accSubtotal,
-      accGst,
-      grand,
+  // ─── Server-authoritative quote ─────────────────────────────────────────────
+  useEffect(() => {
+    if (!kitId || !selectedSize) {
+      setQuote(null);
+      setQuoteLoading(false);
+      setQuoteError("");
+      return;
+    }
+
+    const controller = new AbortController();
+    const timer = window.setTimeout(async () => {
+      setQuote(null);
+      setQuoteLoading(true);
+      setQuoteError("");
+      setPaymentError("");
+      try {
+        const res = await fetch(`${API_URL}/providers/onboarding/quote`, {
+          method: "POST",
+          headers: authHeaders(),
+          credentials: "include",
+          body: quoteRequest,
+          signal: controller.signal,
+        });
+        const data = await readJson<OnboardingQuote>(res);
+        const amounts = data?.breakdown;
+        if (
+          !data ||
+          data.currency !== "INR" ||
+          !data.kit?.id ||
+          !data.kit?.name ||
+          data.kit?.size !== selectedSize ||
+          !isNonNegativeAmount(data.gstRate) ||
+          data.gstRate > 100 ||
+          !amounts ||
+          !isNonNegativeAmount(amounts.kitBase) ||
+          amounts.kitBase <= 0 ||
+          !isNonNegativeAmount(amounts.grandTotal) ||
+          amounts.grandTotal <= 0 ||
+          ![
+            amounts.kitBase,
+            amounts.kitGst,
+            amounts.delivery,
+            amounts.convenience,
+            amounts.accSubtotal,
+            amounts.accGst,
+            amounts.grandTotal,
+          ].every(isNonNegativeAmount) ||
+          !Array.isArray(data.accessories) ||
+          data.accessories.some(
+            (line) =>
+              !line?.accessory_id ||
+              !Number.isSafeInteger(line.quantity) ||
+              line.quantity < 1 ||
+              line.quantity > 20 ||
+              !isNonNegativeAmount(line.unit_price) ||
+              line.unit_price <= 0 ||
+              !isNonNegativeAmount(line.total_price) ||
+              line.total_price <= 0,
+          )
+        ) {
+          throw new Error("Starter kit quote is invalid");
+        }
+        setQuote(data);
+      } catch (error: unknown) {
+        if (error instanceof Error && error.name === "AbortError") return;
+        setQuote(null);
+        setQuoteError(errorMessage(error, "Unable to calculate starter kit total"));
+      } finally {
+        if (!controller.signal.aborted) setQuoteLoading(false);
+      }
+    }, 250);
+
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
     };
-  })();
+  }, [kitId, selectedSize, quoteRequest, quoteRefreshKey]);
 
   // ─── Payment ────────────────────────────────────────────────────────────────
   const handlePayment = async () => {
-    if (!kit || !termsAccepted) return;
+    if (
+      !kit ||
+      !selectedSize ||
+      !termsAccepted ||
+      !quote ||
+      quoteLoading ||
+      quoteError ||
+      submitting
+    ) {
+      return;
+    }
+
     setSubmitting(true);
+    setPaymentError("");
     try {
-      const accItems = Object.entries(cart).map(([id, qty]) => {
-        const acc = accessories.find((a) => a._id === id)!;
-        return {
-          accessory_id: id,
-          name: acc.title,
-          quantity: qty,
-          unit_price: acc.price,
-        };
-      });
-
-      // Stable UUID attempt-based idempotency key stored in sessionStorage (persists across retries until completion)
-      let idempotencyKey = sessionStorage.getItem("kit_payment_idempotency_key");
-      if (!idempotencyKey) {
-        const attemptUuid = typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
-          ? crypto.randomUUID()
-          : `${Date.now()}-${Math.random().toString(36).substring(2, 10)}`;
-        idempotencyKey = `KIT-PAY-${attemptUuid}`;
-        sessionStorage.setItem("kit_payment_idempotency_key", idempotencyKey);
-      }
-
-      const orderRes = await fetch(
-        `${API_URL}/providers/onboarding/create-order`,
-        {
-          method: "POST",
-          headers: {
-            ...authHeaders(),
-            "Idempotency-Key": idempotencyKey,
-          },
-          body: JSON.stringify({
-            kitId: kit._id,
-            kitSize: selectedSize,
-            accessories: accItems,
-            idempotency_key: idempotencyKey,
-          }),
+      const idempotencyKey = getPaymentAttemptKey(quoteRequest);
+      const orderRes = await fetch(`${API_URL}/providers/onboarding/create-order`, {
+        method: "POST",
+        headers: {
+          ...authHeaders(),
+          "Idempotency-Key": idempotencyKey,
         },
-      );
+        body: quoteRequest,
+      });
+      const orderData = await readJson<StarterKitOrderResponse>(orderRes);
 
-      if (!orderRes.ok) {
-        const errJson = await orderRes.json().catch(() => ({}));
-        if (orderRes.status === 429) {
-          throw new Error(errJson.message || "Too many payment attempts. Please wait a moment and try again.");
-        }
-        throw new Error(errJson.message || "Failed to create order");
+      if (orderData.alreadyProcessed === true) {
+        sessionStorage.removeItem("kit_payment_attempt");
+        router.replace("/provider/onboarding/kit-collection");
+        return;
       }
-      const orderData = await orderRes.json();
+      if (
+        typeof orderData.key_id !== "string" ||
+        !orderData.key_id ||
+        typeof orderData.orderId !== "string" ||
+        !orderData.orderId ||
+        typeof orderData.amount !== "number" ||
+        !Number.isSafeInteger(orderData.amount) ||
+        orderData.amount <= 0 ||
+        orderData.currency !== "INR" ||
+        !orderData.dbOrderId
+      ) {
+        throw new Error("Starter kit order is invalid");
+      }
 
       const options = {
-        key: process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID || "",
+        key: orderData.key_id,
         amount: orderData.amount,
         currency: orderData.currency,
         name: "BharatClap",
-        description: `Provider Kit${accItems.length ? " + Accessories" : ""}`,
+        description: `Provider Kit${Object.keys(cart).length ? " + Accessories" : ""}`,
         order_id: orderData.orderId,
-        handler: async (response: any) => {
-          const verifyRes = await fetch(
-            `${API_URL}/providers/onboarding/verify-payment`,
-            {
-              method: "POST",
-              headers: {
-                ...authHeaders(),
-                "Idempotency-Key": `VERIFY-${response.razorpay_payment_id}`,
+        handler: async (response: RazorpayPaymentResponse) => {
+          setPaymentError("");
+          try {
+            const verifyRes = await fetch(
+              `${API_URL}/providers/onboarding/verify-payment`,
+              {
+                method: "POST",
+                headers: {
+                  ...authHeaders(),
+                  "Idempotency-Key": `VERIFY-${response.razorpay_payment_id}`,
+                },
+                body: JSON.stringify({
+                  razorpay_order_id: response.razorpay_order_id,
+                  razorpay_payment_id: response.razorpay_payment_id,
+                  razorpay_signature: response.razorpay_signature,
+                  dbOrderId: orderData.dbOrderId,
+                }),
               },
-              body: JSON.stringify({
-                razorpay_order_id: response.razorpay_order_id,
-                razorpay_payment_id: response.razorpay_payment_id,
-                razorpay_signature: response.razorpay_signature,
-                dbOrderId: orderData.dbOrderId,
-              }),
-            },
-          );
-          if (verifyRes.ok) {
-            // Clear attempt idempotency key on completed verification
-            sessionStorage.removeItem("kit_payment_idempotency_key");
-            router.push("/provider/onboarding/kit-collection");
-          } else {
-            const vErr = await verifyRes.json().catch(() => ({}));
-            if (verifyRes.status === 429) {
-              alert(vErr.message || "Too many verification requests. Please wait a moment.");
-            } else {
-              alert(vErr.message || "Payment verification failed. Please contact support.");
+            );
+            if (!verifyRes.ok) {
+              const error = await verifyRes.json().catch(() => ({}));
+              throw new Error(error.message || "Payment verification failed. Please contact support.");
             }
+            sessionStorage.removeItem("kit_payment_attempt");
+            router.replace("/provider/onboarding/kit-collection");
+          } catch (error: unknown) {
+            setPaymentError(errorMessage(error, "Payment verification failed. Please contact support."));
           }
         },
         prefill: {
           name: provider?.user_id?.name || "",
           email: provider?.user_id?.email || "",
-          contact: provider?.user_id?.phone || "",
         },
         theme: { color: "#1D2B83" },
       };
 
-      const rzp = new window.Razorpay(options);
-      rzp.on("payment.failed", (r: any) =>
-        alert("Payment Failed: " + r.error.description),
-      );
+      const Razorpay = window.Razorpay as new (
+        checkoutOptions: RazorpayCheckoutOptions,
+      ) => RazorpayCheckout;
+      const rzp = new Razorpay(options);
+      rzp.on("payment.failed", (result: RazorpayFailure) => {
+        setPaymentError(result.error?.description || "Payment failed. Please try again.");
+      });
       rzp.open();
-    } catch (e: any) {
-      alert(e.message || "Something went wrong. Please try again.");
+    } catch (error: unknown) {
+      setPaymentError(errorMessage(error, "Something went wrong. Please try again."));
     } finally {
       setSubmitting(false);
     }
@@ -330,6 +499,7 @@ export default function ProviderKitCheckoutPage() {
       const res = await fetch(`${API_URL}/providers/onboarding/skip`, {
         method: "POST",
         headers: authHeaders(),
+        credentials: "include",
       });
       if (res.ok) {
         if (typeof window !== "undefined") {
@@ -347,7 +517,7 @@ export default function ProviderKitCheckoutPage() {
     }
   };
 
-  // ─── Loading ─────────────────────────────────────────────────────────────────
+  // ─── Loading / error ────────────────────────────────────────────────────────
   if (loading) {
     return (
       <div className="min-h-screen flex items-center justify-center">
@@ -361,7 +531,31 @@ export default function ProviderKitCheckoutPage() {
     );
   }
 
-  const activeSizes = kit?.sizes?.filter((s) => s.active) || [];
+  if (loadError || !kit) {
+    return (
+      <div className="min-h-screen flex items-center justify-center px-4">
+        <div className="max-w-md rounded-2xl border border-red-200 bg-red-50 p-6 text-center">
+          <AlertCircle className="mx-auto mb-3 text-red-600" size={28} />
+          <h1 className="font-bold text-slate-900">Checkout unavailable</h1>
+          <p className="mt-2 text-sm text-slate-600">{loadError || "Starter kit details are unavailable"}</p>
+          <button type="button"
+            onClick={() => void loadData()}
+            className="mt-5 rounded-lg bg-[#1D2B83] px-5 py-2.5 font-semibold text-white hover:bg-indigo-900"
+          >
+            Retry
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  const activeSizes = kit.sizes.filter(
+    (size) => size.active && Number.isSafeInteger(size.stock) && size.stock > 0,
+  );
+  const quoteLineFor = (id: string) =>
+    quote?.accessories.find(
+      (line) => line.accessory_id === id || line.requested_accessory_id === id,
+    );
 
   return (
     <div className="max-w-6xl mx-auto py-8 px-4 sm:px-6 lg:px-8">
@@ -449,10 +643,11 @@ export default function ProviderKitCheckoutPage() {
                   </h3>
                   <div className="flex flex-wrap gap-2">
                     {activeSizes.map((s) => (
-                      <button
+                      <button type="button"
                         key={s.size}
                         onClick={() => setSelectedSize(s.size)}
-                        className={`w-12 h-12 rounded-lg text-sm font-bold border-2 transition-all ${
+                        disabled={submitting}
+                        className={`w-12 h-12 rounded-lg text-sm font-bold border-2 transition-all disabled:cursor-not-allowed disabled:opacity-50 ${
                           selectedSize === s.size
                             ? "border-[#1D2B83] bg-[#1D2B83] text-white shadow-md"
                             : "border-slate-200 text-slate-700 hover:border-[#1D2B83]"
@@ -488,7 +683,8 @@ export default function ProviderKitCheckoutPage() {
                   type="checkbox"
                   checked={needsAccessories}
                   onChange={(e) => handleAccessoriesToggle(e.target.checked)}
-                  className="w-5 h-5 rounded border-slate-300 text-[#1D2B83] focus:ring-[#1D2B83] cursor-pointer"
+                  disabled={submitting}
+                  className="w-5 h-5 rounded border-slate-300 text-[#1D2B83] focus:ring-[#1D2B83] cursor-pointer disabled:cursor-not-allowed"
                 />
               </div>
               <div className="flex-1">
@@ -509,10 +705,25 @@ export default function ProviderKitCheckoutPage() {
             {/* Accessories Grid */}
             {needsAccessories && (
               <div className="mt-6 pt-6 border-t border-slate-100">
-                {accessories.length === 0 ? (
+                {accessoriesLoading ? (
                   <div className="text-center py-8 text-slate-500">
                     <div className="animate-spin rounded-full h-8 w-8 border-t-2 border-b-2 border-[#1D2B83] mx-auto mb-3" />
                     <p>Loading accessories for your category…</p>
+                  </div>
+                ) : accessoriesError ? (
+                  <div className="rounded-xl border border-red-200 bg-red-50 p-5 text-center">
+                    <AlertCircle className="mx-auto mb-2 text-red-600" size={22} />
+                    <p className="text-sm text-red-700">{accessoriesError}</p>
+                    <button type="button"
+                      onClick={() => void fetchAccessories()}
+                      className="mt-3 rounded-lg border border-red-300 px-4 py-2 text-sm font-semibold text-red-700 hover:bg-red-100"
+                    >
+                      Retry accessories
+                    </button>
+                  </div>
+                ) : accessories.length === 0 ? (
+                  <div className="rounded-xl border border-slate-200 bg-slate-50 py-8 text-center text-sm text-slate-500">
+                    No accessories are available for your service category.
                   </div>
                 ) : (
                   <div className="space-y-4">
@@ -556,30 +767,35 @@ export default function ProviderKitCheckoutPage() {
                           </div>
                           <div className="flex items-center justify-between mt-3">
                             <span className="text-xs text-slate-400">
-                              +{acc.gst_percent || 18}% GST
+                              {quoteLineFor(acc._id)
+                                ? `Line total ₹${quoteLineFor(acc._id)?.total_price}`
+                                : "GST calculated at checkout"}
                             </span>
                             {cart[acc._id] ? (
                               <div className="flex items-center gap-2 bg-white border border-slate-200 rounded-lg p-1 shadow-sm">
-                                <button
+                                <button type="button"
                                   onClick={() => updateCart(acc._id, -1)}
-                                  className="w-7 h-7 flex items-center justify-center rounded text-slate-600 hover:bg-red-50 hover:text-red-600 transition-colors"
+                                  disabled={submitting}
+                                  className="w-7 h-7 flex items-center justify-center rounded text-slate-600 hover:bg-red-50 hover:text-red-600 transition-colors disabled:cursor-not-allowed disabled:opacity-50"
                                 >
                                   <Minus size={14} />
                                 </button>
                                 <span className="w-6 text-center font-bold text-slate-800 text-sm">
                                   {cart[acc._id]}
                                 </span>
-                                <button
+                                <button type="button"
                                   onClick={() => updateCart(acc._id, 1)}
-                                  className="w-7 h-7 flex items-center justify-center rounded text-slate-600 hover:bg-emerald-50 hover:text-emerald-600 transition-colors"
+                                  disabled={submitting || cart[acc._id] >= 20}
+                                  className="w-7 h-7 flex items-center justify-center rounded text-slate-600 hover:bg-emerald-50 hover:text-emerald-600 transition-colors disabled:cursor-not-allowed disabled:opacity-50"
                                 >
                                   <Plus size={14} />
                                 </button>
                               </div>
                             ) : (
-                              <button
+                              <button type="button"
                                 onClick={() => updateCart(acc._id, 1)}
-                                className="px-4 py-1.5 bg-[#1D2B83]/10 text-[#1D2B83] font-medium text-sm rounded-lg hover:bg-[#1D2B83] hover:text-white transition-all"
+                                disabled={submitting}
+                                className="px-4 py-1.5 bg-[#1D2B83]/10 text-[#1D2B83] font-medium text-sm rounded-lg hover:bg-[#1D2B83] hover:text-white transition-all disabled:cursor-not-allowed disabled:opacity-50"
                               >
                                 + Add
                               </button>
@@ -602,76 +818,96 @@ export default function ProviderKitCheckoutPage() {
               Payment Summary
             </h2>
 
-            {/* Kit Breakdown */}
-            <div>
-              <p className="text-xs font-semibold text-slate-400 uppercase tracking-wide mb-2">
-                Provider Kit
-              </p>
-              <div className="space-y-1.5 text-sm">
-                <div className="flex justify-between text-slate-700">
-                  <span>{kit?.name}</span>
-                  <span>₹{totals.kitBase}</span>
-                </div>
-                {totals.kitGst > 0 && (
-                  <div className="flex justify-between text-slate-500">
-                    <span>GST ({kit?.gst}%)</span>
-                    <span>₹{totals.kitGst}</span>
-                  </div>
-                )}
-                {totals.delivery > 0 && (
-                  <div className="flex justify-between text-slate-500">
-                    <span>Delivery</span>
-                    <span>₹{totals.delivery}</span>
-                  </div>
-                )}
-                {totals.convenience > 0 && (
-                  <div className="flex justify-between text-slate-500">
-                    <span>Convenience Fee</span>
-                    <span>₹{totals.convenience}</span>
-                  </div>
-                )}
+            {quoteLoading ? (
+              <div className="flex items-center justify-center gap-3 py-8 text-sm text-slate-500">
+                <div className="h-5 w-5 animate-spin rounded-full border-2 border-slate-200 border-t-[#1D2B83]" />
+                Calculating secure total…
               </div>
-            </div>
-
-            {/* Accessories Breakdown */}
-            {needsAccessories && Object.keys(cart).length > 0 && (
-              <div className="border-t border-slate-100 pt-4">
-                <p className="text-xs font-semibold text-slate-400 uppercase tracking-wide mb-2">
-                  Accessories
-                </p>
-                <div className="space-y-1.5 text-sm">
-                  {Object.entries(cart).map(([id, qty]) => {
-                    const acc = accessories.find((a) => a._id === id);
-                    return acc ? (
-                      <div
-                        key={id}
-                        className="flex justify-between text-slate-700"
-                      >
-                        <span className="truncate pr-2">
-                          {acc.title}{" "}
-                          <span className="text-slate-400">×{qty}</span>
-                        </span>
-                        <span className="shrink-0">₹{acc.price * qty}</span>
+            ) : quoteError ? (
+              <div className="rounded-xl border border-red-200 bg-red-50 p-4">
+                <p className="text-sm text-red-700">{quoteError}</p>
+                <button type="button"
+                  onClick={() => setQuoteRefreshKey((value) => value + 1)}
+                  className="mt-3 rounded-lg border border-red-300 px-4 py-2 text-sm font-semibold text-red-700 hover:bg-red-100"
+                >
+                  Retry total
+                </button>
+              </div>
+            ) : !quote ? (
+              <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 text-sm text-slate-500">
+                Select a uniform size to calculate the secure total.
+              </div>
+            ) : (
+              <>
+                {/* Kit Breakdown */}
+                <div>
+                  <p className="text-xs font-semibold text-slate-400 uppercase tracking-wide mb-2">
+                    Provider Kit
+                  </p>
+                  <div className="space-y-1.5 text-sm">
+                    <div className="flex justify-between text-slate-700">
+                      <span>{quote.kit.name}</span>
+                      <span>₹{quote.breakdown.kitBase}</span>
+                    </div>
+                    {quote.breakdown.kitGst > 0 && (
+                      <div className="flex justify-between text-slate-500">
+                        <span>GST ({quote.gstRate}%)</span>
+                        <span>₹{quote.breakdown.kitGst}</span>
                       </div>
-                    ) : null;
-                  })}
-                  <div className="flex justify-between text-slate-500">
-                    <span>GST (18%)</span>
-                    <span>₹{totals.accGst}</span>
+                    )}
+                    {quote.breakdown.delivery > 0 && (
+                      <div className="flex justify-between text-slate-500">
+                        <span>Delivery</span>
+                        <span>₹{quote.breakdown.delivery}</span>
+                      </div>
+                    )}
+                    {quote.breakdown.convenience > 0 && (
+                      <div className="flex justify-between text-slate-500">
+                        <span>Convenience Fee</span>
+                        <span>₹{quote.breakdown.convenience}</span>
+                      </div>
+                    )}
                   </div>
                 </div>
-              </div>
-            )}
 
-            {/* Grand Total */}
-            <div className="border-t-2 border-slate-900 pt-4 flex justify-between items-center">
-              <span className="font-bold text-slate-900 text-base">
-                Grand Total
-              </span>
-              <span className="text-2xl font-bold text-[#1D2B83]">
-                ₹{totals.grand}
-              </span>
-            </div>
+                {/* Accessories Breakdown */}
+                {quote.accessories.length > 0 && (
+                  <div className="border-t border-slate-100 pt-4">
+                    <p className="text-xs font-semibold text-slate-400 uppercase tracking-wide mb-2">
+                      Accessories
+                    </p>
+                    <div className="space-y-1.5 text-sm">
+                      {quote.accessories.map((line) => (
+                        <div
+                          key={line.accessory_id}
+                          className="flex justify-between gap-3 text-slate-700"
+                        >
+                          <span className="truncate pr-2">
+                            {line.name}{" "}
+                            <span className="text-slate-400">×{line.quantity}</span>
+                          </span>
+                          <span className="shrink-0">₹{line.total_price}</span>
+                        </div>
+                      ))}
+                      <div className="flex justify-between text-slate-500">
+                        <span>GST ({quote.gstRate}%)</span>
+                        <span>₹{quote.breakdown.accGst}</span>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* Grand Total */}
+                <div className="border-t-2 border-slate-900 pt-4 flex justify-between items-center">
+                  <span className="font-bold text-slate-900 text-base">
+                    Grand Total
+                  </span>
+                  <span className="text-2xl font-bold text-[#1D2B83]">
+                    ₹{quote.breakdown.grandTotal}
+                  </span>
+                </div>
+              </>
+            )}
 
             {/* Terms of Service Box */}
             <div className="bg-slate-50 border border-slate-200/80 rounded-xl p-4 space-y-2.5">
@@ -704,18 +940,31 @@ export default function ProviderKitCheckoutPage() {
               </div>
             </div>
 
+            {paymentError && (
+              <div className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">
+                <AlertCircle size={16} className="mt-0.5 shrink-0" />
+                {paymentError}
+              </div>
+            )}
+
             {/* Pay Button */}
-            <button
+            <button type="button"
               onClick={handlePayment}
               disabled={
                 !termsAccepted ||
                 submitting ||
-                (activeSizes.length > 0 && !selectedSize)
+                !selectedSize ||
+                !quote ||
+                quoteLoading ||
+                Boolean(quoteError)
               }
               className={`w-full py-3.5 rounded-xl font-semibold text-base flex items-center justify-center gap-2 transition-all ${
                 termsAccepted &&
                 !submitting &&
-                (activeSizes.length === 0 || selectedSize)
+                selectedSize &&
+                quote &&
+                !quoteLoading &&
+                !quoteError
                   ? "bg-[#1D2B83] text-white hover:bg-indigo-900 shadow-md hover:shadow-lg"
                   : "bg-slate-100 text-slate-400 cursor-not-allowed"
               }`}
@@ -737,10 +986,10 @@ export default function ProviderKitCheckoutPage() {
                   {skipError}
                 </div>
               )}
-              <button
+              <button type="button"
                 onClick={handleSkip}
-                disabled={submitting}
-                className="w-full text-sm text-slate-500 hover:text-slate-700 py-2 transition-colors underline underline-offset-2"
+                disabled={submitting || (kit.paymentMandatory && !kit.allowRegistrationWithoutPayment)}
+                className="w-full text-sm text-slate-500 hover:text-slate-700 py-2 transition-colors underline underline-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 Skip for now →
               </button>

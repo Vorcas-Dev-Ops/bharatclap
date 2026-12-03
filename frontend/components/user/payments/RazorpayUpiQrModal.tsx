@@ -3,13 +3,14 @@
 import React, { useState, useEffect } from "react";
 import { QrCode, Clock, CheckCircle2, ShieldCheck, AlertCircle, RefreshCw, X, Sparkles } from "lucide-react";
 import QRCodeDisplay from "@/components/common/QRCodeDisplay";
-import axios from "axios";
+import { apiClient } from "@/config/api";
+import { API_BASE } from "@/utils/apiBase";
+import { authHeaders } from "@/utils/sessionToken";
 
 interface RazorpayUpiQrModalProps {
   isOpen: boolean;
   onClose: () => void;
   bookingId: string;
-  token?: string;
   onPaymentSuccess: (details: any) => void;
 }
 
@@ -17,7 +18,6 @@ export default function RazorpayUpiQrModal({
   isOpen,
   onClose,
   bookingId,
-  token,
   onPaymentSuccess,
 }: RazorpayUpiQrModalProps) {
   const [loading, setLoading] = useState(false);
@@ -26,7 +26,6 @@ export default function RazorpayUpiQrModal({
   const [timeLeft, setTimeLeft] = useState<number>(15 * 60);
   const [isPaid, setIsPaid] = useState(false);
 
-  const PAYMENT_API = process.env.NEXT_PUBLIC_PAYMENT_SERVICE_URL || "http://localhost:5005";
 
   // 1. Generate Server-Authoritative QR
   const fetchBookingQr = async () => {
@@ -35,10 +34,10 @@ export default function RazorpayUpiQrModal({
       setLoading(true);
       setErrorMsg("");
 
-      const res = await axios.post(
-        `${PAYMENT_API}/api/payments/razorpay-qr/create`,
+      const res = await apiClient.post(
+        `${API_BASE}/payments/razorpay-qr/create`,
         { booking_id: bookingId }, // Send ONLY booking_id to server
-        { headers: token ? { Authorization: `Bearer ${token}` } : {} }
+        { headers: authHeaders(), withCredentials: true }
       );
 
       if (res.data) {
@@ -74,7 +73,7 @@ export default function RazorpayUpiQrModal({
 
     const pollInterval = setInterval(async () => {
       try {
-        const res = await axios.get(`${PAYMENT_API}/api/payments/razorpay-qr/status/${bookingId}`);
+        const res = await apiClient.get(`${API_BASE}/payments/razorpay-qr/status/${bookingId}`);
         if (res.data?.status === 'PAID') {
           setIsPaid(true);
           clearInterval(pollInterval);
@@ -114,7 +113,7 @@ export default function RazorpayUpiQrModal({
               </p>
             </div>
           </div>
-          <button onClick={onClose} className="p-2 rounded-full hover:bg-white/10 text-white/80">
+          <button type="button" onClick={onClose} className="p-2 rounded-full hover:bg-white/10 text-white/80">
             <X className="w-5 h-5" />
           </button>
         </div>

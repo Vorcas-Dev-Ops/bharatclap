@@ -4,7 +4,9 @@ import React, { useState, useEffect } from 'react';
 import Modal from '../common/Modal';
 import Button from '../common/Button';
 import StatusBadge from './StatusBadge';
-import { User, Briefcase, Calendar, DollarSign, Hash, ShieldAlert, RefreshCw } from 'lucide-react';
+import AssignPartnerPanel from './AssignPartnerPanel';
+import { User, Briefcase, Calendar, DollarSign, Hash, ShieldAlert, RefreshCw, FileText, Save, Lock, Unlock, Clock3, GitBranch, ArrowUpRight, ScrollText, AlertTriangle } from 'lucide-react';
+import Link from 'next/link';
 import { API_URL } from '@/config/api';
 import { authFetch } from '@/utils/authFetch';
 
@@ -20,12 +22,27 @@ const BookingDetails: React.FC<BookingDetailsProps> = ({ booking, onClose, onRef
   const [loadingActivities, setLoadingActivities] = useState(false);
   const [dispatchHistory, setDispatchHistory] = useState<any[]>([]);
   const [loadingDispatch, setLoadingDispatch] = useState(false);
+  const [orderDescription, setOrderDescription] = useState('');
+  const [savingDescription, setSavingDescription] = useState(false);
+  const [holdNow, setHoldNow] = useState(() => Date.now());
+  // Amendment lineage (parent/child + immutable event history from 060/061).
+  // Fetched best-effort so a legacy booking without the new columns still renders.
+  const [amendments, setAmendments] = useState<any[]>([]);
+  const [loadingAmendments, setLoadingAmendments] = useState(false);
 
   useEffect(() => {
     if (booking?._id) {
       fetchActivities();
       fetchDispatchHistory();
+      fetchAmendments();
+      setOrderDescription(booking.order_description || '');
     }
+  }, [booking]);
+
+  useEffect(() => {
+    if (booking?.slot_hold?.status !== 'HELD') return;
+    const tick = setInterval(() => setHoldNow(Date.now()), 1000);
+    return () => clearInterval(tick);
   }, [booking]);
 
   const fetchActivities = async () => {
@@ -58,10 +75,28 @@ const BookingDetails: React.FC<BookingDetailsProps> = ({ booking, onClose, onRef
     }
   };
 
+  const fetchAmendments = async () => {
+    try {
+      setLoadingAmendments(true);
+      const res = await authFetch(`${API_URL}/bookings/${booking._id}/amendments`);
+      if (res && res.ok) {
+        const data = await res.json();
+        setAmendments(Array.isArray(data?.amendments) ? data.amendments : []);
+      } else {
+        setAmendments([]);
+      }
+    } catch (e: any) {
+      console.warn('[BookingDetails] Notice fetching amendment history:', e?.message || e);
+      setAmendments([]);
+    } finally {
+      setLoadingAmendments(false);
+    }
+  };
+
   if (!booking) return null;
 
   const getOtpDisplay = (type: 'start' | 'end') => {
-    const isUnfulfilled = ['pending', 'provider_searching', 'unassigned_timeout', 'HIGH_DEMAND_TIMEOUT', 'cancelled', 'rejected', 'expired'].includes(booking.status);
+    const isUnfulfilled = ['pending', 'provider_searching', 'unassigned_timeout', 'no_availability', 'payment_failed', 'HIGH_DEMAND_TIMEOUT', 'cancelled', 'rejected', 'expired'].includes(booking.status);
     if (isUnfulfilled) {
       return { text: 'N/A (Job Not Started)', color: 'text-gray-400' };
     }
@@ -87,6 +122,36 @@ const BookingDetails: React.FC<BookingDetailsProps> = ({ booking, onClose, onRef
 
   const startOtpDisp = getOtpDisplay('start');
   const endOtpDisp = getOtpDisplay('end');
+
+  const slotHold = booking.slot_hold || null;
+  const holdRemainingMs = slotHold?.status === 'HELD' ? new Date(slotHold.expires_at).getTime() - holdNow : 0;
+  const holdUrgent = holdRemainingMs > 0 && holdRemainingMs <= 5 * 60 * 1000;
+  const holdCountdown = holdRemainingMs > 0
+    ? `${Math.floor(holdRemainingMs / 60000)}m ${String(Math.floor((holdRemainingMs % 60000) / 1000)).padStart(2, '0')}s left`
+    : 'Window closed';
+
+  const handleSlotHoldAction = async (action: 'release' | 'finalize') => {
+    if (!slotHold) return;
+    setLoadingAction(`hold-${action}`);
+    try {
+      const res = await authFetch(`${API_URL}/bookings/admin/slot-holds/${slotHold.id}/${action}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ reason: action === 'release' ? 'Released from booking details' : undefined }),
+      });
+      if (res && res.ok) {
+        if (onRefresh) onRefresh();
+        onClose();
+      } else {
+        const errData = await res.json().catch(() => ({}));
+        alert(errData.message || `Could not ${action === 'release' ? 'release' : 'book'} this slot`);
+      }
+    } catch (err: any) {
+      alert((err.message || 'Network error'));
+    } finally {
+      setLoadingAction(null);
+    }
+  };
 
   const effectivePayStatus = (booking.payment_status?.toLowerCase() === 'paid' || (booking.payment_status?.toLowerCase() === 'completed' && booking.status === 'completed')) ? 'PAID' : (booking.payment_status?.toLowerCase() === 'failed' ? 'FAILED' : 'PENDING');
   const payStatusColor = effectivePayStatus === 'PAID' ? 'text-emerald-600' : (effectivePayStatus === 'FAILED' ? 'text-rose-600' : 'text-amber-600');
@@ -167,8 +232,32 @@ const BookingDetails: React.FC<BookingDetailsProps> = ({ booking, onClose, onRef
     }
   };
 
+  const handleSaveOrderDescription = async () => {
+    if (!booking) return;
+    setSavingDescription(true);
+    try {
+      const res = await authFetch(`${API_URL}/bookings/${booking._id}/order-description`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ description: orderDescription.trim() }),
+      });
+      if (res && res.ok) {
+        alert(orderDescription.trim() ? 'Order description saved' : 'Order description cleared');
+        if (onRefresh) onRefresh();
+      } else {
+        const errData = await res.json().catch(() => ({}));
+        alert('Failed to save order description: ' + (errData.message || 'Server error'));
+      }
+    } catch (err: any) {
+      alert('Failed to save order description: ' + (err.message || 'Network error'));
+    } finally {
+      setSavingDescription(false);
+    }
+  };
+
   const fields = [
     { icon: Hash,       label: 'Booking ID', value: booking.booking_id || (booking._id ? String(booking._id).slice(-6).toUpperCase() : '') },
+    { icon: Clock3,     label: 'Lifecycle',  value: booking.lifecycle_label || String(booking.lifecycle_state || booking.status || '').replace(/_/g, ' ') },
     { icon: User,       label: 'Customer',   value: booking.user_id?.name || 'Unknown' },
     { icon: Briefcase,  label: 'Provider',   value: booking.provider_id?.user_id?.name 
         ? `${booking.provider_id.user_id.name} (${booking.provider_id.availability_status || 'offline'})` 
@@ -189,6 +278,40 @@ const BookingDetails: React.FC<BookingDetailsProps> = ({ booking, onClose, onRef
       footer={<Button variant="outline" size="sm" onClick={onClose}>Close</Button>}
     >
       <div className="grid grid-cols-1 gap-6">
+        {/* Order description — authored here by the admin, rendered in the mobile app */}
+        <div className="space-y-3">
+          <h3 className="text-xs font-black text-gray-400 uppercase tracking-widest ml-1">Order Description</h3>
+          <div className="p-4 bg-blue-50/40 rounded-2xl border border-blue-100/60 space-y-3">
+            <div className="flex items-center gap-2">
+              <FileText size={14} className="text-blue-500 flex-shrink-0" />
+              <p className="text-[10px] text-gray-500 font-medium">
+                Customers see this text on the booking details screen of the mobile app. Leave it empty to hide it.
+              </p>
+            </div>
+            <textarea
+              value={orderDescription}
+              onChange={(e) => setOrderDescription(e.target.value)}
+              rows={3}
+              maxLength={1000}
+              placeholder="e.g. Split AC deep clean — 2 indoor units + outdoor jet wash. Please keep a ladder accessible."
+              className="w-full px-3 py-2 text-xs rounded-lg border border-gray-200 focus:outline-none focus:ring-2 focus:ring-blue-500 resize-none"
+            />
+            <div className="flex items-center justify-between gap-3">
+              <span className="text-[10px] text-gray-400 font-medium">{orderDescription.trim().length}/1000</span>
+              <Button
+                variant="primary"
+                size="xs"
+                icon={Save}
+                isLoading={savingDescription}
+                disabled={savingDescription || orderDescription.trim() === (booking.order_description || '').trim()}
+                onClick={handleSaveOrderDescription}
+              >
+                Save Description
+              </Button>
+            </div>
+          </div>
+        </div>
+
         <div className="space-y-4">
           <div className="flex items-center justify-between p-4 bg-gray-50 rounded-2xl border border-gray-100">
             <div>
@@ -218,6 +341,84 @@ const BookingDetails: React.FC<BookingDetailsProps> = ({ booking, onClose, onRef
             </div>
           </div>
         </div>
+
+        {slotHold && (
+          <div className="space-y-3">
+            <h3 className="text-xs font-black text-gray-400 uppercase tracking-widest ml-1">Slot Reservation</h3>
+            <div
+              className={`p-4 rounded-2xl border space-y-3 ${
+                slotHold.status === 'BOOKED'
+                  ? 'bg-emerald-50/40 border-emerald-100'
+                  : slotHold.status === 'HELD'
+                  ? 'bg-amber-50/50 border-amber-100'
+                  : 'bg-gray-50 border-gray-100'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-3 flex-wrap">
+                <div className="flex items-center gap-2">
+                  {slotHold.status === 'BOOKED' ? (
+                    <Lock size={14} className="text-emerald-600" />
+                  ) : (
+                    <Unlock size={14} className="text-amber-600" />
+                  )}
+                  <span className="text-[10px] font-black uppercase tracking-widest text-gray-800">
+                    {slotHold.status === 'BOOKED' ? 'Slot booked' : slotHold.status === 'HELD' ? 'Slot held' : slotHold.status}
+                  </span>
+                  <span className="inline-flex items-center gap-1 text-[10px] font-bold text-gray-600 tabular-nums">
+                    <Clock3 size={12} className="text-gray-400" />
+                    {slotHold.slot} ·{' '}
+                    {new Date(`${slotHold.slot_date}T00:00:00`).toLocaleDateString('en-IN', {
+                      day: '2-digit',
+                      month: 'short',
+                      year: 'numeric',
+                    })}
+                  </span>
+                </div>
+                {slotHold.status === 'HELD' && (
+                  <span className={`text-[10px] font-black uppercase tracking-widest tabular-nums ${holdUrgent ? 'text-rose-600' : 'text-amber-600'}`}>
+                    {holdCountdown}
+                  </span>
+                )}
+                {booking.lifecycle_state === 'PAYMENT_PENDING' && (
+                  <span className="text-[10px] font-black uppercase tracking-widest text-blue-600">
+                    Payment in progress
+                  </span>
+                )}
+              </div>
+
+              <p className="text-[10px] text-gray-500 font-medium">
+                {slotHold.status === 'BOOKED'
+                  ? 'This partner slot is locked for the booking and can no longer be offered to another customer.'
+                  : slotHold.status === 'HELD'
+                  ? 'The slot stays reserved only until the countdown ends. When it runs out the booking moves to Payment failed if a payment was attempted, or to Expired if the customer never started paying, and the partner is told the slot is free again.'
+                  : 'The reservation is no longer active, so the slot is open to other customers.'}
+              </p>
+
+              {slotHold.status === 'HELD' && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button
+                    variant="primary"
+                    size="xs"
+                    icon={Lock}
+                    isLoading={loadingAction === 'hold-finalize'}
+                    onClick={() => handleSlotHoldAction('finalize')}
+                  >
+                    Book slot now
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="xs"
+                    icon={Unlock}
+                    isLoading={loadingAction === 'hold-release'}
+                    onClick={() => handleSlotHoldAction('release')}
+                  >
+                    Release slot
+                  </Button>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
 
         <div className="space-y-6">
           {/* OTP Status Checkpoints */}
@@ -275,6 +476,129 @@ const BookingDetails: React.FC<BookingDetailsProps> = ({ booking, onClose, onRef
               )}
             </div>
           </div>
+
+          {/* Lineage: parent/child booking relationships and any pending extend banner. */}
+          {(() => {
+            const parentRef = booking.parent_booking_id || booking.parentBookingId || booking.parent?.id || booking.parent?._id || null;
+            const parentLabel = booking.parent?.booking_id || parentRef;
+            const children = Array.isArray(booking.children) ? booking.children : [];
+            const kind = booking.booking_kind || booking.bookingKind || 'standard';
+            const recurringId = booking.recurring_plan_id || booking.recurringPlanId || null;
+            const pendingExtend = amendments.find((a: any) =>
+              a?.kind === 'extend_time' && (a?.status === 'requested' || a?.status === 'quoted'),
+            );
+            const hasLineage = !!(parentRef || children.length || recurringId || kind !== 'standard');
+            if (!hasLineage && !pendingExtend) return null;
+            return (
+              <div className="space-y-3">
+                <h3 className="text-xs font-black text-gray-400 uppercase tracking-widest ml-1 flex items-center gap-2">
+                  <GitBranch size={13} className="text-blue-500" /> Lineage &amp; Pending Changes
+                </h3>
+                {pendingExtend && (
+                  <div className="p-4 bg-amber-50 border border-amber-200 rounded-2xl flex items-start gap-3">
+                    <AlertTriangle size={16} className="text-amber-600 flex-shrink-0 mt-0.5" />
+                    <div className="min-w-0 flex-1">
+                      <p className="text-[10px] font-black uppercase tracking-widest text-amber-700">
+                        Extend quote awaiting customer approval
+                      </p>
+                      <p className="text-[11px] text-gray-700 font-semibold mt-1">
+                        +{pendingExtend.extra_minutes ?? '—'} min · ₹{pendingExtend.delta_amount ?? '—'} · status {String(pendingExtend.status).replace(/_/g, ' ')}
+                      </p>
+                      <p className="text-[10px] text-gray-500 mt-1">
+                        The booking is unchanged until the customer approves. Payable amount will increase by the quoted delta only on approval.
+                      </p>
+                    </div>
+                  </div>
+                )}
+                {hasLineage && (
+                  <div className="p-4 bg-gray-50 rounded-2xl border border-gray-100 flex flex-wrap gap-2">
+                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-white border border-gray-200 text-[10px] font-black uppercase tracking-widest text-gray-700">
+                      kind: {kind.replace(/_/g, ' ')}
+                    </span>
+                    {parentRef && (
+                      <Link
+                        href={`/admin/bookings/${parentRef}`}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-blue-50 border border-blue-200 text-[10px] font-black uppercase tracking-widest text-blue-700 hover:bg-blue-100"
+                        onClick={onClose}
+                      >
+                        parent {String(parentLabel || parentRef).slice(0, 8)} <ArrowUpRight size={11} />
+                      </Link>
+                    )}
+                    {recurringId && (
+                      <Link
+                        href="/admin/recurring"
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-purple-50 border border-purple-200 text-[10px] font-black uppercase tracking-widest text-purple-700 hover:bg-purple-100"
+                        onClick={onClose}
+                      >
+                        recurring <ArrowUpRight size={11} />
+                      </Link>
+                    )}
+                    {children.map((c: any) => (
+                      <Link
+                        key={c.id || c._id}
+                        href={`/admin/bookings/${c.id || c._id}`}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-emerald-50 border border-emerald-200 text-[10px] font-black uppercase tracking-widest text-emerald-700 hover:bg-emerald-100"
+                        onClick={onClose}
+                      >
+                        child {String(c.booking_id || c.id || c._id || '').slice(0, 8)} <ArrowUpRight size={11} />
+                      </Link>
+                    ))}
+                  </div>
+                )}
+              </div>
+            );
+          })()}
+
+          {/* Immutable amendment history (booking_amendments + events). */}
+          {(loadingAmendments || amendments.length > 0) && (
+            <div className="space-y-3">
+              <h3 className="text-xs font-black text-gray-400 uppercase tracking-widest ml-1 flex items-center gap-2">
+                <ScrollText size={13} className="text-indigo-500" /> Amendment History
+              </h3>
+              <div className="p-4 bg-gray-50 rounded-2xl border border-gray-100">
+                {loadingAmendments && amendments.length === 0 ? (
+                  <p className="text-[10px] text-gray-400">Loading amendments...</p>
+                ) : amendments.length === 0 ? (
+                  <p className="text-[10px] text-gray-400">No amendments on this booking.</p>
+                ) : (
+                  <div className="space-y-4">
+                    {amendments.map((a: any) => (
+                      <div key={a.id} className="border-l-2 border-indigo-200 pl-3 space-y-1.5">
+                        <div className="flex items-center justify-between gap-2 flex-wrap">
+                          <p className="text-[11px] font-black text-gray-800 uppercase tracking-wider">
+                            {String(a.kind || '').replace(/_/g, ' ')}
+                          </p>
+                          <span className="text-[10px] font-black uppercase tracking-widest text-gray-500">
+                            {String(a.status || '').replace(/_/g, ' ')}
+                          </span>
+                        </div>
+                        <p className="text-[10px] text-gray-500 font-semibold">
+                          requested by {a.requested_by || '—'}
+                          {a.extra_minutes ? ` · +${a.extra_minutes} min` : ''}
+                          {a.delta_amount != null ? ` · ₹${a.delta_amount}` : ''}
+                        </p>
+                        {Array.isArray(a.events) && a.events.length > 0 && (
+                          <ul className="mt-1 space-y-0.5">
+                            {a.events.map((e: any, i: number) => (
+                              <li key={i} className="text-[10px] text-gray-500 flex items-center justify-between gap-2">
+                                <span>
+                                  <span className="font-black uppercase tracking-wider text-gray-600">{String(e.event || '').replace(/_/g, ' ')}</span>
+                                  {e.actor ? ` · ${e.actor}` : ''}
+                                </span>
+                                <span className="text-gray-400 tabular-nums">
+                                  {e.created_at ? new Date(e.created_at).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : ''}
+                                </span>
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
 
           {/* Dispatch attempts history */}
           {dispatchHistory.length > 0 && (
@@ -356,6 +680,9 @@ const BookingDetails: React.FC<BookingDetailsProps> = ({ booking, onClose, onRef
               )}
             </div>
           </div>
+
+          {/* Admin direct partner assignment / reassignment */}
+          <AssignPartnerPanel booking={booking} onDone={() => { if (onRefresh) onRefresh(); onClose(); }} />
 
           {/* Actions for stuck bookings */}
           <div className="space-y-3">

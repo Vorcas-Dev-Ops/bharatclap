@@ -17,11 +17,12 @@ import { useAuth } from "@/context/AuthContext";
 import { authFetch } from "@/utils/authFetch";
 import { clearAuthState } from "@/utils/auth";
 import { validatePhone, validateEmail } from "@/utils/validation";
+import { hasStoredSession } from "@/utils/sessionToken";
 
 /* ─────────────────────────────── components ────────────────────────────── */
 
 const Toggle = ({ checked, onChange }: { checked: boolean; onChange: () => void }) => (
-  <button
+  <button type="button"
     onClick={onChange}
     className={`relative w-11 h-6 rounded-full transition-all duration-300 ${checked ? "bg-[#1D2B83]" : "bg-slate-200"}`}
   >
@@ -33,7 +34,7 @@ const SectionHeader = ({ title, onEdit }: { title: string; onEdit?: () => void }
   <div className="flex items-center justify-between px-1 pt-6 pb-2">
     <p className="text-[10px] font-black uppercase tracking-[0.2em] text-slate-400">{title}</p>
     {onEdit && (
-      <button 
+      <button type="button" 
         onClick={onEdit}
         className="p-1.5 hover:bg-slate-100 rounded-lg text-[#1D2B83] transition-colors group"
       >
@@ -112,7 +113,7 @@ const VerificationModal: React.FC<VerificationModalProps> = ({ type, currentValu
             <div className="w-12 h-12 rounded-2xl bg-blue-50 flex items-center justify-center text-[#1D2B83]">
               {type === "phone" ? <Smartphone size={24} /> : type === "email" ? <Mail size={24} /> : <Key size={24} />}
             </div>
-            <button onClick={onClose} className="p-2 hover:bg-slate-50 rounded-xl text-slate-400"><X size={20} /></button>
+            <button type="button" onClick={onClose} className="p-2 hover:bg-slate-50 rounded-xl text-slate-400"><X size={20} /></button>
           </div>
 
           {step === "input" ? (
@@ -144,7 +145,7 @@ const VerificationModal: React.FC<VerificationModalProps> = ({ type, currentValu
                 </div>
               )}
 
-              <button
+              <button type="button"
                 onClick={handleSendOtp}
                 disabled={loading || (type !== "password" && !newValue)}
                 className="w-full py-4 bg-[#1D2B83] text-white font-black rounded-2xl shadow-lg shadow-blue-900/20 hover:opacity-90 disabled:opacity-50 transition-all flex items-center justify-center gap-2"
@@ -174,7 +175,7 @@ const VerificationModal: React.FC<VerificationModalProps> = ({ type, currentValu
                 ))}
               </div>
 
-              <button
+              <button type="button"
                 onClick={handleVerifyOtp}
                 disabled={loading || otp.some(d => !d)}
                 className="w-full py-4 bg-[#1D2B83] text-white font-black rounded-2xl shadow-lg shadow-blue-900/20 hover:opacity-90 disabled:opacity-50 transition-all"
@@ -205,7 +206,7 @@ const PrivacyModal = ({ onClose }: { onClose: () => void }) => (
           <div className="w-10 h-10 rounded-xl bg-[#1D2B83] flex items-center justify-center text-white"><ShieldCheck size={20} /></div>
           <h3 className="text-xl font-black text-slate-900 tracking-tight">Privacy Policy</h3>
         </div>
-        <button onClick={onClose} className="p-2 hover:bg-white rounded-xl text-slate-400 transition-colors"><X size={20} /></button>
+        <button type="button" onClick={onClose} className="p-2 hover:bg-white rounded-xl text-slate-400 transition-colors"><X size={20} /></button>
       </div>
       <div className="p-8 overflow-y-auto text-sm text-slate-600 space-y-6 leading-relaxed">
         <section>
@@ -222,11 +223,11 @@ const PrivacyModal = ({ onClose }: { onClose: () => void }) => (
         </section>
         <section>
           <h4 className="font-black text-slate-900 uppercase tracking-widest text-[10px] mb-2">4. Your Rights</h4>
-          <p>You have the right to access, correct, or delete your personal data. You can manage most of your data directly through your account settings. For more complex requests, please contact our privacy team at privacy@bharatclap.com.</p>
+          <p>You have the right to access, correct, or delete your personal data. You can manage most of your data directly through your account settings. For more complex requests, please contact our privacy team at privacy@bharatclap.in.</p>
         </section>
       </div>
       <div className="p-8 bg-slate-50 border-t border-slate-100 flex justify-end">
-        <button onClick={onClose} className="px-8 py-3 bg-[#1D2B83] text-white font-black rounded-2xl shadow-lg shadow-blue-900/10 hover:opacity-90 active:scale-95 transition-all">I Understand</button>
+        <button type="button" onClick={onClose} className="px-8 py-3 bg-[#1D2B83] text-white font-black rounded-2xl shadow-lg shadow-blue-900/10 hover:opacity-90 active:scale-95 transition-all">I Understand</button>
       </div>
     </motion.div>
   </div>
@@ -257,8 +258,7 @@ const SettingsPage = () => {
     }
 
     // 2. Fetch fresh profile from auth-service /users/me
-    const token = localStorage.getItem("token");
-    if (token) {
+    if (hasStoredSession()) {
       authFetch(`${API_URL}/users/me`)
         .then((res) => (res.ok ? res.json() : null))
         .then((freshUser) => {
@@ -305,7 +305,7 @@ const SettingsPage = () => {
         <ChevronRight className={`w-4 h-4 ${danger ? "text-red-300" : "text-slate-300 group-hover:text-slate-500"} transition-colors`} />
       </div>
     );
-    if (onClick) return <button onClick={onClick} className="w-full text-left">{content}</button>;
+    if (onClick) return <button type="button" onClick={onClick} className="w-full text-left">{content}</button>;
     return <Link href={href ?? "#"} className="block">{content}</Link>;
   };
 
@@ -366,7 +366,7 @@ const SettingsPage = () => {
                       <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
                       Account Active
                     </div>
-                    <button
+                    <button type="button"
                       onClick={() => setIsProfileModalOpen(true)}
                       className="px-4 py-1.5 bg-[#1D2B83] text-white hover:bg-blue-900 rounded-full text-[10px] font-black uppercase tracking-widest shadow-sm flex items-center gap-1.5 transition-all active:scale-95"
                     >
@@ -458,8 +458,7 @@ const SettingsPage = () => {
         currentPhone={user?.phone}
         onSuccess={() => {
           setIsPhoneChangeModalOpen(false);
-          const token = localStorage.getItem("token");
-          if (token) {
+          if (hasStoredSession()) {
             authFetch(`${API_URL}/users/me`)
               .then((res) => (res.ok ? res.json() : null))
               .then((freshUser) => {
@@ -475,7 +474,6 @@ const SettingsPage = () => {
         onClose={() => setIsDeleteModalOpen(false)}
         userType="CUSTOMER"
         userId={user?._id}
-        token={typeof window !== "undefined" ? localStorage.getItem("token") || undefined : undefined}
         onDeletionConfirmed={() => {
           clearAuthState();
           window.location.replace("/login");

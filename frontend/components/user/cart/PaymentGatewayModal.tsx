@@ -1,9 +1,10 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { Modal, Spin } from "antd";
 import { ShieldCheck, CheckCircle2, AlertCircle, QrCode, CreditCard, Building2, Wallet, XCircle, RefreshCw, ShoppingCart, Home } from "lucide-react";
 import { API_URL } from "@/config/api";
+import { authHeaders } from "@/utils/sessionToken";
 import { useRouter } from "next/navigation";
 
 declare global {
@@ -45,12 +46,21 @@ const PaymentGatewayModal: React.FC<PaymentGatewayModalProps> = ({
   const [isFailedState, setIsFailedState] = useState(false);
   const [selectedChannel, setSelectedChannel] = useState<"upi" | "card" | "netbanking" | "wallet">("upi");
 
+  // The payment service requires an idempotency key, so a retry of the same
+  // attempt reuses one key and resolves to one gateway order. The key is
+  // minted when the modal opens, not per request, otherwise a retry would look
+  // like a second purchase.
+  const idempotencyKeyRef = useRef<string>("");
+  useEffect(() => {
+    if (isOpen) {
+      idempotencyKeyRef.current = `pay_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+    }
+  }, [isOpen]);
+
   const handlePayment = async () => {
     setLoading(true);
     setError(null);
     setIsFailedState(false);
-
-    const token = typeof window !== "undefined" ? localStorage.getItem("token") : null;
 
     try {
       const sdkReady = await loadRazorpayScript();
@@ -64,8 +74,11 @@ const PaymentGatewayModal: React.FC<PaymentGatewayModalProps> = ({
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          ...(token ? { Authorization: `Bearer ${token}` } : {})
+          "X-Requested-With": "XMLHttpRequest",
+          "Idempotency-Key": idempotencyKeyRef.current,
+          ...authHeaders()
         },
+        credentials: "include",
         body: JSON.stringify({ amount }),
       });
 
@@ -99,8 +112,10 @@ const PaymentGatewayModal: React.FC<PaymentGatewayModalProps> = ({
               method: "POST",
               headers: {
                 "Content-Type": "application/json",
-                ...(token ? { Authorization: `Bearer ${token}` } : {})
+                "X-Requested-With": "XMLHttpRequest",
+                ...authHeaders()
               },
+              credentials: "include",
               body: JSON.stringify({
                 razorpay_order_id: response.razorpay_order_id,
                 razorpay_payment_id: response.razorpay_payment_id,
@@ -202,7 +217,7 @@ const PaymentGatewayModal: React.FC<PaymentGatewayModalProps> = ({
             </div>
 
             <div className="pt-2 space-y-2.5">
-              <button
+              <button type="button"
                 onClick={handlePayment}
                 className="w-full h-12 bg-[#1D2B83] text-white font-bold text-xs uppercase tracking-widest rounded-2xl flex items-center justify-center gap-2 hover:bg-blue-800 shadow-md shadow-blue-900/10 transition-all"
               >
@@ -211,7 +226,7 @@ const PaymentGatewayModal: React.FC<PaymentGatewayModalProps> = ({
               </button>
 
               <div className="grid grid-cols-2 gap-2.5">
-                <button
+                <button type="button"
                   onClick={handleCloseModal}
                   className="h-11 bg-slate-100 text-slate-700 font-bold text-[11px] uppercase tracking-wider rounded-xl flex items-center justify-center gap-1.5 hover:bg-slate-200 transition-all"
                 >
@@ -219,7 +234,7 @@ const PaymentGatewayModal: React.FC<PaymentGatewayModalProps> = ({
                   Return to Cart
                 </button>
 
-                <button
+                <button type="button"
                   onClick={() => {
                     handleCloseModal();
                     router.push("/");

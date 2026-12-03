@@ -3,6 +3,7 @@
 import React, { createContext, useContext, useState, useEffect, useCallback } from "react";
 import { API_URL } from "@/config/api";
 import { authFetch } from "@/utils/authFetch";
+import { hasStoredSession } from "@/utils/sessionToken";
 
 interface CartItem {
   subservice_id: {
@@ -44,8 +45,16 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [loading, setLoading] = useState(false);
 
   const fetchCart = useCallback(async () => {
-    const token = typeof window !== "undefined" ? localStorage.getItem("token") : null;
-    if (!token || token === "null" || token === "undefined") {
+    if (!hasStoredSession()) {
+      setCart(null);
+      return;
+    }
+
+    // The cart is a customer-portal resource. Admin sessions live in auth.admins
+    // (not auth.users), so the backend's auto-created booking.carts row violates
+    // its user_id NOT NULL/FK and returns a 500. Skip the call for admin roles.
+    const role = typeof window !== "undefined" ? (localStorage.getItem("userRole") || "").toLowerCase() : "";
+    if (role === "admin" || role === "super_admin") {
       setCart(null);
       return;
     }
@@ -89,8 +98,7 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
     selected_time_slot?: string,
     package_name?: string
   ): Promise<{ error?: string; message?: string } | void> => {
-    const token = typeof window !== "undefined" ? localStorage.getItem("token") : null;
-    if (!token || token === "null" || token === "undefined") {
+    if (!hasStoredSession()) {
       // ponytail: redirect instead of returning error nobody handles
       if (typeof window !== "undefined") window.location.replace("/login");
       return;
@@ -134,8 +142,7 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   // ── updateQuantity ───────────────────────────────────────────────────────────
   const updateQuantity = async (subserviceId: string, quantity: number) => {
-    const token = typeof window !== "undefined" ? localStorage.getItem("token") : null;
-    if (!token || token === "null" || token === "undefined") return;
+    if (!hasStoredSession()) return;
 
     try {
       const response = await authFetch(`${API_URL}/cart/update`, {
@@ -156,8 +163,7 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   // ── updateSlot ───────────────────────────────────────────────────────────────
   const updateSlot = async (subserviceId: string, selected_date: string, selected_time_slot: string) => {
-    const token = typeof window !== "undefined" ? localStorage.getItem("token") : null;
-    if (!token || token === "null" || token === "undefined") return;
+    if (!hasStoredSession()) return;
 
     try {
       const response = await authFetch(`${API_URL}/cart/slot`, {
@@ -178,8 +184,7 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   // ── updateCartScheduling ───────────────────────────────────────────────────
   const updateCartScheduling = async (preferred_date?: string, preferred_start_time?: string, scheduling_mode?: 'sequential' | 'custom') => {
-    const token = typeof window !== "undefined" ? localStorage.getItem("token") : null;
-    if (!token || token === "null" || token === "undefined") return;
+    if (!hasStoredSession()) return;
 
     try {
       const response = await authFetch(`${API_URL}/cart/scheduling`, {
@@ -200,8 +205,7 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   // ── removeFromCart ───────────────────────────────────────────────────────────
   const removeFromCart = async (subserviceId: string) => {
-    const token = typeof window !== "undefined" ? localStorage.getItem("token") : null;
-    if (!token || token === "null" || token === "undefined") return;
+    if (!hasStoredSession()) return;
 
     try {
       const response = await authFetch(`${API_URL}/cart/item/${subserviceId}`, {
@@ -218,8 +222,7 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   // ── clearCart ────────────────────────────────────────────────────────────────
   const clearCart = async () => {
-    const token = typeof window !== "undefined" ? localStorage.getItem("token") : null;
-    if (!token || token === "null" || token === "undefined") return;
+    if (!hasStoredSession()) return;
 
     try {
       const response = await authFetch(`${API_URL}/cart`, {

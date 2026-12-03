@@ -165,7 +165,7 @@ const AccessoryModal: React.FC<AccessoryModalProps> = ({
               </div>
             )}
 
-            <button onClick={onClose} className="p-2 hover:bg-gray-100 rounded-full transition-colors">
+            <button type="button" onClick={onClose} className="p-2 hover:bg-gray-100 rounded-full transition-colors">
               <X size={20} className="text-gray-400" />
             </button>
           </div>
@@ -341,7 +341,7 @@ const AccessoryItemCard: React.FC<CardProps> = ({ index, item, total, isEdit, on
       <label className="text-[10px] font-black text-gray-400 tracking-widest ml-1 flex items-center gap-1.5">
         <Tag size={11} className="text-blue-500" /> Title
       </label>
-      <input
+      <input aria-label="e.g. Copper Wire 5m"
         type="text"
         required
         placeholder="e.g. Copper Wire 5m"
@@ -357,7 +357,7 @@ const AccessoryItemCard: React.FC<CardProps> = ({ index, item, total, isEdit, on
         <label className="text-[10px] font-black text-gray-400 tracking-widest ml-1 flex items-center gap-1.5">
           <DollarSign size={11} className="text-blue-500" /> Price (₹)
         </label>
-        <input
+        <input aria-label="e.g. 500"
           type="number"
           required
           min="0"
@@ -387,7 +387,7 @@ const AccessoryItemCard: React.FC<CardProps> = ({ index, item, total, isEdit, on
       <label className="text-[10px] font-black text-gray-400 tracking-widest ml-1 flex items-center gap-1.5">
         <Palette size={11} className="text-blue-500" /> Image URL
       </label>
-      <input
+      <input aria-label="https://example.com/image.jpg"
         type="url"
         required
         placeholder="https://example.com/image.jpg"

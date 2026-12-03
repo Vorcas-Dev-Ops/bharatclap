@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { Search, Filter, Download, RefreshCcw, UserPlus, ChevronLeft, ChevronRight } from 'lucide-react';
 import Table from '../common/Table';
 import UserRow from './UserRow';
@@ -16,6 +16,21 @@ import { API_URL } from '@/config/api';
 import { authFetch } from '@/utils/authFetch';
 
 import { useDebounce } from '@/hooks/useDebounce';
+import { downloadCsv } from '@/lib/csv';
+
+// Compact page-number list: always show first/last, a window around current,
+// with ellipsis markers so large page counts don't flood the footer.
+function buildPageList(current: number, total: number): (number | 'ellipsis')[] {
+  if (total <= 7) return Array.from({ length: total }, (_, i) => i + 1);
+  const pages: (number | 'ellipsis')[] = [1];
+  const start = Math.max(2, current - 1);
+  const end = Math.min(total - 1, current + 1);
+  if (start > 2) pages.push('ellipsis');
+  for (let p = start; p <= end; p++) pages.push(p);
+  if (end < total - 1) pages.push('ellipsis');
+  pages.push(total);
+  return pages;
+}
 
 const UserTable: React.FC = () => {
   const [searchTerm, setSearchTerm] = useState('');
@@ -29,18 +44,24 @@ const UserTable: React.FC = () => {
   const [users, setUsers] = useState<User[]>([]);
   const [loading, setLoading] = useState(true);
 
-  // Pagination State
+  // Pagination State (server-driven)
   const [currentPage, setCurrentPage] = useState(1);
-  const rowsPerPage = 6;
+  const [totalRows, setTotalRows] = useState(0);
+  const [totalPages, setTotalPages] = useState(1);
+  const pageSize = 20;
 
   const fetchUsers = useCallback(async () => {
     try {
       setLoading(true);
-      const queryParams = new URLSearchParams({
-        limit: '50',
+      const params: Record<string, string> = {
+        page: String(currentPage),
+        limit: String(pageSize),
         role: 'customer',
-        search: debouncedSearch
-      }).toString();
+      };
+      if (debouncedSearch) params.search = debouncedSearch;
+      // Map the UI status filter ("Active" / "Blocked") to the stored lowercase value.
+      if (filterStatus !== 'All') params.status = filterStatus.toLowerCase();
+      const queryParams = new URLSearchParams(params).toString();
       const res = await authFetch(`${API_URL}/users?${queryParams}`);
       if (!res || !res.ok) {
         console.warn('[UserTable] Failed to fetch users, status:', res?.status);
@@ -49,51 +70,36 @@ const UserTable: React.FC = () => {
       }
       const data = await res.json();
       const rawUsers = Array.isArray(data) ? data : (data?.data || []);
-      const mappedUsers = rawUsers
-        .filter((u: any) => {
-          const roleStr = (u.role || '').toString().toLowerCase().trim();
-          return !roleStr || roleStr === 'customer' || roleStr === 'user';
-        })
-        .map((u: any) => ({
-          id: u._id,
-          name: u.name || 'Unnamed Customer',
-          email: u.email || 'N/A',
-          phone: u.phone || 'N/A',
-          status: (u.status || 'Active').toLowerCase() === 'active' ? 'Active' : 'Inactive',
-          joinedDate: u.createdAt ? new Date(u.createdAt).toISOString().split('T')[0] : new Date().toISOString().split('T')[0],
-          totalBookings: u.totalBookings || 0,
-          totalSpent: u.totalSpent ? `₹${u.totalSpent.toLocaleString()}` : '₹0',
-          avatar: u.profile_image || u.avatar || 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&q=80&w=150',
-          lastOrder: u.lastOrder ? new Date(u.lastOrder).toISOString().split('T')[0] : 'N/A'
-        }));
+      const mappedUsers = rawUsers.map((u: any) => ({
+        id: u._id,
+        name: u.name || 'Unnamed Customer',
+        email: u.email || 'N/A',
+        phone: u.phone || 'N/A',
+        status: (u.status || 'Active').toLowerCase() === 'active'
+          ? 'Active'
+          : (u.status || '').toLowerCase() === 'blocked' ? 'Blocked' : 'Inactive',
+        joinedDate: u.createdAt ? new Date(u.createdAt).toISOString().split('T')[0] : new Date().toISOString().split('T')[0],
+        totalBookings: u.totalBookings || 0,
+        totalSpent: u.totalSpent ? `₹${u.totalSpent.toLocaleString()}` : '₹0',
+        avatar: u.profile_image || u.avatar || 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&q=80&w=150',
+        lastOrder: u.lastOrder ? new Date(u.lastOrder).toISOString().split('T')[0] : 'N/A'
+      }));
       setUsers(mappedUsers);
+      const serverTotal = typeof data?.total === 'number' ? data.total : mappedUsers.length;
+      setTotalRows(serverTotal);
+      setTotalPages(data?.pages ?? Math.max(1, Math.ceil(serverTotal / pageSize)));
     } catch (error: any) {
       console.warn('[UserTable] Fetch notice:', error?.message || error);
     } finally {
       setLoading(false);
     }
-  }, [debouncedSearch]);
+  }, [debouncedSearch, filterStatus, currentPage]);
 
   useEffect(() => {
     fetchUsers();
   }, [fetchUsers]);
 
-  const filtered = useMemo(() => {
-    return users.filter(u => {
-      const term = debouncedSearch.toLowerCase().trim();
-      const matchSearch = !term || u.name.toLowerCase().includes(term) || u.email.toLowerCase().includes(term) || u.phone.includes(term);
-      const matchStatus = filterStatus === 'All' || u.status === filterStatus;
-      return matchSearch && matchStatus;
-    });
-  }, [users, debouncedSearch, filterStatus]);
-
-  // Calculate slices
-  const totalPages = Math.ceil(filtered.length / rowsPerPage);
-  const indexOfLastRow = currentPage * rowsPerPage;
-  const indexOfFirstRow = indexOfLastRow - rowsPerPage;
-  const currentUsers = filtered.slice(indexOfFirstRow, indexOfLastRow);
-
-  // Reset to page 1 on filter change
+  // Reset to page 1 whenever the search term or status filter changes.
   useEffect(() => {
     setCurrentPage(1);
   }, [searchTerm, filterStatus]);
@@ -162,35 +168,11 @@ const UserTable: React.FC = () => {
   };
 
   const handleExportCSV = () => {
-    const headers = ['Name', 'Email', 'Phone', 'Status', 'Joined Date'];
-
-    const escapeCsv = (str: string | boolean | undefined) =>
-      `"${String(str ?? '').replace(/"/g, '""')}"`;
-
-    // Prefix with = so Excel treats it as a string (prevents phone/date mangling)
-    const formatExcelStr = (val: string) =>
-      `="${String(val ?? '').replace(/"/g, '""')}"`;
-
-    const csvRows = filtered.map(user =>
-      [
-        escapeCsv(user.name),
-        escapeCsv(user.email),
-        formatExcelStr(user.phone ?? ''),
-        escapeCsv(user.status),
-        escapeCsv(user.joinedDate),
-      ].join(',')
+    downloadCsv(
+      `registered_users_${new Date().toISOString().split('T')[0]}.csv`,
+      ['Name', 'Email', 'Phone', 'Status', 'Joined Date'],
+      users.map((user) => [user.name, user.email, user.phone, user.status, user.joinedDate])
     );
-
-    const csvString = [headers.join(','), ...csvRows].join('\n');
-    const blob = new Blob([csvString], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.setAttribute('download', `registered_users_${new Date().toISOString().split('T')[0]}.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(url);
   };
 
   return (
@@ -218,7 +200,7 @@ const UserTable: React.FC = () => {
       <div className="bg-white/40 backdrop-blur-xl p-3 px-5 rounded-2xl border border-white/60 shadow-sm flex flex-col md:flex-row items-center justify-between gap-4">
         <div className="relative w-full max-w-sm group">
           <Search className="absolute left-4 top-1/2 -translate-y-1/2 text-gray-400 group-focus-within:text-blue-500 transition-colors" size={16} />
-          <input
+          <input aria-label="Search users"
             type="text"
             placeholder="Search users..."
             value={searchTerm}
@@ -241,7 +223,7 @@ const UserTable: React.FC = () => {
             </select>
           </div>
 
-          <button className="p-2.5 text-gray-400 hover:text-blue-600 hover:bg-blue-50 rounded-xl transition-all border border-transparent hover:border-blue-100" onClick={fetchUsers}>
+          <button type="button" className="p-2.5 text-gray-400 hover:text-blue-600 hover:bg-blue-50 rounded-xl transition-all border border-transparent hover:border-blue-100" onClick={fetchUsers}>
             <RefreshCcw size={16} />
           </button>
         </div>
@@ -264,8 +246,8 @@ const UserTable: React.FC = () => {
                     </div>
                   </td>
                 </tr>
-              ) : currentUsers.length > 0 ? (
-                currentUsers.map((user) => (
+              ) : users.length > 0 ? (
+                users.map((user) => (
                   <UserRow
                     key={user.id}
                     user={user}
@@ -297,13 +279,17 @@ const UserTable: React.FC = () => {
           </Table>
         </div>
 
-        {/* Professional Pagination Footer */}
-        <div className="p-5 border-t border-white/20 flex flex-col items-center gap-6 bg-white/10">
-          <div className="flex flex-col items-center gap-4 w-full">
+        {/* Pagination Footer */}
+        <div className="p-5 border-t border-white/20 flex flex-col md:flex-row items-center justify-between gap-4 bg-white/10">
+          <span className="text-[10px] font-black uppercase tracking-widest text-gray-500">
+            {totalRows === 0
+              ? 'No records'
+              : `Page ${currentPage} of ${totalPages} · ${totalRows.toLocaleString()} record${totalRows === 1 ? '' : 's'}`}
+          </span>
 
-            {/* Page Navigation */}
+          {totalPages > 1 && (
             <div className="flex items-center gap-2">
-              <button
+              <button type="button"
                 onClick={handlePrev}
                 disabled={currentPage === 1}
                 className="p-2 rounded-lg bg-white border border-gray-100 text-gray-400 hover:text-blue-600 hover:bg-blue-50 disabled:opacity-30 disabled:cursor-not-allowed transition-all shadow-sm"
@@ -312,30 +298,33 @@ const UserTable: React.FC = () => {
               </button>
 
               <div className="flex items-center gap-1.5">
-                {Array.from({ length: totalPages }, (_, i) => i + 1).map((page) => (
-                  <button
-                    key={page}
-                    onClick={() => setCurrentPage(page)}
-                    className={`min-w-[32px] h-8 px-2 rounded-lg text-[10px] font-black uppercase tracking-widest transition-all duration-300 shadow-sm border ${currentPage === page
-                      ? "bg-blue-600 text-white border-blue-600 shadow-blue-600/20"
-                      : "bg-white text-gray-500 border-gray-100 hover:border-blue-200 hover:bg-blue-50"
-                      }`}
-                  >
-                    {page}
-                  </button>
-                ))}
+                {buildPageList(currentPage, totalPages).map((page, idx) =>
+                  typeof page === 'number' ? (
+                    <button type="button"
+                      key={`page-${page}`}
+                      onClick={() => setCurrentPage(page)}
+                      className={`min-w-[32px] h-8 px-2 rounded-lg text-[10px] font-black uppercase tracking-widest transition-all duration-300 shadow-sm border ${currentPage === page
+                        ? "bg-blue-600 text-white border-blue-600 shadow-blue-600/20"
+                        : "bg-white text-gray-500 border-gray-100 hover:border-blue-200 hover:bg-blue-50"
+                        }`}
+                    >
+                      {page}
+                    </button>
+                  ) : (
+                    <span key={`ellipsis-${idx}`} className="min-w-[16px] h-8 px-1 text-[10px] font-black text-gray-400">…</span>
+                  )
+                )}
               </div>
 
-              <button
+              <button type="button"
                 onClick={handleNext}
-                disabled={currentPage === totalPages || totalPages === 0}
+                disabled={currentPage >= totalPages}
                 className="p-2 rounded-lg bg-white border border-gray-100 text-gray-400 hover:text-blue-600 hover:bg-blue-50 disabled:opacity-30 disabled:cursor-not-allowed transition-all shadow-sm"
               >
                 <ChevronRight size={16} />
               </button>
             </div>
-
-          </div>
+          )}
         </div>
       </div>
 

@@ -2,10 +2,11 @@
 
 import React, { useEffect, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
-import { Gift, Search, RefreshCw, Layers, ShieldCheck, Clock, Award, Filter, Edit3 } from 'lucide-react';
+import { Gift, Search, RefreshCw, Layers, ShieldCheck, Clock, Award, Filter, Edit3, PauseCircle, PlayCircle } from 'lucide-react';
 import { API_URL } from '@/config/api';
 import { authFetch } from '@/utils/authFetch';
 import SubscriptionManagementModal from './SubscriptionManagementModal';
+import DispatchPauseModal from './DispatchPauseModal';
 
 export default function SubscriptionsPage() {
   const searchParams = useSearchParams();
@@ -14,6 +15,8 @@ export default function SubscriptionsPage() {
   const [search, setSearch] = useState('');
   const [filterStatus, setFilterStatus] = useState(() => searchParams.get('filter') || 'all');
   const [selectedProvider, setSelectedProvider] = useState<any | null>(null);
+  // Per-partner dispatch pause (see DispatchPauseModal).
+  const [pauseModalProvider, setPauseModalProvider] = useState<any | null>(null);
 
   const fetchProviders = async () => {
     setLoading(true);
@@ -44,13 +47,28 @@ export default function SubscriptionsPage() {
 
     if (!matchesSearch) return false;
 
-    if (filterStatus === 'free_trial') return p.isFreeAccessEnabled;
-    if (filterStatus === 'grace_period') return p.subscriptionStatus === 'grace_period';
-    if (filterStatus === 'wallet_based') return !p.isFreeAccessEnabled && !p.subscriptionStatus?.includes('premium') && !p.subscriptionStatus?.includes('sponsored');
-    if (filterStatus === 'expiring') return p.subscriptionStatus === 'expiring';
-    if (filterStatus === 'premium') return p.subscriptionStatus === 'premium' || p.subscriptionStatus === 'premium_tier';
-    if (filterStatus === 'sponsored') return p.subscriptionStatus === 'sponsored';
-    if (filterStatus === 'expired') return p.subscriptionStatus === 'expired';
+    // The /providers list returns raw snake_case rows — camelCase keys here
+    // silently matched nothing and every tab looked empty.
+    const endsWithinWeek = (d?: string) => {
+      if (!d) return false;
+      const t = new Date(d).getTime();
+      const now = Date.now();
+      return t > now && t <= now + 7 * 86400000;
+    };
+    // Paid access tiers win over the billing model (see the backend cascade).
+    const hasPaidTier = (prov: any) => prov.access_mode === 'premium' || prov.access_mode === 'sponsored';
+
+    if (filterStatus === 'free_trial') return !hasPaidTier(p) && p.subscription_type === 'free_trial';
+    if (filterStatus === 'grace_period') return p.subscription_status === 'grace_period';
+    if (filterStatus === 'expiring') return (p.subscription_status === 'active' || p.subscription_status === 'expiring') && endsWithinWeek(p.subscription_end_date);
+    if (filterStatus === 'premium') return p.access_mode === 'premium';
+    if (filterStatus === 'sponsored') return p.access_mode === 'sponsored';
+    if (filterStatus === 'expired') return p.subscription_status === 'expired';
+    // Dispatch eligibility pause is a separate axis from the billing model.
+    if (filterStatus === 'paused') return Boolean(p.dispatch_paused);
+    // Same cascade as the dashboard's plan buckets (tier first, then model) so the
+    // tile numbers and the rows behind each filter always agree.
+    if (filterStatus === 'wallet_based') return !hasPaidTier(p) && p.subscription_type !== 'free_trial';
 
     return true;
   });
@@ -80,7 +98,7 @@ export default function SubscriptionsPage() {
             <Layers className="w-4 h-4 text-indigo-600" />
             Subscription Policies
           </a>
-          <button
+          <button type="button"
             onClick={fetchProviders}
             className="flex items-center gap-2 px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-xs rounded-xl transition shadow-sm"
           >
@@ -94,7 +112,7 @@ export default function SubscriptionsPage() {
       <div className="flex flex-col sm:flex-row items-center justify-between gap-4 bg-white p-4 rounded-3xl border border-slate-100 shadow-sm">
         <div className="relative w-full sm:w-80">
           <Search className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
-          <input
+          <input aria-label="Search provider name, phone, ID"
             type="text"
             placeholder="Search provider name, phone, ID..."
             value={search}
@@ -107,11 +125,15 @@ export default function SubscriptionsPage() {
           {[
             { id: 'all', label: 'All Providers' },
             { id: 'free_trial', label: 'Free Access' },
-            { id: 'grace_period', label: 'Grace Period' },
+            { id: 'premium', label: 'Premium' },
+            { id: 'sponsored', label: 'Sponsored' },
             { id: 'expiring', label: 'Expiring Soon' },
+            { id: 'grace_period', label: 'Grace Period' },
+            { id: 'expired', label: 'Expired' },
             { id: 'wallet_based', label: 'Standard Wallet' },
+            { id: 'paused', label: 'Dispatch Paused' },
           ].map(tab => (
-            <button
+            <button type="button"
               key={tab.id}
               onClick={() => setFilterStatus(tab.id)}
               className={`px-3.5 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap transition-all ${
@@ -141,7 +163,9 @@ export default function SubscriptionsPage() {
                   <th className="py-3.5 px-5">Subscription Mode</th>
                   <th className="py-3.5 px-5">Access Mode</th>
                   <th className="py-3.5 px-5">Status</th>
+                  <th className="py-3.5 px-5">Valid Till</th>
                   <th className="py-3.5 px-5">Wallet Credit</th>
+                  <th className="py-3.5 px-5">Dispatch</th>
                   <th className="py-3.5 px-5 text-right">Actions</th>
                 </tr>
               </thead>
@@ -158,40 +182,81 @@ export default function SubscriptionsPage() {
                       </td>
                       <td className="py-4 px-5">
                         <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold ${
-                          p.isFreeAccessEnabled
-                            ? 'bg-purple-50 text-purple-700 border border-purple-100'
+                          p.subscription_type === 'free_trial'
+                            ? 'bg-emerald-50 text-emerald-700 border border-emerald-100'
                             : 'bg-indigo-50 text-indigo-700 border border-indigo-100'
                         }`}>
-                          {p.isFreeAccessEnabled ? 'Free Access' : 'Standard Wallet'}
+                          {p.subscription_type === 'free_trial' ? 'Free Access' : 'Standard Wallet'}
                         </span>
                       </td>
                       <td className="py-4 px-5 capitalize font-bold text-slate-800">
-                        {p.accessMode || 'standard'}
+                        {p.access_mode || 'standard'}
                       </td>
                       <td className="py-4 px-5">
                         <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold ${
-                          p.subscriptionStatus === 'grace_period'
+                          p.subscription_status === 'grace_period'
                             ? 'bg-amber-50 text-amber-700 border border-amber-100'
-                            : p.subscriptionStatus === 'expiring'
+                            : p.subscription_status === 'expiring'
                             ? 'bg-orange-50 text-orange-700 border border-orange-100'
-                            : p.subscriptionStatus === 'active'
+                            : p.subscription_status === 'expired'
+                            ? 'bg-rose-50 text-rose-700 border border-rose-100'
+                            : p.subscription_status === 'active'
                             ? 'bg-emerald-50 text-emerald-700 border border-emerald-100'
                             : 'bg-slate-100 text-slate-600'
                         }`}>
-                          {p.subscriptionStatus || 'active'}
+                          {(p.subscription_status || 'active').replace(/_/g, ' ')}
                         </span>
                       </td>
+                      <td className="py-4 px-5 text-[11px] font-bold text-slate-600">
+                        {(() => {
+                          const raw = p.subscription_status === 'grace_period' ? p.grace_period_end : p.subscription_end_date;
+                          if (!raw) return <span className="text-slate-400">—</span>;
+                          const d = new Date(raw);
+                          const soon = d.getTime() - Date.now() <= 7 * 86400000;
+                          return <span className={soon ? 'text-amber-600' : ''} title={p.subscription_status === 'grace_period' ? 'Grace period ends' : 'Subscription ends'}>
+                            {isNaN(d.getTime()) ? '—' : d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}
+                          </span>;
+                        })()}
+                      </td>
                       <td className="py-4 px-5 font-black text-slate-900">
-                        ₹{p.walletBalance || 0}
+                        ₹{p.walletBalance ?? p.wallet_balance ?? 0}
+                      </td>
+                      <td className="py-4 px-5">
+                        <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold ${
+                          p.dispatch_paused
+                            ? 'bg-amber-50 text-amber-700 border border-amber-100'
+                            : 'bg-emerald-50 text-emerald-700 border border-emerald-100'
+                        }`}>
+                          {p.dispatch_paused ? 'Paused' : 'Active'}
+                        </span>
+                        {p.dispatch_paused && p.dispatch_paused_reason && (
+                          <p className="mt-1 text-[10px] font-medium text-slate-400 max-w-[170px] truncate" title={p.dispatch_paused_reason}>
+                            {p.dispatch_paused_reason}
+                          </p>
+                        )}
                       </td>
                       <td className="py-4 px-5 text-right">
-                        <button
-                          onClick={() => setSelectedProvider(p)}
-                          className="px-3.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-xs rounded-xl transition inline-flex items-center gap-1.5"
-                        >
-                          <Edit3 className="w-3.5 h-3.5 text-indigo-600" />
-                          Manage Access
-                        </button>
+                        <div className="flex items-center justify-end gap-2">
+                          <button type="button"
+                            onClick={() => setPauseModalProvider(p)}
+                            className={`px-3.5 py-1.5 font-bold text-xs rounded-xl transition inline-flex items-center gap-1.5 ${
+                              p.dispatch_paused
+                                ? 'bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-100'
+                                : 'bg-amber-50 hover:bg-amber-100 text-amber-700 border border-amber-100'
+                            }`}
+                            title={p.dispatch_paused ? 'Resume dispatch for this partner' : 'Pause dispatch for this partner'}
+                          >
+                            {p.dispatch_paused ? <PlayCircle className="w-3.5 h-3.5" /> : <PauseCircle className="w-3.5 h-3.5" />}
+                            {p.dispatch_paused ? 'Resume' : 'Pause'}
+                          </button>
+                          <button type="button"
+                            onClick={() => setSelectedProvider(p)}
+                            className="px-3.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-xs rounded-xl transition inline-flex items-center gap-1.5"
+                          >
+                            <Edit3 className="w-3.5 h-3.5 text-indigo-600" />
+                            Manage Access
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   );
@@ -211,6 +276,16 @@ export default function SubscriptionsPage() {
             setSelectedProvider(null);
             fetchProviders();
           }}
+          onRefresh={fetchProviders}
+        />
+      )}
+
+      {pauseModalProvider && (
+        <DispatchPauseModal
+          isOpen={Boolean(pauseModalProvider)}
+          provider={pauseModalProvider}
+          onClose={() => setPauseModalProvider(null)}
+          onSuccess={fetchProviders}
         />
       )}
     </div>

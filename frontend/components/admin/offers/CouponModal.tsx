@@ -31,8 +31,9 @@ import {
   App
 } from 'antd';
 import dayjs from 'dayjs';
-import axios from 'axios';
-import { API_URL } from '@/config/api';
+
+import { API_URL, apiClient } from '@/config/api';
+import { authHeaders } from "@/utils/sessionToken";
 
 const { Option } = Select;
 const { TextArea } = Input;
@@ -90,12 +91,12 @@ const CouponModal: React.FC<CouponModalProps> = ({ isOpen, onClose, onSuccess, e
   }, [isOpen, editingCoupon, form]);
 
   const fetchFormOptions = async () => {
-    const token = localStorage.getItem('token');
+
     try {
       const [cats, servs, membs] = await Promise.all([
-        axios.get(`${API_URL}/categories`, { headers: { Authorization: `Bearer ${token}` } }),
-        axios.get(`${API_URL}/services`, { headers: { Authorization: `Bearer ${token}` } }),
-        axios.get(`${API_URL}/memberships`, { headers: { Authorization: `Bearer ${token}` } })
+        apiClient.get(`${API_URL}/categories`, { headers: { ...authHeaders() } }),
+        apiClient.get(`${API_URL}/services`, { headers: { ...authHeaders() } }),
+        apiClient.get(`${API_URL}/memberships`, { headers: { ...authHeaders() } })
       ]);
       setCategories(cats.data);
       setServices(servs.data);
@@ -107,7 +108,7 @@ const CouponModal: React.FC<CouponModalProps> = ({ isOpen, onClose, onSuccess, e
 
   const onFinish = async (values: any) => {
     setLoading(true);
-    const token = localStorage.getItem('token');
+
     try {
       // Validate dates manually if they somehow bypassed form validation
       const startDate = values.startDate;
@@ -132,13 +133,13 @@ const CouponModal: React.FC<CouponModalProps> = ({ isOpen, onClose, onSuccess, e
       };
 
       if (editingCoupon && editingCoupon._id) {
-        await axios.put(`${API_URL}/admin/coupons/${editingCoupon._id}`, payload, {
-          headers: { Authorization: `Bearer ${token}` }
+        await apiClient.put(`${API_URL}/admin/coupons/${editingCoupon._id}`, payload, {
+          headers: { ...authHeaders() }
         });
         messageApi.success('Coupon updated successfully');
       } else {
-        await axios.post(`${API_URL}/admin/coupons`, payload, {
-          headers: { Authorization: `Bearer ${token}` }
+        await apiClient.post(`${API_URL}/admin/coupons`, payload, {
+          headers: { ...authHeaders() }
         });
         messageApi.success('Coupon created successfully');
       }

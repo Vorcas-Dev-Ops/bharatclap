@@ -1,6 +1,8 @@
 "use client";
 
 import React, { useState, useEffect } from 'react';
+import { authFetch } from '@/utils/authFetch';
+import { API_URL } from '@/config/api';
 import {
   User, ShieldCheck, MapPin, ShoppingBag, DollarSign, Gift, Star, ShieldAlert,
   Bell, Activity, Lock, RefreshCw, Key, CreditCard, Award, Phone, Mail, Calendar
@@ -11,6 +13,8 @@ export interface Customer360Props {
 }
 
 export default function Customer360Profile({ userId }: Customer360Props) {
+  const fmtDate = (v?: string | null) => (v && !Number.isNaN(new Date(v).getTime()) ? new Date(v).toLocaleDateString() : '—');
+  const fmtDateTime = (v?: string | null) => (v && !Number.isNaN(new Date(v).getTime()) ? new Date(v).toLocaleString() : '—');
   const [activeTab, setActiveTab] = useState<
     | 'overview'
     | 'bookings'
@@ -35,7 +39,7 @@ export default function Customer360Profile({ userId }: Customer360Props) {
     setLoading(true);
     setError(null);
     try {
-      const res = await fetch(`/api/v1/admin/customers/${userId}/360`);
+      const res = await authFetch(`${API_URL}/v1/admin/customers/${userId}/360`);
       if (!res.ok) throw new Error(`HTTP Error ${res.status}`);
       const data = await res.json();
       if (data.success && data.data) {
@@ -48,17 +52,17 @@ export default function Customer360Profile({ userId }: Customer360Props) {
           email: d.email,
           status: d.status,
           createdAt: d.createdAt,
-          lastLoginAt: new Date().toISOString(),
+          lastLoginAt: d.lastLoginAt || d.last_login_at || null,
           totalOrders: d.stats?.totalBookings || 0,
           completedOrders: d.stats?.completedBookings || 0,
           cancelledOrders: d.stats?.cancelledBookings || 0,
           refundsCount: d.refunds?.length || 0,
           walletBalance: d.stats?.walletBalance || 0,
-          membership: {
-            planName: d.membership?.tier || 'Standard Member',
-            discountPercentage: 10,
-            expiresAt: d.membership?.expiresAt || '2026-12-31',
-          },
+          membership: d.membership ? {
+            planName: d.membership.tier || 'Standard',
+            discountPercentage: d.membership.discountPercentage ?? null,
+            expiresAt: d.membership.expiresAt || null,
+          } : null,
           savedAddresses: d.addresses?.map((a: any) => ({
             tag: a.is_default ? 'Home' : 'Other',
             address: `${a.address_line1 || ''}, ${a.city || ''}, ${a.state || ''}`,
@@ -68,18 +72,18 @@ export default function Customer360Profile({ userId }: Customer360Props) {
           recentBookings: d.bookings?.map((b: any) => ({
             id: b.booking_id || b._id,
             service: b.service_title || 'Service Booking',
-            date: b.scheduled_at?.split('T')[0] || '2026-08-07',
+            date: b.scheduled_at?.split('T')[0] || '—',
             amount: b.service_price || b.total_amount || 0,
             status: b.status,
-            otp: b.startOtp || '****'
+            otp: b.startOtp || '—'
           })) || [],
           payments: d.payments?.map((p: any) => ({
             id: p.transaction_id || p._id,
-            bookingId: p.booking_id || 'N/A',
+            bookingId: p.booking_id || '—',
             amount: p.amount || 0,
-            method: p.payment_method || 'Razorpay',
-            status: p.status || 'Paid',
-            date: p.createdAt?.split('T')[0] || '2026-08-07'
+            method: p.payment_method || '—',
+            status: p.status || '—',
+            date: p.createdAt?.split('T')[0] || '—'
           })) || []
         });
       } else {
@@ -145,17 +149,19 @@ export default function Customer360Profile({ userId }: Customer360Props) {
                 <span className="px-2.5 py-1 rounded-full bg-slate-100 text-slate-700 text-xs font-bold font-mono">
                   {customer.user_code}
                 </span>
-                <span className="px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-xs font-bold flex items-center gap-1">
-                  <ShieldCheck size={14} /> ACTIVE CUSTOMER
+                <span className={`px-2.5 py-1 rounded-full border text-xs font-bold flex items-center gap-1 ${customer.status === 'active' || customer.status === 'ACTIVE' ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-slate-100 text-slate-600 border-slate-200'}`}>
+                  <ShieldCheck size={14} /> {String(customer.status || 'UNKNOWN').toUpperCase()}
                 </span>
-                <span className="px-2.5 py-1 rounded-full bg-amber-100 text-amber-900 text-xs font-bold">
-                  {customer.membership.planName}
-                </span>
+                {customer.membership && (
+                  <span className="px-2.5 py-1 rounded-full bg-amber-100 text-amber-900 text-xs font-bold">
+                    {customer.membership.planName}
+                  </span>
+                )}
               </div>
               <p className="text-xs text-slate-500 mt-1 flex items-center gap-4 flex-wrap">
                 <span className="flex items-center gap-1"><Phone size={12} /> {customer.phone}</span>
                 <span className="flex items-center gap-1"><Mail size={12} /> {customer.email}</span>
-                <span className="flex items-center gap-1"><Calendar size={12} /> Joined: {new Date(customer.createdAt).toLocaleDateString()}</span>
+                <span className="flex items-center gap-1"><Calendar size={12} /> Joined: {fmtDate(customer.createdAt)}</span>
               </p>
             </div>
           </div>
@@ -169,36 +175,38 @@ export default function Customer360Profile({ userId }: Customer360Props) {
               <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Wallet</p>
               <p className="text-base font-black text-emerald-600">₹{customer.walletBalance}</p>
             </div>
-            <div className="text-center px-3">
-              <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Discount</p>
-              <p className="text-base font-black text-purple-600">{customer.membership.discountPercentage}% OFF</p>
-            </div>
+            {customer.membership?.discountPercentage != null && (
+              <div className="text-center px-3">
+                <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Discount</p>
+                <p className="text-base font-black text-purple-600">{customer.membership.discountPercentage}% OFF</p>
+              </div>
+            )}
           </div>
         </div>
 
         {actionToast && (
           <div className="p-3 bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-semibold rounded-xl flex items-center justify-between">
             <span>{actionToast}</span>
-            <button onClick={() => setActionToast(null)} className="font-bold text-emerald-700">✕</button>
+            <button type="button" onClick={() => setActionToast(null)} className="font-bold text-emerald-700">✕</button>
           </div>
         )}
 
         {/* Quick Admin Actions */}
         <div className="pt-4 border-t border-slate-100 flex items-center gap-2 flex-wrap text-xs">
           <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mr-2">Admin Actions:</span>
-          <button onClick={() => triggerAction('Block/Unblock Customer')} className="px-3 py-1.5 bg-rose-600 hover:bg-rose-700 text-white font-bold rounded-xl shadow-xs transition flex items-center gap-1.5">
+          <button type="button" onClick={() => triggerAction('Block/Unblock Customer')} className="px-3 py-1.5 bg-rose-600 hover:bg-rose-700 text-white font-bold rounded-xl shadow-xs transition flex items-center gap-1.5">
             <Lock size={13} /> Block Customer
           </button>
-          <button onClick={() => triggerAction('Reset Password')} className="px-3 py-1.5 bg-slate-700 hover:bg-slate-800 text-white font-bold rounded-xl shadow-xs transition flex items-center gap-1.5">
+          <button type="button" onClick={() => triggerAction('Reset Password')} className="px-3 py-1.5 bg-slate-700 hover:bg-slate-800 text-white font-bold rounded-xl shadow-xs transition flex items-center gap-1.5">
             <Key size={13} /> Reset Password
           </button>
-          <button onClick={() => triggerAction('Credit Wallet')} className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl shadow-xs transition flex items-center gap-1.5">
+          <button type="button" onClick={() => triggerAction('Credit Wallet')} className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl shadow-xs transition flex items-center gap-1.5">
             <DollarSign size={13} /> Credit Wallet
           </button>
-          <button onClick={() => triggerAction('Send Notification')} className="px-3 py-1.5 bg-sky-500 hover:bg-sky-600 text-white font-bold rounded-xl shadow-xs transition flex items-center gap-1.5">
+          <button type="button" onClick={() => triggerAction('Send Notification')} className="px-3 py-1.5 bg-sky-500 hover:bg-sky-600 text-white font-bold rounded-xl shadow-xs transition flex items-center gap-1.5">
             <Bell size={13} /> Send Notification
           </button>
-          <button onClick={() => triggerAction('Impersonate Customer Session')} className="px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-white font-bold rounded-xl shadow-xs transition flex items-center gap-1.5">
+          <button type="button" onClick={() => triggerAction('Impersonate Customer Session')} className="px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-white font-bold rounded-xl shadow-xs transition flex items-center gap-1.5">
             <User size={13} /> Impersonate
           </button>
         </div>
@@ -222,7 +230,7 @@ export default function Customer360Profile({ userId }: Customer360Props) {
             const Icon = tab.icon;
             const isActive = activeTab === tab.id;
             return (
-              <button
+              <button type="button"
                 key={tab.id}
                 onClick={() => setActiveTab(tab.id as any)}
                 className={`px-3.5 py-2 rounded-xl transition flex items-center gap-1.5 ${
@@ -248,15 +256,17 @@ export default function Customer360Profile({ userId }: Customer360Props) {
               <div className="flex justify-between py-1.5 border-b border-slate-100"><span className="text-slate-400">Name</span><span className="font-bold text-slate-900">{customer.name}</span></div>
               <div className="flex justify-between py-1.5 border-b border-slate-100"><span className="text-slate-400">Phone</span><span className="font-bold text-slate-900">{customer.phone}</span></div>
               <div className="flex justify-between py-1.5 border-b border-slate-100"><span className="text-slate-400">Email</span><span className="font-bold text-slate-900">{customer.email}</span></div>
-              <div className="flex justify-between py-1.5 border-b border-slate-100"><span className="text-slate-400">Joined</span><span className="font-bold text-slate-900">{new Date(customer.createdAt).toLocaleDateString()}</span></div>
-              <div className="flex justify-between py-1.5"><span className="text-slate-400">Last Login</span><span className="font-bold text-slate-900">{new Date(customer.lastLoginAt).toLocaleString()}</span></div>
+              <div className="flex justify-between py-1.5 border-b border-slate-100"><span className="text-slate-400">Joined</span><span className="font-bold text-slate-900">{fmtDate(customer.createdAt)}</span></div>
+              <div className="flex justify-between py-1.5"><span className="text-slate-400">Last Login</span><span className="font-bold text-slate-900">{fmtDateTime(customer.lastLoginAt)}</span></div>
             </div>
           </div>
 
           <div className="bg-white p-6 rounded-3xl border border-slate-200 shadow-sm space-y-4">
             <h3 className="text-sm font-bold text-slate-900 uppercase tracking-wider">Saved Addresses</h3>
             <div className="space-y-3">
-              {customer.savedAddresses.map((addr: any, idx: number) => (
+              {customer.savedAddresses.length === 0 ? (
+                <p className="text-xs text-slate-400 font-medium py-6 text-center">No saved addresses on this account</p>
+              ) : customer.savedAddresses.map((addr: any, idx: number) => (
                 <div key={idx} className="p-3 bg-slate-50 border border-slate-200 rounded-2xl text-xs space-y-1">
                   <div className="flex items-center justify-between font-bold text-slate-900">
                     <span className="flex items-center gap-1.5"><MapPin size={14} className="text-purple-600" /> {addr.tag}</span>
@@ -273,6 +283,9 @@ export default function Customer360Profile({ userId }: Customer360Props) {
       {activeTab === 'bookings' && (
         <div className="bg-white rounded-3xl border border-slate-200 shadow-sm p-6 space-y-4">
           <h3 className="text-sm font-bold text-slate-900 uppercase tracking-wider">Customer Booking History</h3>
+          {customer.recentBookings.length === 0 ? (
+            <p className="text-xs text-slate-400 font-medium py-10 text-center">No bookings found for this customer</p>
+          ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
               <thead className="bg-slate-50 text-slate-500 uppercase text-[10px]">
@@ -293,25 +306,26 @@ export default function Customer360Profile({ userId }: Customer360Props) {
                     <td className="p-3 text-slate-500">{b.date}</td>
                     <td className="p-3 font-bold">₹{b.amount}</td>
                     <td className="p-3 font-mono text-amber-600 font-bold">{b.otp}</td>
-                    <td className="p-3"><span className="px-2 py-0.5 bg-emerald-100 text-emerald-800 font-bold rounded-full text-[10px]">{b.status.toUpperCase()}</span></td>
+                    <td className="p-3"><span className={`px-2 py-0.5 font-bold rounded-full text-[10px] ${String(b.status).toLowerCase() === 'completed' ? 'bg-emerald-100 text-emerald-800' : String(b.status).toLowerCase().includes('cancel') ? 'bg-rose-100 text-rose-800' : 'bg-amber-100 text-amber-800'}`}>{String(b.status || 'UNKNOWN').toUpperCase()}</span></td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
+          )}
         </div>
       )}
 
       {!['overview', 'bookings'].includes(activeTab) && (
         <div className="bg-white rounded-3xl border border-slate-200 shadow-sm p-12 text-center space-y-3">
-          <div className="w-12 h-12 rounded-full bg-purple-50 text-purple-600 flex items-center justify-center mx-auto text-xl font-bold">
-            👤
+          <div className="w-12 h-12 rounded-full bg-slate-100 text-slate-500 flex items-center justify-center mx-auto">
+            <Activity size={20} />
           </div>
           <h3 className="text-sm font-bold text-slate-900 uppercase tracking-wider">
-            {activeTab.toUpperCase()} Data View
+            {activeTab.charAt(0).toUpperCase() + activeTab.slice(1)}
           </h3>
           <p className="text-xs text-slate-500 max-w-sm mx-auto">
-            Viewing customer {activeTab} data connected to audit ledger.
+            No dedicated {activeTab} view is available yet. This section is tracked in the central audit ledger.
           </p>
         </div>
       )}

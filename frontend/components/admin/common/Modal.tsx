@@ -76,7 +76,7 @@ const Modal: React.FC<ModalProps> = ({
               {/* Header */}
               <div className="flex items-center justify-between px-6 py-4 border-b border-gray-100">
                 <h3 className="text-xl font-bold text-gray-800 tracking-tight">{title}</h3>
-                <button 
+                <button type="button" 
                   onClick={onClose}
                   className="p-2 text-gray-400 hover:bg-gray-100 rounded-full transition-colors focus:outline-none"
                 >

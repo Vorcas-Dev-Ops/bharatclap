@@ -292,7 +292,7 @@ export default function KitCollectionTab() {
       {/* ── Sub Navigation Tabs ──────────────────────────────────────────── */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white p-3 rounded-2xl border border-slate-200/80 shadow-xs">
         <div className="flex items-center gap-1.5 overflow-x-auto pb-1 sm:pb-0 custom-scrollbar">
-          <button
+          <button type="button"
             onClick={() => setSubTab('pending')}
             className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
               subTab === 'pending'
@@ -309,7 +309,7 @@ export default function KitCollectionTab() {
             </span>
           </button>
 
-          <button
+          <button type="button"
             onClick={() => setSubTab('history')}
             className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
               subTab === 'history'
@@ -326,7 +326,7 @@ export default function KitCollectionTab() {
             </span>
           </button>
 
-          <button
+          <button type="button"
             onClick={() => setSubTab('settings')}
             className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
               subTab === 'settings'
@@ -341,7 +341,7 @@ export default function KitCollectionTab() {
 
         {/* Quick Refresh */}
         <div className="flex items-center gap-2">
-          <button
+          <button type="button"
             onClick={() => {
               if (subTab === 'pending') fetchPending();
               else if (subTab === 'history') fetchHistory();
@@ -374,7 +374,7 @@ export default function KitCollectionTab() {
               <form onSubmit={handleQuickScanSearch} className="flex items-center gap-2 max-w-md w-full">
                 <div className="relative flex-1">
                   <Search size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
-                  <input
+                  <input aria-label="Enter Collection ID or Phone"
                     type="text"
                     value={scanQuery}
                     onChange={(e) => setScanQuery(e.target.value)}
@@ -400,7 +400,7 @@ export default function KitCollectionTab() {
             </div>
             <div className="relative w-full sm:w-72">
               <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-              <input
+              <input aria-label="Filter by name, phone, or ID"
                 type="text"
                 value={searchPending}
                 onChange={(e) => setSearchPending(e.target.value)}
@@ -472,7 +472,7 @@ export default function KitCollectionTab() {
                         <td className="py-3.5 px-4">
                           <div className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-amber-50 border border-amber-200 rounded-lg text-amber-800 font-mono font-bold text-xs">
                             <span>{item.collection_id}</span>
-                            <button
+                            <button type="button"
                               onClick={() => copyToClipboard(item.collection_id, item.collection_id)}
                               className="text-amber-500 hover:text-amber-700 cursor-pointer"
                               title="Copy Collection ID"
@@ -493,7 +493,7 @@ export default function KitCollectionTab() {
                           </span>
                         </td>
                         <td className="py-3.5 px-4 text-right">
-                          <button
+                          <button type="button"
                             onClick={() => openVerificationModal(item)}
                             className="px-3.5 py-1.5 bg-blue-600 hover:bg-blue-700 text-white font-black text-xs rounded-xl shadow-xs transition-all cursor-pointer"
                           >
@@ -523,7 +523,7 @@ export default function KitCollectionTab() {
             </div>
             <div className="relative w-full sm:w-72">
               <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-              <input
+              <input aria-label="Filter by name, ID, or confirmed by"
                 type="text"
                 value={searchHistory}
                 onChange={(e) => setSearchHistory(e.target.value)}
@@ -649,7 +649,7 @@ export default function KitCollectionTab() {
                   <label className="block text-xs font-bold text-slate-700 mb-1.5">
                     Location Name <span className="text-rose-500">*</span>
                   </label>
-                  <input
+                  <input aria-label="e.g. BharatClap Bengaluru Central Hub"
                     type="text"
                     required
                     value={settings.location_name}
@@ -664,7 +664,7 @@ export default function KitCollectionTab() {
                   <label className="block text-xs font-bold text-slate-700 mb-1.5">
                     Operating Hours
                   </label>
-                  <input
+                  <input aria-label="e.g. Mon - Sat: 10:00 AM - 6:00 PM"
                     type="text"
                     value={settings.operating_hours || ''}
                     onChange={(e) => setSettings({ ...settings, operating_hours: e.target.value })}
@@ -695,7 +695,7 @@ export default function KitCollectionTab() {
                   <label className="block text-xs font-bold text-slate-700 mb-1.5">
                     Contact Person <span className="text-rose-500">*</span>
                   </label>
-                  <input
+                  <input aria-label="e.g. Operations Desk / Kit Distribution Team"
                     type="text"
                     required
                     value={settings.contact_person}
@@ -710,7 +710,7 @@ export default function KitCollectionTab() {
                   <label className="block text-xs font-bold text-slate-700 mb-1.5">
                     Contact Number <span className="text-rose-500">*</span>
                   </label>
-                  <input
+                  <input aria-label="e.g. +91 98765 43210"
                     type="text"
                     required
                     value={settings.contact_number}
@@ -770,7 +770,7 @@ export default function KitCollectionTab() {
                     Verify Provider & Confirm Kit Collection
                   </h3>
                 </div>
-                <button
+                <button type="button"
                   onClick={() => setSelectedForVerification(null)}
                   className="text-slate-400 hover:text-slate-600 p-1.5 rounded-xl hover:bg-slate-100 transition-colors"
                 >

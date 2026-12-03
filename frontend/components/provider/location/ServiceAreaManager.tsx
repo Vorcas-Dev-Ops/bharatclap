@@ -144,16 +144,11 @@ export default function ServiceAreaManager() {
       const allLocs = Array.isArray(res.data) ? res.data : (res.data?.data || []);
       setMasterLocations(allLocs);
     } catch (err) {
+      // Leave the picker empty rather than inventing loc_* ids: a relocation
+      // request built on a fabricated location id would be rejected by the
+      // backend (or worse, land on the wrong area).
       console.warn("Failed to load master locations", err);
-      // Fallback master list if backend is offline
-      setMasterLocations([
-        { _id: 'loc_shivajinagar', name: 'Shivajinagar', city: registeredArea.city },
-        { _id: 'loc_indiranagar', name: 'Indiranagar', city: registeredArea.city },
-        { _id: 'loc_koramangala', name: 'Koramangala', city: registeredArea.city },
-        { _id: 'loc_whitefield', name: 'Whitefield', city: registeredArea.city },
-        { _id: 'loc_hsr', name: 'HSR Layout', city: registeredArea.city },
-        { _id: 'loc_yelahanka', name: 'Yelahanka', city: registeredArea.city }
-      ]);
+      setMasterLocations([]);
     } finally {
       setFetchingMaster(false);
     }
@@ -213,7 +208,7 @@ export default function ServiceAreaManager() {
           </div>
         </div>
 
-        <button
+        <button type="button"
           onClick={fetchLocationData}
           disabled={loading}
           className="inline-flex items-center justify-center gap-2 px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-extrabold text-xs rounded-xl transition-all self-start sm:self-auto"
@@ -383,7 +378,7 @@ export default function ServiceAreaManager() {
             </p>
           </div>
 
-          <button
+          <button type="button"
             onClick={handleOpenRelocateModal}
             disabled={isPendingRequest}
             className="px-6 py-3.5 bg-blue-600 hover:bg-blue-500 text-white rounded-2xl font-black text-xs uppercase tracking-widest transition-all shadow-lg shadow-blue-600/30 hover:scale-[1.02] active:scale-[0.98] disabled:opacity-50 disabled:hover:scale-100 shrink-0 flex items-center justify-center gap-2"

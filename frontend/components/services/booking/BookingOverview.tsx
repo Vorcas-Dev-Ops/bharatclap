@@ -14,9 +14,11 @@ import { CartFloatingBar } from "@/components/services/booking/CartFloatingBar";
 import { LoginModal } from "@/components/services/booking/LoginModal";
 import TimeSlotModal from "@/components/services/booking/TimeSlotModal";
 import { useCart } from "@/context/CartContext";
-import { API_URL, BACKEND_URL } from "@/config/api";
+import { API_URL } from "@/config/api";
+import { catalogImageUrl } from "@/utils/catalogImage";
 import { motion, AnimatePresence } from "framer-motion";
 import { AlertTriangle } from "lucide-react";
+import { hasStoredSession } from "@/utils/sessionToken";
 
 
 interface ServiceData {
@@ -160,8 +162,8 @@ export const BookingOverview: React.FC<BookingOverviewProps> = ({
 
 
   const handleUpdateQuantity = async (id: string, delta: number) => {
-    const token = typeof window !== "undefined" ? localStorage.getItem("token") : null;
-    if (!token || token === "null" || token === "undefined") {
+
+    if (!hasStoredSession()) {
       setShowLoginModal(true);
       return;
     }
@@ -209,15 +211,9 @@ export const BookingOverview: React.FC<BookingOverviewProps> = ({
 
 
   // Helper to format image URLs
-  const formatImageUrl = (url: string) => {
-    if (!url)
-      return "https://images.unsplash.com/photo-1621905251189-08b45d6a269e?q=80&w=1469&auto=format&fit=crop";
-    if (url.startsWith("http")) return url;
-    const baseUrl = BACKEND_URL;
-    if (url.startsWith("uploads/")) return `${baseUrl}/${url}`;
-    if (url.startsWith("/uploads/")) return `${baseUrl}${url}`;
-    return url;
-  };
+  const formatImageUrl = (url: string) =>
+    catalogImageUrl(url) ||
+    "https://images.unsplash.com/photo-1621905251189-08b45d6a269e?q=80&w=1469&auto=format&fit=crop";
 
   const filteredSubServices = subServices.filter((s) =>
     s.title?.toLowerCase().includes(searchQuery.toLowerCase())
@@ -256,7 +252,7 @@ export const BookingOverview: React.FC<BookingOverviewProps> = ({
                 <p className="text-xs text-slate-500">{error}</p>
               </div>
             </div>
-            <button
+            <button type="button"
               onClick={() => {
                 setError(null);
                 setServicesLoading(true);
@@ -367,7 +363,7 @@ export const BookingOverview: React.FC<BookingOverviewProps> = ({
                         { time: '02:00 PM', label: '02:00 PM' },
                         { time: '05:00 PM', label: '05:00 PM' }
                       ].map((slot) => (
-                        <button
+                        <button type="button"
                           key={slot.time}
                           onClick={async () => {
                             const subId = slotModal?.subserviceId || filteredSubServices[0]?.id;
@@ -385,7 +381,7 @@ export const BookingOverview: React.FC<BookingOverviewProps> = ({
                     </div>
                   </div>
 
-                  <button
+                  <button type="button"
                     onClick={() => setNoProviderModal(null)}
                     className="mt-5 w-full h-11 bg-[#1D2B83] hover:bg-[#162268] text-white font-black text-sm rounded-2xl transition-colors"
                   >

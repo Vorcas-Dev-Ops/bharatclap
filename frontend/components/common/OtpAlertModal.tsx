@@ -137,7 +137,7 @@ export default function OtpAlertModal() {
           {/* Decorative gradient header */}
           <div className={`bg-gradient-to-br ${bgGradient} px-6 pt-8 pb-6 text-center`}>
             {/* Close button */}
-            <button
+            <button type="button"
               onClick={handleClose}
               className="absolute top-4 right-4 p-1.5 rounded-full bg-white/70 hover:bg-white text-slate-400 hover:text-slate-600 transition-all shadow-sm"
               aria-label="Close"
@@ -187,7 +187,7 @@ export default function OtpAlertModal() {
             </div>
 
             {/* Copy button */}
-            <button
+            <button type="button"
               onClick={handleCopy}
               className={`w-full flex items-center justify-center gap-2 py-3 rounded-2xl text-white text-sm font-bold transition-all shadow-lg mb-4 ${btnBg}`}
             >

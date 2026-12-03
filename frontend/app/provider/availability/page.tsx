@@ -26,7 +26,7 @@ export default function ProviderAvailabilityPage() {
               { id: 'break', label: 'On Break', color: 'bg-amber-600 text-white' },
               { id: 'vacation', label: 'Vacation Mode', color: 'bg-purple-600 text-white' }
             ].map(item => (
-              <button
+              <button type="button"
                 key={item.id}
                 onClick={() => setStatus(item.id as any)}
                 className={`p-3 rounded-xl text-xs font-bold transition-all border shadow-sm ${

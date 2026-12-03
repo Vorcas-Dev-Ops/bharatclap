@@ -1,19 +1,32 @@
 "use client";
 
 import React, { useState, useEffect } from 'react';
-import { Search, Filter, Eye, Download, RefreshCw, Calendar, ArrowRight, User, Briefcase, ChevronLeft, ChevronRight, AlertCircle } from 'lucide-react';
+import { Search, Filter, Eye, Download, RefreshCw, Calendar, ArrowRight, User, Briefcase, ChevronLeft, ChevronRight, AlertCircle, Inbox, UserPlus } from 'lucide-react';
 import Table from '../common/Table';
 import StatusBadge from './StatusBadge';
 import BookingDetails from './BookingDetails';
 import Button from '../common/Button';
 import ConfirmationModal from '../common/ConfirmationModal';
+import ReleaseRequestQueue from './ReleaseRequestQueue';
 import { motion, AnimatePresence } from 'framer-motion';
 
 import { API_URL, apiClient } from '@/config/api';
 import { useDebounce } from '@/hooks/useDebounce';
+import { downloadCsv } from '@/lib/csv';
+
+// Must mirror the allowed-state sets in AssignPartnerPanel.tsx / adminAssignmentController.ts.
+const ASSIGN_FROM = ['pending', 'provider_searching', 'unassigned_timeout', 'no_availability', 'payment_failed'];
+const REASSIGN_FROM = ['assigned', 'provider_accepted', 'accepted', 'confirmed', 'ready_confirmed', 'on_the_way'];
+const rowAssignMode = (b: any): 'assign' | 'reassign' | null => {
+  const s = String(b?.status || '');
+  if (REASSIGN_FROM.includes(s)) return 'reassign';
+  if (ASSIGN_FROM.includes(s)) return 'assign';
+  return null;
+};
 
 const BookingTable: React.FC = () => {
   const [selected, setSelected] = useState<any | null>(null);
+  const [tab, setTab] = useState<'bookings' | 'requests'>('bookings');
   const [statusFilter, setStatusFilter] = useState('All');
   const [searchTerm, setSearchTerm] = useState('');
   const debouncedSearchTerm = useDebounce(searchTerm, 350);
@@ -36,14 +49,17 @@ const BookingTable: React.FC = () => {
       const params = new URLSearchParams(window.location.search);
       const filterParam = params.get('filter');
       const searchParam = params.get('search');
+      const viewParam = params.get('view');
+      if (viewParam === 'release-requests') setTab('requests');
       if (filterParam) setStatusFilter(filterParam);
       if (searchParam) setSearchTerm(searchParam);
     }
   }, []);
 
   useEffect(() => {
+    if (tab === 'requests') return; // queue tab fetches its own data
     fetchBookings();
-  }, [currentPage, statusFilter, debouncedSearchTerm]);
+  }, [currentPage, statusFilter, debouncedSearchTerm, tab]);
 
   const fetchBookings = async () => {
     try {
@@ -123,32 +139,19 @@ const BookingTable: React.FC = () => {
   };
 
   const exportToCSV = () => {
-    const csvRows = [];
-    const headers = ['Customer', 'Provider', 'Service', 'Scheduled Time', 'Payment Status', 'Booking Status', 'Created At'];
-    csvRows.push(headers.join(','));
-
-    bookings.forEach(b => {
-      const row = [
-        `"${b.user_id?.name || 'Unknown'}"`,
-        `"${b.provider_id?.user_id?.name || 'Unassigned'}"`,
-        `"${b.subservice_id?.service_id?.service_name || b.subservice_id?.name || 'N/A'}"`,
-        `"${b.scheduled_at ? new Date(b.scheduled_at).toLocaleDateString() : ''}"`,
+    downloadCsv(
+      `bookings_export_${new Date().getTime()}.csv`,
+      ['Customer', 'Provider', 'Service', 'Scheduled Time', 'Payment Status', 'Booking Status', 'Created At'],
+      bookings.map((b) => [
+        b.user_id?.name || 'Unknown',
+        b.provider_id?.user_id?.name || 'Unassigned',
+        b.subservice_id?.service_id?.service_name || b.subservice_id?.name || 'N/A',
+        b.scheduled_at ? new Date(b.scheduled_at).toLocaleDateString() : '',
         b.payment_status || 'unpaid',
         b.status,
-        `"${b.createdAt ? new Date(b.createdAt).toLocaleDateString() : ''}"`
-      ];
-      csvRows.push(row.join(','));
-    });
-
-    const csvData = csvRows.join('\n');
-    const blob = new Blob([csvData], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.setAttribute('download', `bookings_export_${new Date().getTime()}.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+        b.createdAt ? new Date(b.createdAt).toLocaleDateString() : '',
+      ])
+    );
   };
 
   return (
@@ -166,19 +169,41 @@ const BookingTable: React.FC = () => {
 
       {/* Header Area */}
       <div className="flex flex-col md:flex-row justify-between items-start md:items-end gap-4 mb-2">
-        <div>
+        <div className="space-y-3">
           <h1 className="text-3xl font-black text-gray-900 tracking-tight">Platform <span className="text-blue-600">Bookings</span></h1>
+          <div className="flex items-center gap-2">
+            <button type="button"
+              onClick={() => setTab('bookings')}
+              className={`px-4 py-2 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all ${tab === 'bookings' ? 'bg-blue-600 text-white shadow-blue-600/20 shadow-md' : 'bg-white text-gray-500 border border-gray-100 hover:border-blue-200'}`}
+            >
+              All Bookings
+            </button>
+            <button type="button"
+              onClick={() => setTab('requests')}
+              className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all ${tab === 'requests' ? 'bg-blue-600 text-white shadow-blue-600/20 shadow-md' : 'bg-white text-gray-500 border border-gray-100 hover:border-blue-200'}`}
+            >
+              <Inbox size={12} /> Release Requests
+            </button>
+          </div>
         </div>
         <div className="flex flex-wrap items-center gap-3">
-          <Button onClick={exportToCSV} variant="outline" size="sm" icon={Download} className="shadow-sm bg-white border-gray-100 text-[11px]">Export CSV</Button>
+          {tab === 'bookings' && (
+            <Button onClick={exportToCSV} variant="outline" size="sm" icon={Download} className="shadow-sm bg-white border-gray-100 text-[11px]">Export CSV</Button>
+          )}
         </div>
       </div>
 
+      {tab === 'requests' ? (
+        <div className="bg-white/40 backdrop-blur-xl p-6 rounded-2xl border border-white/60 shadow-sm min-h-[460px]">
+          <ReleaseRequestQueue />
+        </div>
+      ) : (
+      <>
       {/* Dynamic Filter Bar */}
       <div className="bg-white/40 backdrop-blur-xl p-3 px-5 rounded-2xl border border-white/60 shadow-sm flex flex-col md:flex-row items-center justify-between gap-4">
         <div className="relative w-full md:w-auto md:min-w-[400px] group">
           <Search size={16} className="absolute left-4 top-1/2 -translate-y-1/2 text-gray-400 group-focus-within:text-blue-500 transition-colors" />
-          <input
+          <input aria-label="Search by ID, customer, provider, or service"
             type="text"
             placeholder="Search by ID, customer, provider, or service..."
             value={searchTerm}
@@ -203,6 +228,8 @@ const BookingTable: React.FC = () => {
               <option value="in_progress">🟣 In Progress</option>
               <option value="waiting_end_otp">🟡 Waiting End OTP</option>
               <option value="service_completed">🟠 Payment Pending</option>
+              <option value="payment_failed">🔴 Payment Failed</option>
+              <option value="no_availability">🔴 No Availability</option>
               <option value="completed">🟢 Completed</option>
               <option value="cancelled">🔴 Cancelled</option>
             </select>
@@ -214,7 +241,7 @@ const BookingTable: React.FC = () => {
       <div className="bg-white/40 backdrop-blur-xl rounded-2xl border border-white/60 shadow-sm overflow-hidden group min-h-[460px] flex flex-col">
         <div className="flex-1">
           <Table
-            headers={['Customer', 'Provider', 'Service', 'Scheduled Time', 'Payment Status', 'Booking Status', 'Created At']}
+            headers={['Customer', 'Provider', 'Service', 'Scheduled Time', 'Payment Status', 'Booking Status', 'Created At', 'Actions']}
             className="relative z-10"
           >
             <AnimatePresence mode="popLayout" initial={false}>
@@ -260,6 +287,19 @@ const BookingTable: React.FC = () => {
                         {booking.scheduled_at ? new Date(booking.scheduled_at).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : 'N/A'}
                         {booking.booking_time ? `, ${booking.booking_time}` : ''}
                       </div>
+                      {booking.slot_hold?.status ? (
+                        <span
+                          className={`inline-block mt-1 px-1.5 py-0.5 rounded text-[8px] font-black uppercase tracking-widest ${
+                            booking.slot_hold.status === 'BOOKED'
+                              ? 'bg-emerald-50 text-emerald-600'
+                              : 'bg-amber-50 text-amber-600'
+                          }`}
+                        >
+                          {booking.slot_hold.status === 'BOOKED'
+                            ? `Slot booked ${booking.slot_hold.slot}`
+                            : `Slot held until ${new Date(booking.slot_hold.expires_at).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}`}
+                        </span>
+                      ) : null}
                     </td>
                     <td className="px-6 py-3 cursor-pointer font-black text-[10px] uppercase tracking-widest" onClick={() => setSelected(booking)}>
                       {(() => {
@@ -273,26 +313,47 @@ const BookingTable: React.FC = () => {
                       })()}
                     </td>
                     <td className="px-6 py-3 cursor-pointer" onClick={() => setSelected(booking)}>
-                      <span
-                        className={`
-                          inline-block px-3 py-1.5 rounded-lg border text-[10px] font-black uppercase tracking-widest text-center shadow-sm min-w-[80px]
-                          ${booking.status === 'pending' ? 'bg-amber-50 text-amber-600 border-amber-200' : 
-                            booking.status === 'completed' ? 'bg-emerald-50 text-emerald-600 border-emerald-200' :
-                            booking.status === 'cancelled' || booking.status === 'rejected' ? 'bg-rose-50 text-rose-600 border-rose-200' :
-                            'bg-blue-50 text-blue-600 border-blue-200'}
-                        `}
-                      >
-                        {booking.status}
-                      </span>
+                      {(() => {
+                        // The funnel state folds booking.status with the live slot
+                        // reservation, so "slot reserved" is visible without opening a row.
+                        const state = String(booking.lifecycle_state || booking.status || '');
+                        const key = state.toLowerCase();
+                        const tone = ['cancelled', 'rejected', 'payment_failed', 'no_availability', 'unassigned_timeout', 'expired'].includes(key)
+                          ? 'bg-rose-50 text-rose-600 border-rose-200'
+                          : key === 'completed'
+                            ? 'bg-emerald-50 text-emerald-600 border-emerald-200'
+                            : ['pending', 'provider_searching', 'slot_hold', 'payment_pending', 'waiting_start_otp', 'waiting_end_otp', 'service_completed'].includes(key)
+                              ? 'bg-amber-50 text-amber-600 border-amber-200'
+                              : 'bg-blue-50 text-blue-600 border-blue-200';
+                        return (
+                          <span className={`inline-block px-3 py-1.5 rounded-lg border text-[10px] font-black uppercase tracking-widest text-center shadow-sm min-w-[80px] ${tone}`}>
+                            {booking.lifecycle_label || state.replace(/_/g, ' ')}
+                          </span>
+                        );
+                      })()}
                     </td>
                     <td className="px-6 py-3 cursor-pointer text-gray-400 font-black text-[9px] uppercase tracking-widest" onClick={() => setSelected(booking)}>
                       {booking.createdAt ? new Date(booking.createdAt).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' }) : 'N/A'}
+                    </td>
+                    <td className="px-6 py-3 whitespace-nowrap text-right">
+                      {(() => {
+                        const mode = rowAssignMode(booking);
+                        if (!mode) return <span className="text-[9px] font-black uppercase tracking-widest text-gray-300">—</span>;
+                        return (
+                          <button type="button"
+                            onClick={() => setSelected(booking)}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-600 text-white text-[9px] font-black uppercase tracking-widest hover:bg-blue-700 active:scale-95 shadow-sm transition-all"
+                          >
+                            <UserPlus size={12} /> {mode === 'reassign' ? 'Reassign' : 'Assign'}
+                          </button>
+                        );
+                      })()}
                     </td>
                   </motion.tr>
                 ))
               ) : (
                 <tr>
-                  <td colSpan={7} className="px-6 py-32 text-center">
+                  <td colSpan={8} className="px-6 py-32 text-center">
                     <div className="flex flex-col items-center gap-6 opacity-30">
                       <div className="w-24 h-24 bg-gray-50 rounded-full flex items-center justify-center">
                         <Calendar size={48} className="text-gray-400" />
@@ -313,7 +374,7 @@ const BookingTable: React.FC = () => {
         <div className="p-5 border-t border-white/20 bg-white/10 flex flex-col items-center gap-6">
           <div className="flex flex-col items-center gap-4 w-full">
             <div className="flex items-center gap-2">
-              <button
+              <button type="button"
                 onClick={handlePrev}
                 disabled={currentPage === 1}
                 className="p-1.5 rounded-lg bg-white border border-gray-100 text-gray-400 hover:text-blue-600 disabled:opacity-30 shadow-sm transition-all"
@@ -323,7 +384,7 @@ const BookingTable: React.FC = () => {
 
               <div className="flex items-center gap-1">
                 {Array.from({ length: totalPages }, (_, i) => i + 1).map((page) => (
-                  <button
+                  <button type="button"
                     key={page}
                     onClick={() => setCurrentPage(page)}
                     className={`min-w-[28px] h-7 px-2 rounded-lg text-[9px] font-black uppercase tracking-widest transition-all duration-300 shadow-sm border ${currentPage === page
@@ -336,7 +397,7 @@ const BookingTable: React.FC = () => {
                 ))}
               </div>
 
-              <button
+              <button type="button"
                 onClick={handleNext}
                 disabled={currentPage === totalPages || totalPages === 0}
                 className="p-1.5 rounded-lg bg-white border border-gray-100 text-gray-400 hover:text-blue-600 disabled:opacity-30 shadow-sm transition-all"
@@ -349,6 +410,8 @@ const BookingTable: React.FC = () => {
       </div>
 
       <BookingDetails booking={selected} onClose={() => setSelected(null)} onRefresh={fetchBookings} />
+      </>
+      )}
     </div>
   );
 };

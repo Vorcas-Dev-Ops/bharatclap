@@ -15,9 +15,10 @@ import {
   AlertCircle,
   Loader2
 } from "lucide-react";
-import axios from "axios";
-import { API_URL } from "@/config/api";
+
+import { API_URL, apiClient } from "@/config/api";
 import { lookupRazorpayIfsc } from "@/utils/razorpayIfsc";
+import { authHeaders } from "@/utils/sessionToken";
 
 interface ProviderProfileModalProps {
   isOpen: boolean;
@@ -67,12 +68,12 @@ export default function ProviderProfileModal({ isOpen, onClose, onUpdateSuccess 
   const fetchProfile = async () => {
     try {
       setFetching(true);
-      const token = localStorage.getItem("token");
+
       
       // Fetch User & Provider data
       const [userRes, providerRes] = await Promise.all([
-        axios.get(`${API_URL}/users/me`, { headers: { Authorization: `Bearer ${token}` } }),
-        axios.get(`${API_URL}/providers/me`, { headers: { Authorization: `Bearer ${token}` } })
+        apiClient.get(`${API_URL}/users/me`, { headers: { ...authHeaders() } }),
+        apiClient.get(`${API_URL}/providers/me`, { headers: { ...authHeaders() } })
       ]);
 
       const user = userRes.data;
@@ -141,7 +142,7 @@ export default function ProviderProfileModal({ isOpen, onClose, onUpdateSuccess 
     try {
       setLoading(true);
       setError("");
-      const token = localStorage.getItem("token");
+
 
       const userPayload: any = {
         name: formData.name,
@@ -160,14 +161,14 @@ export default function ProviderProfileModal({ isOpen, onClose, onUpdateSuccess 
       }
 
       // Update User details
-      await axios.put(`${API_URL}/users/me`, userPayload, { headers: { Authorization: `Bearer ${token}` } });
+      await apiClient.put(`${API_URL}/users/me`, userPayload, { headers: { ...authHeaders() } });
 
       // Update Provider details
-      await axios.put(`${API_URL}/providers/me`, {
+      await apiClient.put(`${API_URL}/providers/me`, {
         bank_details: formData.bank_details,
         aadhar_id: formData.aadhar_id,
         verification_docs: formData.verification_docs
-      }, { headers: { Authorization: `Bearer ${token}` } });
+      }, { headers: { ...authHeaders() } });
 
       onUpdateSuccess?.();
       onClose();
@@ -198,7 +199,7 @@ export default function ProviderProfileModal({ isOpen, onClose, onUpdateSuccess 
       >
         {/* Header */}
         <div className="bg-[#1D2B83] p-6 text-white">
-          <button 
+          <button type="button" 
             onClick={onClose}
             className="absolute top-4 right-4 p-2 bg-white/10 hover:bg-white/20 rounded-lg transition-all"
           >
@@ -279,7 +280,7 @@ export default function ProviderProfileModal({ isOpen, onClose, onUpdateSuccess 
                     <div className="grid grid-cols-2 gap-4">
                       <div className="space-y-1.5">
                         <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-1">Full Name</label>
-                        <input 
+                        <input aria-label="Name" 
                           type="text"
                           name="name"
                           value={formData.name}
@@ -317,7 +318,7 @@ export default function ProviderProfileModal({ isOpen, onClose, onUpdateSuccess 
                     <div className="grid grid-cols-2 gap-4">
                       <div className="space-y-1.5">
                         <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-1">Current Password (optional)</label>
-                        <input 
+                        <input aria-label="Current Password" 
                           type="password"
                           name="currentPassword"
                           value={formData.currentPassword}
@@ -328,7 +329,7 @@ export default function ProviderProfileModal({ isOpen, onClose, onUpdateSuccess 
                       </div>
                       <div className="space-y-1.5">
                         <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-1">New Password (optional)</label>
-                        <input 
+                        <input aria-label="New Password" 
                           type="password"
                           name="newPassword"
                           value={formData.newPassword}
@@ -354,7 +355,7 @@ export default function ProviderProfileModal({ isOpen, onClose, onUpdateSuccess 
                       <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-1">
                         Account Holder Name <span className="text-red-500 font-bold">*</span>
                       </label>
-                      <input 
+                      <input aria-label="Bank details.account holder name" 
                         type="text"
                         name="bank_details.account_holder_name"
                         value={formData.bank_details.account_holder_name}
@@ -366,7 +367,7 @@ export default function ProviderProfileModal({ isOpen, onClose, onUpdateSuccess 
                       <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-1">
                         Account Number <span className="text-red-500 font-bold">*</span>
                       </label>
-                      <input 
+                      <input aria-label="Bank details.account number" 
                         type="text"
                         name="bank_details.account_number"
                         value={formData.bank_details.account_number}
@@ -388,7 +389,7 @@ export default function ProviderProfileModal({ isOpen, onClose, onUpdateSuccess 
                         <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-1">
                           IFSC Code <span className="text-red-500 font-bold">*</span>
                         </label>
-                        <input 
+                        <input aria-label="Bank details.ifsc code" 
                           type="text"
                           name="bank_details.ifsc_code"
                           value={formData.bank_details.ifsc_code}
@@ -419,7 +420,7 @@ export default function ProviderProfileModal({ isOpen, onClose, onUpdateSuccess 
                         <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-1">
                           Bank Name <span className="text-red-500 font-bold">*</span>
                         </label>
-                        <input 
+                        <input aria-label="Bank details.bank name" 
                           type="text"
                           name="bank_details.bank_name"
                           value={formData.bank_details.bank_name}
@@ -433,7 +434,7 @@ export default function ProviderProfileModal({ isOpen, onClose, onUpdateSuccess 
                       <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-1">
                         Branch <span className="text-red-500 font-bold">*</span>
                       </label>
-                      <input 
+                      <input aria-label="Bank details.branch" 
                         type="text"
                         name="bank_details.branch"
                         value={formData.bank_details.branch}
@@ -451,7 +452,7 @@ export default function ProviderProfileModal({ isOpen, onClose, onUpdateSuccess 
                       <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-1">
                         Aadhar Number (12 Digits) <span className="text-red-500 font-bold">*</span>
                       </label>
-                      <input 
+                      <input aria-label="Aadhar id" 
                         type="text"
                         name="aadhar_id"
                         value={formData.aadhar_id}
@@ -496,7 +497,7 @@ export default function ProviderProfileModal({ isOpen, onClose, onUpdateSuccess 
 
         {/* Footer */}
         <div className="p-6 bg-slate-50 border-t border-slate-100 flex items-center justify-between">
-          <button 
+          <button type="button" 
             disabled={currentStep === 1 || loading}
             onClick={() => setCurrentStep(prev => prev - 1)}
             className="flex items-center gap-2 px-6 py-3 text-slate-400 font-black uppercase text-[10px] tracking-widest hover:text-slate-600 disabled:opacity-0 transition-all"
@@ -505,14 +506,14 @@ export default function ProviderProfileModal({ isOpen, onClose, onUpdateSuccess 
           </button>
           
           {currentStep < 3 ? (
-            <button 
+            <button type="button" 
               onClick={() => setCurrentStep(prev => prev + 1)}
               className="flex items-center gap-2 px-8 py-3 bg-[#1D2B83] text-white rounded-xl font-black uppercase text-[10px] tracking-[0.2em] shadow-lg shadow-blue-900/20 hover:scale-105 transition-all"
             >
               Next Step <ChevronRight size={16} />
             </button>
           ) : (
-            <button 
+            <button type="button" 
               onClick={handleSubmit}
               disabled={loading}
               className="flex items-center gap-2 px-8 py-3 bg-emerald-500 text-white rounded-xl font-black uppercase text-[10px] tracking-[0.2em] shadow-lg shadow-emerald-500/20 hover:scale-105 transition-all disabled:opacity-50"

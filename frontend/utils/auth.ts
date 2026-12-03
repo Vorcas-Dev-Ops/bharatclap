@@ -1,5 +1,12 @@
 import Cookies from 'js-cookie';
 import { disconnectSocket } from '@/services/socket';
+import {
+  clearSessionToken,
+  purgeLegacyTokenStorage,
+  setSessionToken,
+} from '@/utils/sessionToken';
+
+export { getSessionToken, hasStoredSession, setSessionToken } from '@/utils/sessionToken';
 
 export type AuthStatus = 'AUTH_LOADING' | 'AUTHENTICATED' | 'UNAUTHENTICATED' | 'AUTH_RECONNECTING';
 
@@ -33,19 +40,22 @@ export const clearAuthState = (): void => {
       disconnectSocket();
     } catch {}
 
-    // 2. Clear LocalStorage and SessionStorage completely
-    localStorage.removeItem('token');
+    // 2. Drop the in-memory access token and every script-readable copy of it
+    //    that an earlier build may have left behind.
+    clearSessionToken();
+    purgeLegacyTokenStorage();
+
+    // 3. Clear LocalStorage and SessionStorage completely
     localStorage.removeItem('user');
     localStorage.removeItem('userRole');
     localStorage.removeItem('session_hint');
     localStorage.removeItem('authUser');
-    localStorage.removeItem('jwt');
     localStorage.removeItem('userLocation');
     localStorage.removeItem('userLocationId');
     localStorage.removeItem('userLocationObj');
     sessionStorage.clear();
 
-    // 3. Clear Cookies with explicit root path and subpaths
+    // 4. Clear Cookies with explicit root path and subpaths
     Cookies.remove('access_token', { path: '/' });
     Cookies.remove('token', { path: '/' });
     Cookies.remove('userRole', { path: '/' });
@@ -62,7 +72,7 @@ export const clearAuthState = (): void => {
       document.cookie = `jwt=; Max-Age=0; path=${p};`;
     });
 
-    // 4. Notify other tabs via BroadcastChannel & window event
+    // 5. Notify other tabs via BroadcastChannel & window event
     try {
       authChannel?.postMessage({ type: 'LOGOUT' });
     } catch {}
@@ -72,11 +82,20 @@ export const clearAuthState = (): void => {
 };
 
 /**
- * Persist access token and user role to storage and cookies
+ * Remember that a session exists.
+ *
+ * The access token is NOT stored here. The browser authenticates with the
+ * httpOnly `access_token` cookie that the auth service set on the login
+ * response; a script-readable copy would be readable by any XSS. The token is
+ * kept in memory for the lifetime of the page only, and the session hint below
+ * is a non-secret marker that tells the client to ask the server who the user
+ * is after a reload.
  */
 export const setAuthState = (token?: string | null, role?: string | null): void => {
   loggingOutInProcess = false;
   authLog('Setting client authentication state for role:', role);
+
+  setSessionToken(token ?? null);
 
   if (isBrowser) {
     const isSecure = window.location.protocol === 'https:';
@@ -88,11 +107,9 @@ export const setAuthState = (token?: string | null, role?: string | null): void 
     };
     Cookies.set('session_hint', '1', cookieOpts);
     localStorage.setItem('session_hint', '1');
-    if (token) {
-      localStorage.setItem('token', token);
-      Cookies.set('token', token, cookieOpts);
-      Cookies.set('access_token', token, cookieOpts);
-    }
+    // Remove the script-readable token copies written by earlier builds so an
+    // already-compromised session cannot keep one around.
+    purgeLegacyTokenStorage();
     if (role) {
       localStorage.setItem('userRole', role);
       Cookies.set('userRole', role, cookieOpts);

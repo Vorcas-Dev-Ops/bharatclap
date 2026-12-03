@@ -11,6 +11,13 @@ export interface HomeData {
 
 const EMPTY_DATA: HomeData = { categories: [], banners: [], offers: [] };
 
+/**
+ * The home bundle feeds the category rail and the card rows. It has to settle:
+ * `fetchPromise` is a module singleton, so a request that never returns would
+ * leave every later consumer awaiting it for the rest of the SPA session.
+ */
+const HOME_FETCH_TIMEOUT_MS = 20000;
+
 let cachedData: HomeData | null = null;
 let fetchPromise: Promise<HomeData> | null = null;
 let isHydrated = false;
@@ -18,7 +25,9 @@ let isHydrated = false;
 const fetchHomeData = async (): Promise<HomeData> => {
   if (fetchPromise) return fetchPromise;
 
-  fetchPromise = fetch(`${API_URL}/customer/home`)
+  fetchPromise = fetch(`${API_URL}/customer/home`, {
+    signal: AbortSignal.timeout(HOME_FETCH_TIMEOUT_MS),
+  })
     .then(res => res.ok ? res.json() : (cachedData || EMPTY_DATA))
     .then(data => {
       if (Array.isArray(data?.categories) && data.categories.length > 0) {

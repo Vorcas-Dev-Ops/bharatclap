@@ -20,6 +20,7 @@ import { API_URL, apiClient } from "@/config/api";
 import { handleAuthenticationFailure } from "@/utils/auth";
 import { message, Popconfirm } from "antd";
 import AddressFormModal from "./AddressFormModal";
+import { authHeaders, hasStoredSession } from "@/utils/sessionToken";
 
 export interface IAddress {
   _id: string;
@@ -77,12 +78,11 @@ export default function AddressModal({ isOpen, onClose, onAddressSelect }: Addre
 
   /* ─── Fetch ─── */
   const fetchAddresses = useCallback(async () => {
-    const token = localStorage.getItem("token");
-    if (!token || token === "null" || token.trim() === "") return;
+    if (!hasStoredSession()) return;
     try {
       setLoading(true);
       const res = await apiClient.get(`${API_URL}/addresses`, {
-        headers: { Authorization: `Bearer ${token.trim()}` },
+        headers: { ...authHeaders() },
       });
       setAddresses(res.data);
     } catch (err: any) {
@@ -134,11 +134,10 @@ export default function AddressModal({ isOpen, onClose, onAddressSelect }: Addre
 
   /* ─── Delete ─── */
   const handleDelete = async (id: string) => {
-    const token = localStorage.getItem("token");
-    if (!token) return;
+    if (!hasStoredSession()) return;
     try {
       await apiClient.delete(`${API_URL}/addresses/${id}`, {
-        headers: { Authorization: `Bearer ${token}` },
+        headers: { ...authHeaders() },
       });
       messageApi.success("Address deleted");
       await fetchAddresses();
@@ -150,11 +149,10 @@ export default function AddressModal({ isOpen, onClose, onAddressSelect }: Addre
 
   /* ─── Set Default ─── */
   const handleSetDefault = async (addr: IAddress) => {
-    const token = localStorage.getItem("token");
-    if (!token) return;
+    if (!hasStoredSession()) return;
     try {
       await apiClient.patch(`${API_URL}/addresses/${addr._id}/set-default`, {}, {
-        headers: { Authorization: `Bearer ${token}` },
+        headers: { ...authHeaders() },
       });
       await fetchAddresses();
       window.dispatchEvent(new Event("defaultAddressChanged"));
@@ -205,7 +203,7 @@ export default function AddressModal({ isOpen, onClose, onAddressSelect }: Addre
                     {addresses.length} / {MAX_ADDRESSES} addresses saved
                   </p>
                 </div>
-                <button
+                <button type="button"
                   onClick={onClose}
                   className="p-3 text-slate-400 bg-slate-50 hover:bg-slate-100 hover:text-slate-800 rounded-full transition-all"
                 >
@@ -231,7 +229,7 @@ export default function AddressModal({ isOpen, onClose, onAddressSelect }: Addre
                   </div>
                 ) : (
                   <div className="grid grid-cols-2 gap-3">
-                    <button
+                    <button type="button"
                       onClick={() => { openAddForm(); setTimeout(handleGPS, 200); }}
                       disabled={isLocating}
                       className="flex flex-col items-center justify-center gap-2 py-5 rounded-[1.5rem] bg-[#1D2B83] text-white font-bold hover:bg-[#16226b] shadow-lg shadow-blue-900/10 transition-all disabled:opacity-70"
@@ -240,7 +238,7 @@ export default function AddressModal({ isOpen, onClose, onAddressSelect }: Addre
                       <span className="text-sm">{isLocating ? "Detecting..." : "Use Live Location"}</span>
                       <span className="text-[9px] font-medium opacity-60 uppercase tracking-wider">Auto-detect via GPS</span>
                     </button>
-                    <button
+                    <button type="button"
                       onClick={openAddForm}
                       className="flex flex-col items-center justify-center gap-2 py-5 rounded-[1.5rem] border-2 border-dashed border-slate-200 bg-white text-slate-600 font-bold hover:bg-slate-50 hover:border-slate-300 transition-all"
                     >
@@ -315,14 +313,14 @@ export default function AddressModal({ isOpen, onClose, onAddressSelect }: Addre
                             onClick={(e) => e.stopPropagation()}
                           >
                             {!addr.is_default && (
-                              <button
+                              <button type="button"
                                 onClick={() => handleSetDefault(addr)}
                                 className="hidden group-hover:flex items-center gap-1 text-[9px] font-black uppercase tracking-widest text-slate-400 hover:text-[#1D2B83] px-2 py-1.5 bg-slate-50 hover:bg-blue-50 rounded-lg transition-all"
                               >
                                 <Star className="w-3 h-3" /> Default
                               </button>
                             )}
-                            <button
+                            <button type="button"
                               onClick={() => openEditForm(addr)}
                               className="w-8 h-8 flex items-center justify-center text-slate-400 hover:text-blue-600 bg-slate-50 hover:bg-blue-50 rounded-xl transition-all"
                             >

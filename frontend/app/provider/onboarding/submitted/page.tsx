@@ -16,6 +16,7 @@ import {
   AlertCircle
 } from "lucide-react";
 import { API_URL } from "@/config/api";
+import { authHeaders, hasStoredSession } from "@/utils/sessionToken";
 
 export default function ProviderOnboardingSubmittedPage() {
   const router = useRouter();
@@ -25,14 +26,14 @@ export default function ProviderOnboardingSubmittedPage() {
   useEffect(() => {
     const fetchStatus = async () => {
       try {
-        const token = localStorage.getItem("token");
-        if (!token) {
+
+        if (!hasStoredSession()) {
           router.push("/provider/register");
           return;
         }
 
         const res = await fetch(`${API_URL}/providers/me`, {
-          headers: { Authorization: `Bearer ${token}` },
+          headers: { ...authHeaders() },
         });
 
         if (res.ok) {

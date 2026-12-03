@@ -3,8 +3,9 @@
 import React, { useState, useEffect } from 'react';
 import Modal from '../common/Modal';
 import { Smartphone, Send, CheckCircle2, AlertCircle, RefreshCw, UserCheck } from 'lucide-react';
-import axios from 'axios';
-import { API_URL } from '@/config/api';
+
+import { API_URL, apiClient } from '@/config/api';
+import { authHeaders } from "@/utils/sessionToken";
 
 interface TestTarget {
   id: string;
@@ -52,10 +53,10 @@ export default function TestNotificationModal({
   const fetchTargets = async () => {
     try {
       setLoading(true);
-      const token = localStorage.getItem('token');
+
       const targetRole = notificationData.app === 'both' ? 'both' : notificationData.app;
-      const res = await axios.get(`${API_URL}/notifications/test-targets?role=${targetRole}`, {
-        headers: { Authorization: `Bearer ${token}` }
+      const res = await apiClient.get(`${API_URL}/notifications/test-targets?role=${targetRole}`, {
+        headers: { ...authHeaders() }
       });
       setTestTargets(res.data || []);
       if (res.data?.length > 0) {
@@ -72,7 +73,7 @@ export default function TestNotificationModal({
     try {
       setSending(true);
       setResultMessage(null);
-      const token = localStorage.getItem('token');
+
 
       const payload = {
         title: notificationData.title,
@@ -89,8 +90,8 @@ export default function TestNotificationModal({
         target_phone: customPhone || selectedTarget?.phone,
       };
 
-      const res = await axios.post(`${API_URL}/notifications/campaigns/test`, payload, {
-        headers: { Authorization: `Bearer ${token}` }
+      const res = await apiClient.post(`${API_URL}/notifications/campaigns/test`, payload, {
+        headers: { ...authHeaders() }
       });
 
       setResultMessage({

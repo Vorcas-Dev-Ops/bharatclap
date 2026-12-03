@@ -18,6 +18,7 @@ import PaymentGatewayModal from "./PaymentGatewayModal";
 import CelebrationModal from "@/components/common/CelebrationModal";
 import { useRouter } from "next/navigation";
 import { isCityServiceable } from "@/config/cities";
+import { authHeaders, hasStoredSession } from "@/utils/sessionToken";
 
 // ponytail: compute end time from "HH:MM AM/PM" + duration in minutes
 function computeEndSlot(start: string, durationMin: number): string {
@@ -38,7 +39,7 @@ export default function CartClient() {
   const { cart, itemCount, totalAmount, updateQuantity, removeFromCart, clearCart, updateSlot, loading: cartLoading } = useCart();
   const router = useRouter();
   const [defaultAddress, setDefaultAddress] = useState<any>(null);
-  const [paymentMethod, setPaymentMethod] = useState<"online" | "cod">("online");
+  const [paymentMethod, setPaymentMethod] = useState<"online">("online");
   const [couponCode, setCouponCode] = useState("");
   const [isAddressModalOpen, setIsAddressModalOpen] = useState(false);
   const [isSummaryModalOpen, setIsSummaryModalOpen] = useState(false);
@@ -53,11 +54,11 @@ export default function CartClient() {
   }, []);
 
   const fetchDefaultAddress = async () => {
-    const token = localStorage.getItem("token");
-    if (!token) return;
+
+    if (!hasStoredSession()) return;
     try {
       const response = await fetch(`${API_URL}/addresses`, {
-        headers: { Authorization: `Bearer ${token}` }
+        headers: { ...authHeaders() }
       });
       const data = await response.json();
       if (Array.isArray(data)) {
@@ -112,12 +113,9 @@ export default function CartClient() {
       }
     }
 
-    if (paymentMethod === "online") {
-      setIsSummaryModalOpen(false);
-      setIsPaymentModalOpen(true);
-    } else {
-      await processBooking(undefined, scheduleToken, prefDate, prefStart);
-    }
+    // COD is discontinued: checkout always routes through payment.
+    setIsSummaryModalOpen(false);
+    setIsPaymentModalOpen(true);
   };
 
   const handlePaymentSuccess = async (paymentData?: any) => {
@@ -126,8 +124,8 @@ export default function CartClient() {
   };
 
   const processBooking = async (paymentData?: any, tokenParam?: string, prefDateParam?: string, prefStartParam?: string) => {
-    const token = localStorage.getItem("token");
-    if (!token) return;
+
+    if (!hasStoredSession()) return;
 
     try {
       setIsBookingLoading(true);
@@ -140,7 +138,7 @@ export default function CartClient() {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`
+          ...authHeaders()
         },
         body: JSON.stringify({
           address: defaultAddress,
@@ -197,11 +195,8 @@ export default function CartClient() {
           <CelebrationModal
             open={isSuccessModalOpen}
             onClose={handleFinalSuccess}
-            title={paymentMethod === "online" ? "Payment Successful!" : "Booking Confirmed!"}
-            subtitle={paymentMethod === "online" 
-              ? "Your payment was processed and your service is scheduled." 
-              : "Your service has been booked successfully via Cash on Delivery."
-            }
+            title="Payment Successful!"
+            subtitle="Your payment was processed and your service is scheduled."
           />
         </div>
       );
@@ -285,7 +280,7 @@ export default function CartClient() {
             <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest leading-none mb-1">Total to Pay</p>
             <p className="text-xl font-black text-[#1D2B83]">₹{finalTotal}</p>
           </div>
-          <button
+          <button type="button"
             onClick={handleCheckout}
             className="flex-1 h-14 bg-[#1D2B83] text-white font-black uppercase tracking-[0.2em] rounded-2xl shadow-lg shadow-blue-900/20 flex items-center justify-center gap-2"
           >
@@ -331,11 +326,8 @@ export default function CartClient() {
       <CelebrationModal
         open={isSuccessModalOpen}
         onClose={handleFinalSuccess}
-        title={paymentMethod === "online" ? "Payment Successful!" : "Booking Confirmed!"}
-        subtitle={paymentMethod === "online" 
-          ? "Your payment was processed and your service is scheduled." 
-          : "Your service has been booked successfully via Cash on Delivery."
-        }
+        title="Payment Successful!"
+        subtitle="Your payment was processed and your service is scheduled."
       />
     </div>
   );

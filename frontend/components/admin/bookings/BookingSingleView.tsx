@@ -43,7 +43,7 @@ export default function BookingSingleView({ bookingId }: BookingSingleViewProps)
       {/* Header with Navigation */}
       <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
         <div className="flex items-center gap-4">
-          <button
+          <button type="button"
             onClick={() => router.push('/admin/bookings')}
             className="p-2.5 bg-white/60 hover:bg-white border border-gray-100/80 rounded-xl text-gray-600 hover:text-blue-600 transition-all shadow-sm flex items-center gap-2 text-xs font-bold"
           >

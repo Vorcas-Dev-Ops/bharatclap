@@ -6,8 +6,14 @@
     "dev": "node ../scripts/dev-frontend.js",
     "dev:next": "next dev",
     "build": "next build",
+    "postbuild": "node scripts/check-client-urls.mjs --dist",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint .",
+    "lint:urls": "node scripts/check-client-urls.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "node --experimental-strip-types --test middleware.test.mjs lib/csv.test.mjs scripts/csv.test.mjs",
+    "verify": "npm run typecheck && npm run lint && npm run lint:urls",
+    "lint:baseline": "node scripts/check-lint-baseline.mjs"
   },
   "dependencies": {
     "@ant-design/icons": "^6.1.1",
@@ -25,7 +31,6 @@
     "framer-motion": "^12.38.0",
     "js-cookie": "^3.0.5",
     "lucide-react": "^1.7.0",
-    "moment": "^2.30.1",
     "next": "16.2.1",
     "next-themes": "^0.4.6",
     "postcss": "^8.5.8",

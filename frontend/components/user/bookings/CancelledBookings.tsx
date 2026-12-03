@@ -17,6 +17,7 @@ import {
 import { message, Tabs, Button, Tag, Modal } from "antd";
 import { API_URL, apiClient } from "@/config/api";
 import { motion, AnimatePresence } from "framer-motion";
+import { hasStoredSession } from "@/utils/sessionToken";
 
 interface Booking {
   _id: string;
@@ -55,8 +56,8 @@ export default function CancelledBookings() {
   }, []);
 
   const fetchBookings = async () => {
-    const token = localStorage.getItem("token");
-    if (!token) return;
+
+    if (!hasStoredSession()) return;
 
     try {
       setLoading(true);
@@ -315,7 +316,7 @@ export default function CancelledBookings() {
           <div className="flex gap-3 pt-4">
             <Button 
               className="flex-1 rounded-xl h-12 font-bold text-[11px] uppercase tracking-widest border-2 border-slate-200"
-              onClick={() => window.open('mailto:support@bharatclap.com', '_blank')}
+              onClick={() => window.open('mailto:support@bharatclap.in', '_blank')}
             >
               Need Help
             </Button>

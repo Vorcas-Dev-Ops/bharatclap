@@ -165,7 +165,7 @@ export default function AdminReconciliationDashboard() {
 
           <div className="relative w-full md:w-72">
             <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" size={16} />
-            <input
+            <input aria-label="Search provider or job ID"
               type="text"
               placeholder="Search provider or job ID..."
               value={searchTerm}

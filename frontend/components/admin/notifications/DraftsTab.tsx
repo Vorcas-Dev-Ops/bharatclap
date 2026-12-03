@@ -1,8 +1,8 @@
 "use client";
 
 import React, { useState, useEffect } from 'react';
-import axios from 'axios';
-import { API_URL } from '@/config/api';
+
+import { API_URL, apiClient } from '@/config/api';
 import {
   FileText,
   Clock,
@@ -12,6 +12,7 @@ import {
   AlertCircle,
   CheckCircle2
 } from 'lucide-react';
+import { authHeaders } from "@/utils/sessionToken";
 
 interface DraftCampaign {
   id: string;
@@ -44,9 +45,9 @@ export default function DraftsTab({ onResumeDraft }: DraftsTabProps) {
   const fetchDrafts = async () => {
     try {
       setLoading(true);
-      const token = localStorage.getItem('token');
-      const res = await axios.get(`${API_URL}/notifications/campaigns`, {
-        headers: { Authorization: `Bearer ${token}` }
+
+      const res = await apiClient.get(`${API_URL}/notifications/campaigns`, {
+        headers: { ...authHeaders() }
       });
       const draftItems = (res.data || []).filter((c: any) => c.status === 'draft');
       setDrafts(draftItems);
@@ -61,9 +62,9 @@ export default function DraftsTab({ onResumeDraft }: DraftsTabProps) {
     if (!confirm('Are you sure you want to delete this draft?')) return;
     try {
       setActionLoading(id);
-      const token = localStorage.getItem('token');
-      await axios.delete(`${API_URL}/notifications/campaigns/${id}`, {
-        headers: { Authorization: `Bearer ${token}` }
+
+      await apiClient.delete(`${API_URL}/notifications/campaigns/${id}`, {
+        headers: { ...authHeaders() }
       });
       setFeedback({ type: 'success', message: 'Draft deleted.' });
       fetchDrafts();
@@ -101,7 +102,7 @@ export default function DraftsTab({ onResumeDraft }: DraftsTabProps) {
             )}
             <span className="font-medium">{feedback.message}</span>
           </div>
-          <button onClick={() => setFeedback(null)} className="text-xs hover:underline">
+          <button type="button" onClick={() => setFeedback(null)} className="text-xs hover:underline">
             Dismiss
           </button>
         </div>
@@ -114,7 +115,7 @@ export default function DraftsTab({ onResumeDraft }: DraftsTabProps) {
             Unsent campaigns saved for future completion and dispatch ({drafts.length})
           </p>
         </div>
-        <button
+        <button type="button"
           onClick={fetchDrafts}
           className="p-2 text-slate-500 hover:text-slate-800 hover:bg-slate-100 rounded-lg transition"
           title="Refresh"

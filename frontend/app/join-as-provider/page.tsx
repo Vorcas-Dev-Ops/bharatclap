@@ -21,15 +21,16 @@ import {
 } from "lucide-react";
 import Navbar from "@/components/common/Navbar";
 import Footer from "@/components/common/Footer";
+import { hasStoredSession } from "@/utils/sessionToken";
 
 export default function JoinAsProviderPage() {
   const router = useRouter();
 
   const handleStartRegistration = () => {
-    const token = typeof window !== "undefined" ? localStorage.getItem("token") : null;
+
     const userStr = typeof window !== "undefined" ? localStorage.getItem("user") : null;
 
-    if (token && userStr) {
+    if (hasStoredSession() && userStr) {
       try {
         const user = JSON.parse(userStr);
         if (user.role === "provider") {
@@ -152,7 +153,7 @@ export default function JoinAsProviderPage() {
               transition={{ duration: 0.5, delay: 0.3 }}
               className="pt-4 flex flex-col sm:flex-row items-center justify-center gap-4 max-w-md mx-auto"
             >
-              <button
+              <button type="button"
                 onClick={handleStartRegistration}
                 className="w-full sm:w-auto px-8 py-4 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white font-extrabold text-base rounded-2xl shadow-xl shadow-blue-500/25 transition-all transform hover:-translate-y-0.5 active:translate-y-0 flex items-center justify-center gap-2"
               >
@@ -316,7 +317,7 @@ export default function JoinAsProviderPage() {
               Join thousands of skilled professionals in Bengaluru who rely on BharatClap for steady customer leads and reliable income.
             </p>
             <div className="pt-2">
-              <button
+              <button type="button"
                 onClick={handleStartRegistration}
                 className="px-8 py-4 bg-white text-[#1D2B83] hover:bg-slate-100 font-black text-base rounded-2xl shadow-2xl transition-all transform hover:-translate-y-0.5 inline-flex items-center gap-2"
               >

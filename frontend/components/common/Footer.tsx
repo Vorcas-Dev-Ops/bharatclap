@@ -2,7 +2,7 @@
 
 import React from "react";
 import Link from "next/link";
-import { ShieldCheck, Mail, PhoneCall, MapPin, Clock, FileText, LifeBuoy } from "lucide-react";
+import { ShieldCheck, Mail, PhoneCall, MapPin } from "lucide-react";
 import {
   FacebookFilled,
   TwitterOutlined,
@@ -13,29 +13,57 @@ import {
 import { useSettings } from "@/context/SettingsContext";
 
 const exploreLinks = [
-  { name: "How It Works", href: "/#how-it-works" },
-  { name: "About Us", href: "/about" },
-  { name: "All Services", href: "/services" },
-  { name: "Service Categories", href: "/categories" },
-  { name: "Contact Us", href: "/contact" },
+  { name: "How it works", href: "/#how-it-works" },
+  { name: "About us", href: "/about" },
+  { name: "All services", href: "/services" },
+  { name: "Service categories", href: "/categories" },
+  { name: "Contact us", href: "/contact" },
 ];
 
 const providerLinks = [
-  { name: "Join as a Service Provider", href: "/join-as-provider" },
-  { name: "Provider Login", href: "/provider/login" },
-  { name: "Provider Guidelines", href: "/provider-guidelines" },
-  { name: "Community Guidelines", href: "/community-guidelines" },
-  { name: "Provider Help & FAQs", href: "/help" },
+  { name: "Join as a service provider", href: "/join-as-provider" },
+  { name: "Provider login", href: "/provider/login" },
+  { name: "Provider guidelines", href: "/provider-guidelines" },
+  { name: "Community guidelines", href: "/community-guidelines" },
+  { name: "Help and FAQs", href: "/help" },
 ];
 
 const legalLinks = [
-  { name: "Privacy Policy (DPDP)", href: "/privacy" },
-  { name: "Terms & Conditions", href: "/terms" },
-  { name: "Data Rights Request", href: "/data-rights" },
-  { name: "Refund & Cancellation Policy", href: "/refund-policy" },
-  { name: "Cookie Policy", href: "/cookies" },
+  { name: "Privacy policy (DPDP)", href: "/privacy" },
+  { name: "Terms and conditions", href: "/terms" },
+  { name: "Data rights request", href: "/data-rights" },
+  { name: "Refund and cancellation", href: "/refund-policy" },
+  { name: "Cookie policy", href: "/cookies" },
 ];
 
+const LinkColumn = ({
+  title,
+  links,
+}: {
+  title: string;
+  links: { name: string; href: string }[];
+}) => (
+  <div className="lg:col-span-2">
+    <h3 className="text-[13px] font-medium text-[var(--home-dark-text)]">{title}</h3>
+    <ul className="mt-4 space-y-2.5">
+      {links.map((link) => (
+        <li key={link.name}>
+          <Link
+            href={link.href}
+            className="text-[13px] leading-snug transition-colors hover:text-[var(--home-dark-text)]!"
+          >
+            {link.name}
+          </Link>
+        </li>
+      ))}
+    </ul>
+  </div>
+);
+
+/**
+ * The back cover. Warm ink instead of slate, hairline rules instead of boxes,
+ * and one accent left over from the page above: the phone number.
+ */
 const Footer = () => {
   const {
     companyName,
@@ -57,174 +85,131 @@ const Footer = () => {
     { icon: InstagramOutlined, href: socialLinks?.instagram, name: "Instagram" },
     { icon: LinkedinFilled, href: socialLinks?.linkedin, name: "LinkedIn" },
     { icon: YoutubeFilled, href: socialLinks?.youtube, name: "YouTube" },
-  ].filter(s => s.href && s.href !== "#");
+  ].filter((s) => s.href && s.href !== "#");
 
   return (
-    <footer className="bg-slate-900 text-slate-300 border-t border-slate-800 pt-12 sm:pt-16 pb-8 font-sans">
-      <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 space-y-12">
-        {/* 12-Column Responsive Grid: 3 + 2 + 2 + 2 + 3 = 12 */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-6 lg:grid-cols-12 gap-8 lg:gap-8">
-          
-          {/* Col 1: Logo & Brand Info (span 3) */}
-          <div className="col-span-1 sm:col-span-2 md:col-span-6 lg:col-span-3 space-y-4 text-center sm:text-left">
-            <Link href="/" className="inline-block" aria-label={`${platformName} Home`}>
-              <span className="text-2xl font-black text-white tracking-tight">
-                {platformName}
-              </span>
-            </Link>
-            <p className="text-xs text-slate-400 leading-relaxed max-w-xs mx-auto sm:mx-0 font-medium">
-              India&apos;s trusted home services platform. Connecting verified professionals for home repairs, maintenance, and personal care at your doorstep.
-            </p>
-            <div className="flex items-center justify-center sm:justify-start gap-2 text-emerald-400">
-              <ShieldCheck className="h-4 w-4" />
-              <span className="text-[10px] font-bold uppercase tracking-widest">100% Verified Professionals</span>
-            </div>
-            
-            {/* Social Links */}
-            <div className="flex items-center justify-center sm:justify-start gap-2 pt-2">
-              {socialMap.map((s, idx) => {
-                const Icon = s.icon;
-                return (
-                  <a
-                    key={idx}
-                    href={s.href!}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    aria-label={s.name}
-                    className="w-8 h-8 rounded-xl bg-slate-800 border border-slate-700 flex items-center justify-center text-slate-400 hover:text-white hover:bg-[#1D2B83] transition-all"
-                  >
-                    <Icon className="text-sm" />
-                  </a>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* Col 2: Explore Links (span 2) */}
-          <div className="col-span-1 sm:col-span-1 md:col-span-2 lg:col-span-2 text-center sm:text-left">
-            <h3 className="text-xs font-black uppercase tracking-widest text-white mb-4 underline decoration-[#1D2B83] decoration-2 underline-offset-4">
-              Explore
-            </h3>
-            <ul className="space-y-2.5">
-              {exploreLinks.map((link) => (
-                <li key={link.name}>
-                  <Link
-                    href={link.href}
-                    className="text-xs font-semibold text-slate-400 hover:text-white transition-colors"
-                  >
-                    {link.name}
-                  </Link>
-                </li>
-              ))}
-            </ul>
-          </div>
-
-          {/* Col 3: For Service Professionals (span 2) */}
-          <div className="col-span-1 sm:col-span-1 md:col-span-2 lg:col-span-2 text-center sm:text-left">
-            <h3 className="text-xs font-black uppercase tracking-widest text-emerald-400 mb-4 underline decoration-emerald-500 decoration-2 underline-offset-4">
-              For Professionals
-            </h3>
-            <ul className="space-y-2.5">
-              {providerLinks.map((link) => (
-                <li key={link.name}>
-                  <Link
-                    href={link.href}
-                    className="text-xs font-semibold text-slate-300 hover:text-emerald-400 transition-colors"
-                  >
-                    {link.name}
-                  </Link>
-                </li>
-              ))}
-            </ul>
-          </div>
-
-          {/* Col 4: Legal Policies (span 2) */}
-          <div className="col-span-1 sm:col-span-1 md:col-span-2 lg:col-span-2 text-center sm:text-left">
-            <h3 className="text-xs font-black uppercase tracking-widest text-white mb-4 underline decoration-[#1D2B83] decoration-2 underline-offset-4">
-              Legal &amp; Trust
-            </h3>
-            <ul className="space-y-2.5">
-              {legalLinks.map((link) => (
-                <li key={link.name}>
-                  <Link
-                    href={link.href}
-                    className="text-xs font-semibold text-slate-400 hover:text-white transition-colors"
-                  >
-                    {link.name}
-                  </Link>
-                </li>
-              ))}
-            </ul>
-          </div>
-
-          {/* Col 5: Support & Contact (span 3) */}
-          <div className="col-span-1 sm:col-span-2 md:col-span-6 lg:col-span-3 text-center sm:text-left space-y-4">
-            <h3 className="text-xs font-black uppercase tracking-widest text-white mb-2 underline decoration-[#1D2B83] decoration-2 underline-offset-4">
-              Support &amp; Contact
-            </h3>
-
-            {/* Quick Help Center Link */}
-            <div className="flex items-center justify-center sm:justify-start gap-2">
-              <Link
-                href="/help"
-                className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-300 hover:text-white transition-colors"
-              >
-                <LifeBuoy className="w-3.5 h-3.5 text-blue-400" />
-                <span>Visit Help Center</span>
-              </Link>
-            </div>
-            
-            {/* Phone Support Card */}
-            <a
-              href={`tel:${supportPhone.replace(/[^0-9+]/g, '')}`}
-              aria-label={`Call ${platformName} Official Support`}
-              className="p-3 bg-slate-800 hover:bg-slate-700/80 rounded-2xl border border-slate-700/80 flex items-center justify-center sm:justify-start gap-3 text-emerald-400 transition-all group shadow-sm"
+    <footer className="bg-[var(--home-dark)] pt-16 pb-8 text-[var(--home-dark-mute)]">
+      <div className="mx-auto max-w-7xl px-5 sm:px-8">
+        <div className="grid gap-x-8 gap-y-12 sm:grid-cols-2 lg:grid-cols-12">
+          <div className="sm:col-span-2 lg:col-span-3">
+            <Link
+              href="/"
+              aria-label={`${platformName} home`}
+              className="text-[19px] font-semibold tracking-[-0.02em] text-[var(--home-dark-text)]!"
             >
-              <PhoneCall className="h-4 w-4 group-hover:scale-110 transition-transform flex-shrink-0" />
-              <div className="text-left">
-                <div className="text-xs font-black text-white tracking-wide">{supportPhone}</div>
-                <div className="text-[10px] text-slate-400 font-medium flex items-center gap-1">
-                  <Clock className="w-3 h-3 text-emerald-400" /> {workingHours}
-                </div>
-              </div>
-            </a>
+              {platformName}
+            </Link>
 
-            {/* Contact Details */}
-            <div className="text-xs text-slate-400 space-y-1.5 pt-1">
-              <p className="flex items-center justify-center sm:justify-start gap-1.5 text-slate-300 font-semibold">
-                <Mail className="h-3.5 w-3.5 text-blue-400 flex-shrink-0" />
-                <a href={`mailto:${supportEmail}`} className="hover:text-white transition-colors">{supportEmail}</a>
-              </p>
-              <p className="flex items-center justify-center sm:justify-start gap-1.5 text-emerald-400 text-[11px] font-semibold">
-                <ShieldCheck className="h-3.5 w-3.5 text-emerald-400 flex-shrink-0" /> DPO: <code>dpo@bharatclap.com</code>
-              </p>
-              <p className="flex items-start justify-center sm:justify-start gap-1.5 text-[11px] text-slate-400 leading-snug">
-                <MapPin className="h-3.5 w-3.5 text-red-400 flex-shrink-0 mt-0.5" />
-                <span>{companyAddress}</span>
-              </p>
-              {gstNumber && (
-                <p className="flex items-center justify-center sm:justify-start gap-1.5 text-[10px] text-slate-500 font-mono">
-                  <FileText className="h-3 w-3 text-slate-500" /> GST: {gstNumber}
-                </p>
-              )}
-            </div>
+            <p className="mt-4 max-w-[30ch] text-[13px] leading-relaxed">
+              Home repairs, cleaning and installation in Bengaluru, booked with
+              verified professionals.
+            </p>
+
+            <p className="mt-5 flex items-center gap-2 text-[12.5px] text-[var(--home-dark-text)]">
+              <ShieldCheck
+                size={14}
+                strokeWidth={1.75}
+                className="text-[var(--home-dark-mute)]"
+                aria-hidden
+              />
+              Verified professionals, every booking
+            </p>
+
+            {socialMap.length > 0 && (
+              <div className="mt-6 flex items-center gap-2">
+                {socialMap.map((social) => {
+                  const Icon = social.icon;
+                  return (
+                    <a
+                      key={social.name}
+                      href={social.href!}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      aria-label={social.name}
+                      className="flex h-8 w-8 items-center justify-center rounded-md border border-[var(--home-dark-line)] transition-colors hover:border-[var(--home-dark-mute)] hover:text-[var(--home-dark-text)]!"
+                    >
+                      <Icon className="text-[13px]" />
+                    </a>
+                  );
+                })}
+              </div>
+            )}
           </div>
 
+          <LinkColumn title="Explore" links={exploreLinks} />
+          <LinkColumn title="For professionals" links={providerLinks} />
+          <LinkColumn title="Legal" links={legalLinks} />
+
+          <div className="sm:col-span-2 lg:col-span-3">
+            <h3 className="text-[13px] font-medium text-[var(--home-dark-text)]">
+              Contact
+            </h3>
+
+            <ul className="mt-4 space-y-3 text-[13px]">
+              <li>
+                {supportPhone && (
+                  <a
+                    href={`tel:${supportPhone.replace(/[^0-9+]/g, "")}`}
+                    aria-label={`Call ${platformName} support`}
+                    className="inline-flex items-center gap-2.5 text-[14px] text-[var(--home-dark-text)]! transition-colors hover:text-white!"
+                  >
+                    <PhoneCall size={14} strokeWidth={1.75} aria-hidden />
+                    <span className="home-tnum">{supportPhone}</span>
+                  </a>
+                )}
+                <p className="mt-1.5 pl-[26px] text-[12.5px]">{workingHours}</p>
+              </li>
+              <li>
+                <a
+                  href={`mailto:${supportEmail}`}
+                  className="inline-flex items-center gap-2.5 transition-colors hover:text-[var(--home-dark-text)]!"
+                >
+                  <Mail size={14} strokeWidth={1.75} aria-hidden />
+                  {supportEmail}
+                </a>
+              </li>
+              {companyAddress && (
+                <li className="flex items-start gap-2.5 leading-relaxed">
+                  <MapPin size={14} strokeWidth={1.75} className="mt-0.5 shrink-0" aria-hidden />
+                  <span>{companyAddress}</span>
+                </li>
+              )}
+              <li className="flex items-start gap-2.5 text-[12.5px]">
+                <ShieldCheck size={14} strokeWidth={1.75} className="mt-0.5 shrink-0" aria-hidden />
+                <span>
+                  Data protection officer{" "}
+                  <a
+                    href="mailto:dpo@bharatclap.in"
+                    className="underline! underline-offset-2 transition-colors hover:text-[var(--home-dark-text)]!"
+                  >
+                    dpo@bharatclap.in
+                  </a>
+                </span>
+              </li>
+              {gstNumber && (
+                <li className="home-tnum pl-[26px] text-[11.5px]">GST {gstNumber}</li>
+              )}
+            </ul>
+          </div>
         </div>
 
-        {/* Bottom Bar with Dynamic Platform Version & Build Number */}
-        <div className="border-t border-slate-800 pt-6 flex flex-col sm:flex-row items-center justify-between gap-4 text-center sm:text-left text-[11px] font-medium text-slate-500">
-          <div>
+        <div className="mt-14 flex flex-col gap-4 border-t border-[var(--home-dark-line)] pt-6 sm:flex-row sm:items-center sm:justify-between">
+          <p className="text-[12px]">
             © {new Date().getFullYear()} {companyName}. All rights reserved.
-          </div>
-          <div className="flex flex-wrap items-center justify-center gap-3 text-xs font-semibold">
-            <Link href="/privacy" className="hover:text-slate-300">Privacy</Link>
-            <span>•</span>
-            <Link href="/terms" className="hover:text-slate-300">Terms</Link>
-            <span>•</span>
-            <Link href="/support" className="hover:text-slate-300">Support Center</Link>
-            <span className="px-2.5 py-0.5 bg-slate-800 text-blue-400 rounded-md font-mono text-[10px] border border-slate-700">
-              v{appVersion} (build {buildNumber})
+          </p>
+
+          <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-[12px]">
+            <Link href="/privacy" className="transition-colors hover:text-[var(--home-dark-text)]!">
+              Privacy
+            </Link>
+            <Link href="/terms" className="transition-colors hover:text-[var(--home-dark-text)]!">
+              Terms
+            </Link>
+            <Link href="/support" className="transition-colors hover:text-[var(--home-dark-text)]!">
+              Support center
+            </Link>
+            <span className="home-tnum whitespace-nowrap">
+              v{appVersion} · build {buildNumber}
             </span>
           </div>
         </div>

@@ -2,6 +2,8 @@
 
 import React, { useState, useEffect } from 'react';
 import Modal from '@/components/admin/common/Modal';
+import { apiClient } from '@/config/api';
+import { message } from 'antd';
 import {
   Calendar, Clock, MapPin, Phone, User,
   CheckCircle2, AlertCircle, X, Play, CheckCircle, Camera, Navigation
@@ -29,8 +31,26 @@ export default function BookingDetailModal({
   actionLoading
 }: BookingDetailModalProps) {
   const [updating, setUpdating] = useState(false);
+  const [callBusy, setCallBusy] = useState(false);
   const [beforePhotos, setBeforePhotos] = useState<string[]>([]);
   const [afterPhotos, setAfterPhotos] = useState<string[]>([]);
+
+  const startMaskedCall = async () => {
+    const bid = booking?._id || booking?.booking_id_raw;
+    if (!bid) {
+      message.error("Booking is not ready for a call yet.");
+      return;
+    }
+    try {
+      setCallBusy(true);
+      const res = await apiClient.post(`/masking/bookings/${bid}/call`);
+      message.success(res.data?.message || "Connecting your call — the customer will receive a call from our private number.");
+    } catch (err: any) {
+      message.error(err?.response?.data?.message || "Could not start the call. Please try again.");
+    } finally {
+      setCallBusy(false);
+    }
+  };
 
   useEffect(() => {
     if (booking) {
@@ -87,7 +107,7 @@ export default function BookingDetailModal({
       size="lg"
       footer={
         <div className="flex items-center justify-end gap-3 w-full">
-          <button
+          <button type="button"
             onClick={onClose}
             className="px-6 py-2.5 text-sm font-bold text-slate-500 hover:bg-slate-100 rounded-xl transition-all"
           >
@@ -96,7 +116,7 @@ export default function BookingDetailModal({
 
           {booking.status === "Pending" && (
             <div className="flex items-center gap-2">
-              <button
+              <button type="button"
                 onClick={() => handleStatusChange("Accepted")}
                 disabled={updating}
                 className="px-6 py-2.5 bg-primary text-white text-sm font-bold rounded-xl hover:bg-primary-dark transition-all shadow-lg shadow-primary/20 flex items-center gap-2 disabled:opacity-50"
@@ -104,7 +124,7 @@ export default function BookingDetailModal({
                 <CheckCircle2 className="h-4 w-4" />
                 {updating ? "Processing..." : "Accept Booking"}
               </button>
-              <button
+              <button type="button"
                 onClick={() => handleStatusChange("Rejected")}
                 disabled={updating}
                 className="px-6 py-2.5 bg-rose-50 text-rose-600 text-sm font-bold rounded-xl hover:bg-rose-100 transition-all border border-rose-100 disabled:opacity-50"
@@ -116,7 +136,7 @@ export default function BookingDetailModal({
 
           {(booking.status === "Accepted" || booking.status === "Confirmed") && (
             booking.rawStatus === "waiting_start_otp" ? (
-              <button
+              <button type="button"
                 onClick={() => {
                   onOpenOtpModal?.(booking, 'start');
                   onClose();
@@ -128,7 +148,7 @@ export default function BookingDetailModal({
                 Verify Start OTP
               </button>
             ) : (
-              <button
+              <button type="button"
                 onClick={async () => {
                   if (onStartService) {
                     await onStartService(booking, beforePhotos);
@@ -146,7 +166,7 @@ export default function BookingDetailModal({
 
           {(booking.status === "In Progress" || booking.status === "In progress") && (
             booking.rawStatus === "waiting_end_otp" ? (
-              <button
+              <button type="button"
                 onClick={() => {
                   onOpenOtpModal?.(booking, 'end');
                   onClose();
@@ -158,7 +178,7 @@ export default function BookingDetailModal({
                 Verify End OTP
               </button>
             ) : (
-              <button
+              <button type="button"
                 onClick={async () => {
                   if (onFinishService) {
                     await onFinishService(booking, afterPhotos);
@@ -221,7 +241,14 @@ export default function BookingDetailModal({
             </div>
             <div>
               <span className="text-xs font-black text-slate-400 uppercase tracking-wider block mb-1">Contact</span>
-              <span className="text-sm font-bold text-slate-900">{booking.phone}</span>
+              <button type="button"
+                onClick={startMaskedCall}
+                disabled={callBusy}
+                className="text-sm font-bold text-indigo-600 hover:underline disabled:opacity-60 text-left"
+              >
+                {callBusy ? "Connecting…" : "Call Customer"}
+              </button>
+              <span className="block text-[10px] text-slate-400 mt-0.5">Number stays private via our masked bridge</span>
             </div>
           </div>
           <div className="flex items-start gap-3 p-4 bg-white rounded-2xl border border-slate-100">
@@ -257,15 +284,15 @@ export default function BookingDetailModal({
             <div className="grid grid-cols-3 gap-3 pt-2">
               <div className="bg-white p-3 rounded-xl border border-indigo-100">
                 <span className="block text-[10px] font-black text-slate-400 uppercase tracking-wider">Distance</span>
-                <span className="text-sm font-black text-slate-900">{booking.estimatedDistance || 4.5} km</span>
+                <span className="text-sm font-black text-slate-900">{booking.estimatedDistance != null ? `${booking.estimatedDistance} km` : '—'}</span>
               </div>
               <div className="bg-white p-3 rounded-xl border border-indigo-100">
                 <span className="block text-[10px] font-black text-slate-400 uppercase tracking-wider">Travel Time</span>
-                <span className="text-sm font-black text-slate-900">⏱ {booking.estimatedTravelMinutes || 18} mins</span>
+                <span className="text-sm font-black text-slate-900">⏱ {booking.estimatedTravelMinutes != null ? `${booking.estimatedTravelMinutes} mins` : '—'}</span>
               </div>
               <div className="bg-white p-3 rounded-xl border border-indigo-100">
                 <span className="block text-[10px] font-black text-slate-400 uppercase tracking-wider">Estimated Arrival</span>
-                <span className="text-sm font-black text-indigo-700">{booking.estimatedArrivalTime || '3:42 PM'}</span>
+                <span className="text-sm font-black text-indigo-700">{booking.estimatedArrivalTime || '—'}</span>
               </div>
             </div>
           </div>

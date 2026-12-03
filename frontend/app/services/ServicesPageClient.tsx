@@ -5,21 +5,33 @@ import Navbar from "@/components/common/Navbar";
 import Footer from "@/components/common/Footer";
 import ServicesListing from "@/components/services/ServicesListing";
 
+/**
+ * Placeholder for the first paint of the listing. It is built from the same
+ * surfaces the real cards use, so nothing flashes in a different language, and it
+ * stays still: a spinner says the page is working, which the skeleton already says.
+ */
+const ListingSkeleton = () => (
+  <div className="mx-auto max-w-7xl px-5 py-12 sm:px-8 sm:py-16">
+    <div className="h-9 w-32 rounded-[10px] bg-[#F1E9DD]" />
+    <div className="mt-10 space-y-3">
+      {[...Array(4)].map((_, i) => (
+        <div key={i} className="h-[104px] rounded-2xl border border-[var(--home-line)] bg-[var(--home-raised)]" />
+      ))}
+    </div>
+  </div>
+);
+
 const ServicesPageClient = () => {
   return (
-    <main className="min-h-screen bg-[#FCF8FF]">
+    <>
       <Navbar />
-      
-      <Suspense fallback={
-        <div className="min-h-screen bg-[#FCF8FF] flex items-center justify-center">
-          <div className="w-12 h-12 border-4 border-[#1D2B83] border-t-transparent rounded-full animate-spin" />
-        </div>
-      }>
+
+      <Suspense fallback={<ListingSkeleton />}>
         <ServicesListing />
       </Suspense>
 
       <Footer />
-    </main>
+    </>
   );
 };
 

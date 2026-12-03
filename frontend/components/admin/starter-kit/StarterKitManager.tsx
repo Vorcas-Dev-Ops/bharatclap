@@ -50,7 +50,7 @@ export default function StarterKitManager() {
               const isActive = activeTab === tab.id;
               const Icon = tab.icon;
               return (
-                <button
+                <button type="button"
                   key={tab.id}
                   onClick={() => {
                     setActiveTab(tab.id);

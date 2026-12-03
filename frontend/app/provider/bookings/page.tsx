@@ -107,6 +107,7 @@ export default function BookingsPage() {
   const [otpError, setOtpError] = useState('');
   const [otpLoading, setOtpLoading] = useState(false);
   const [resendTimer, setResendTimer] = useState(0);
+  const [callBusyId, setCallBusyId] = useState<string | null>(null);
   const [actionLoading, setActionLoading] = useState<string | null>(null);
   const [beforePhotos, setBeforePhotos] = useState<string[]>([]);
 
@@ -315,8 +316,8 @@ export default function BookingsPage() {
               booking_time: b.booking_time,
               beforePhotos: b.beforePhotos || [],
               afterPhotos: b.afterPhotos || [],
-              estimatedDistance: b.estimatedDistance || 4.5,
-              estimatedTravelMinutes: b.estimatedTravelMinutes || 18,
+              estimatedDistance: b.estimatedDistance ?? null,
+              estimatedTravelMinutes: b.estimatedTravelMinutes ?? null,
               estimatedArrivalTime: b.estimatedArrivalTime ? new Date(b.estimatedArrivalTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : null,
               navigationUrl: (() => {
                 // ponytail: Address model has latitude/longitude at top level, or location.coordinates [lng, lat]
@@ -351,6 +352,26 @@ export default function BookingsPage() {
     } finally {
       setLoading(false);
       isFetchingRef.current = false;
+    }
+  };
+
+  // Number masking: the provider never receives the customer's real number (the
+  // booking API redacts it). Calls route through the company-bridged
+  // click-to-call, the same endpoint the partner app uses.
+  const handleMaskedCall = async (booking: any) => {
+    const bid = booking?._id || booking?.booking_id_raw;
+    if (!bid) {
+      messageApi.error("Booking is not ready for a call yet.");
+      return;
+    }
+    try {
+      setCallBusyId(String(bid));
+      const res = await apiClient.post(`/masking/bookings/${bid}/call`);
+      messageApi.success(res.data?.message || "Connecting the call — answer when our number rings; the customer is dialed too.");
+    } catch (err: any) {
+      messageApi.error(err?.response?.data?.message || "Could not start the call. Please try again.");
+    } finally {
+      setCallBusyId(null);
     }
   };
 
@@ -579,7 +600,6 @@ export default function BookingsPage() {
           isOpen={!!paymentModalBooking}
           onClose={() => setPaymentModalBooking(null)}
           booking={paymentModalBooking}
-          providerUpiId="bharatclap.provider@upi"
           providerDisplayName="BharatClap Partner"
           onPaymentSuccess={() => {
             messageApi.success("Payment confirmed & service completed!");
@@ -599,7 +619,7 @@ export default function BookingsPage() {
           />
           {/* Modal content */}
           <div className="relative z-10 w-full max-w-md bg-white rounded-3xl p-8 border border-slate-100 shadow-2xl animate-in zoom-in-95 duration-200">
-            <button 
+            <button type="button" 
               onClick={() => setOtpModalOpen(false)}
               className="absolute top-5 right-5 p-1.5 rounded-xl bg-slate-50 hover:bg-slate-100 text-slate-400 hover:text-slate-600 transition-colors"
             >
@@ -620,7 +640,7 @@ export default function BookingsPage() {
 
             <div className="space-y-5">
               <div>
-                <input
+                <input aria-label="------"
                   type="text"
                   maxLength={6}
                   value={otpValue}
@@ -671,7 +691,7 @@ export default function BookingsPage() {
               )}
 
               <div className="flex gap-3">
-                <button
+                <button type="button"
                   onClick={handleVerifyOtp}
                   disabled={otpLoading || (otpValue.length !== 4 && otpValue.length !== 6)}
                   className="flex-1 py-3.5 bg-[#1D2B83] hover:bg-[#162268] text-white rounded-xl font-bold text-xs uppercase tracking-widest transition-colors shadow-lg shadow-blue-900/10 disabled:opacity-50"
@@ -686,7 +706,7 @@ export default function BookingsPage() {
                     Resend code in <span className="text-[#1D2B83] font-black">{Math.floor(resendTimer / 60)}:{String(resendTimer % 60).padStart(2, '0')}</span>
                   </span>
                 ) : (
-                  <button
+                  <button type="button"
                     onClick={handleResendOtp}
                     disabled={otpLoading}
                     className="text-[11px] font-black text-[#1D2B83] hover:text-[#162268] uppercase tracking-widest transition-colors disabled:opacity-50"
@@ -720,7 +740,7 @@ export default function BookingsPage() {
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6">
           <div className="bg-white p-1 rounded-xl border border-slate-100 shadow-sm flex items-center gap-1 max-w-full overflow-hidden shrink-0">
             {tabs.map((tab) => (
-              <button
+              <button type="button"
                 key={tab}
                 onClick={() => setActiveTab(tab)}
                 className={`px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-all ${activeTab === tab
@@ -736,7 +756,7 @@ export default function BookingsPage() {
           <div className="flex items-center gap-2 w-full lg:w-auto">
             <div className="flex items-center gap-3 bg-white px-5 py-3 rounded-2xl border border-slate-100 shadow-sm w-full lg:min-w-[320px]">
               <Search className="h-5 w-5 text-slate-400" />
-              <input
+              <input aria-label="Search by customer name or ID"
                 type="text"
                 placeholder="Search by customer name or ID..."
                 value={searchQuery}
@@ -746,7 +766,7 @@ export default function BookingsPage() {
             </div>
 
             <div className="relative">
-              <button
+              <button type="button"
                 onClick={() => (document.getElementById('date-picker') as HTMLInputElement).showPicker()}
                 className={`p-3 border rounded-2xl transition-all shadow-sm flex items-center gap-2 ${selectedDate ? "bg-primary/10 border-primary text-primary" : "bg-white border-slate-200 text-slate-500 hover:bg-slate-50"
                   }`}
@@ -762,7 +782,7 @@ export default function BookingsPage() {
                 className="absolute opacity-0 pointer-events-none"
               />
               {selectedDate && (
-                <button
+                <button type="button"
                   onClick={() => setSelectedDate("")}
                   className="absolute -top-1 -right-1 p-1 bg-rose-500 text-white rounded-full shadow-lg"
                 >
@@ -772,7 +792,7 @@ export default function BookingsPage() {
             </div>
 
             <div className="relative">
-              <button
+              <button type="button"
                 onClick={() => setIsFilterOpen(!isFilterOpen)}
                 className={`flex items-center gap-2 px-5 py-3 border rounded-2xl font-bold text-sm transition-all shadow-sm shrink-0 ${isFilterOpen ? "bg-primary text-white border-primary" : "bg-white border-slate-200 text-slate-700 hover:bg-slate-50"
                   }`}
@@ -790,7 +810,7 @@ export default function BookingsPage() {
                     { id: 'price_high', label: 'Price: High to Low' },
                     { id: 'price_low', label: 'Price: Low to High' },
                   ].map((option) => (
-                    <button
+                    <button type="button"
                       key={option.id}
                       onClick={() => {
                         setSortBy(option.id);
@@ -822,7 +842,7 @@ export default function BookingsPage() {
               </div>
               <h3 className="text-lg font-bold text-slate-900 mb-2">Failed to load bookings</h3>
               <p className="text-slate-500 font-medium text-sm mb-6 leading-relaxed">{error}</p>
-              <button
+              <button type="button"
                 onClick={() => fetchBookings(page)}
                 className="px-6 py-3 bg-[#1D2B83] text-white rounded-2xl font-bold text-sm hover:bg-[#162268] transition-colors"
               >
@@ -875,13 +895,13 @@ export default function BookingsPage() {
                           <div className="p-1.5 bg-slate-50 rounded-lg shrink-0">
                             <Phone className="h-4 w-4 text-slate-500" />
                           </div>
-                          <a 
-                            href={`tel:${booking.phone}`} 
-                            onClick={(e) => e.stopPropagation()} 
-                            className="text-sm font-bold text-primary hover:underline"
+                          <button type="button"
+                            onClick={(e) => { e.stopPropagation(); handleMaskedCall(booking); }}
+                            disabled={callBusyId === String(booking._id || booking.booking_id_raw)}
+                            className="text-sm font-bold text-primary hover:underline disabled:opacity-60"
                           >
-                            {booking.phone}
-                          </a>
+                            {callBusyId === String(booking._id || booking.booking_id_raw) ? "Connecting…" : "Call Customer (masked bridge)"}
+                          </button>
                         </div>
                       </div>
                     </div>
@@ -907,14 +927,14 @@ export default function BookingsPage() {
                               </span>
                             )}
                             <div className="flex items-center gap-2">
-                              <button
+                              <button type="button"
                                 onClick={(e) => { e.stopPropagation(); handleUpdateStatus(booking._id, "Accepted", booking.isRequest); }}
                                 className="flex items-center gap-2 px-5 py-2 bg-primary text-white rounded-xl font-bold text-xs hover:bg-primary-dark transition-all shadow-md shadow-primary/20"
                               >
                                 <Check className="h-4 w-4" />
                                 Accept
                               </button>
-                              <button
+                              <button type="button"
                                 onClick={(e) => { e.stopPropagation(); handleUpdateStatus(booking._id, "Rejected", booking.isRequest); }}
                                 className="p-2 bg-rose-50 text-rose-600 rounded-xl hover:bg-rose-100 transition-all border border-rose-100"
                               >
@@ -923,7 +943,7 @@ export default function BookingsPage() {
                             </div>
                           </>
                         ) : booking.rawStatus === "confirmed" || booking.rawStatus === "accepted" || booking.rawStatus === "ready_confirmed" ? (
-                          <button
+                          <button type="button"
                             onClick={(e) => { e.stopPropagation(); setJourneyModalBooking(booking); }}
                             className="flex items-center gap-2 px-6 py-2.5 bg-indigo-600 text-white rounded-xl font-bold text-sm hover:bg-indigo-700 transition-all shadow-md shadow-indigo-100"
                           >
@@ -931,7 +951,7 @@ export default function BookingsPage() {
                             Start Journey
                           </button>
                         ) : booking.rawStatus === "on_the_way" ? (
-                          <button
+                          <button type="button"
                             onClick={(e) => { e.stopPropagation(); handleUpdateStatus(booking._id, "reached"); }}
                             className="flex items-center gap-2 px-6 py-2.5 bg-emerald-600 text-white rounded-xl font-bold text-sm hover:bg-emerald-700 transition-all shadow-md shadow-emerald-100"
                           >
@@ -939,7 +959,7 @@ export default function BookingsPage() {
                             I've Arrived
                           </button>
                         ) : booking.rawStatus === "reached" || booking.rawStatus === "arrived" || booking.rawStatus === "waiting_start_otp" ? (
-                          <button
+                          <button type="button"
                             onClick={(e) => { e.stopPropagation(); handleOpenOtpModal(booking, 'start'); }}
                             className="flex items-center gap-2 px-6 py-2.5 bg-blue-600 text-white rounded-xl font-bold text-sm hover:bg-blue-700 transition-all shadow-md shadow-blue-100"
                           >
@@ -947,7 +967,7 @@ export default function BookingsPage() {
                             Enter Start OTP
                           </button>
                         ) : booking.rawStatus === "service_completed" && booking.payment_status !== 'paid' ? (
-                          <button
+                          <button type="button"
                             onClick={(e) => { e.stopPropagation(); setPaymentModalBooking(booking); }}
                             className="flex items-center gap-2 px-6 py-2.5 bg-emerald-600 text-white rounded-xl font-bold text-sm hover:bg-emerald-700 transition-all shadow-md shadow-emerald-100"
                           >
@@ -955,7 +975,7 @@ export default function BookingsPage() {
                             Show QR / Collect Cash
                           </button>
                         ) : booking.status === "In Progress" || booking.rawStatus === "in_progress" || booking.rawStatus === "waiting_end_otp" ? (
-                          <button
+                          <button type="button"
                             onClick={(e) => { e.stopPropagation(); handleOpenOtpModal(booking, 'end'); }}
                             className="flex items-center gap-2 px-8 py-2.5 bg-purple-600 text-white rounded-xl font-bold text-sm hover:bg-purple-700 transition-all shadow-md shadow-purple-100"
                           >
@@ -994,7 +1014,9 @@ export default function BookingsPage() {
                           </div>
                           <div className="space-y-0.5">
                             <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Phone</span>
-                            <a href={`tel:${booking.phone}`} onClick={(e) => e.stopPropagation()} className="text-sm font-bold text-indigo-600 hover:underline block">{booking.phone}</a>
+                            <button type="button" onClick={(e) => { e.stopPropagation(); handleMaskedCall(booking); }} disabled={callBusyId === String(booking._id)} className="text-sm font-bold text-indigo-600 hover:underline block disabled:opacity-60">
+                              {callBusyId === String(booking._id) ? "Connecting…" : "Call Customer"}
+                            </button>
                           </div>
                           {booking.email && (
                             <div className="space-y-0.5 col-span-2">
@@ -1072,16 +1094,17 @@ export default function BookingsPage() {
                             <Navigation className="h-3.5 w-3.5" />
                             Open in Google Maps
                           </a>
-                          {booking.phone && booking.phone !== "N/A" && (
-                            <a
-                              href={`tel:${booking.phone}`}
-                              onClick={(e) => e.stopPropagation()}
-                              className="p-2.5 bg-emerald-50 text-emerald-600 rounded-xl hover:bg-emerald-100 transition-all border border-emerald-100"
+                          {booking._id && (
+                            <button type="button"
+                              onClick={(e) => { e.stopPropagation(); handleMaskedCall(booking); }}
+                              disabled={callBusyId === String(booking._id)}
+                              className="p-2.5 bg-emerald-50 text-emerald-600 rounded-xl hover:bg-emerald-100 transition-all border border-emerald-100 disabled:opacity-60"
+                              title="Call through the private masked bridge"
                             >
-                              <Phone className="h-4 w-4" />
-                            </a>
+                              <Phone className={`h-4 w-4 ${callBusyId === String(booking._id) ? "animate-pulse" : ""}`} />
+                            </button>
                           )}
-                          <button
+                          <button type="button"
                             onClick={(e) => { e.stopPropagation(); handleUpdateStatus(booking._id, "reached"); }}
                             className="flex-1 flex items-center justify-center gap-1.5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-xl transition-all shadow-sm"
                           >
@@ -1114,7 +1137,9 @@ export default function BookingsPage() {
                           </div>
                           <div className="space-y-0.5">
                             <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Phone</span>
-                            <a href={`tel:${booking.phone}`} onClick={(e) => e.stopPropagation()} className="text-sm font-bold text-indigo-600 hover:underline block">{booking.phone}</a>
+                            <button type="button" onClick={(e) => { e.stopPropagation(); handleMaskedCall(booking); }} disabled={callBusyId === String(booking._id)} className="text-sm font-bold text-indigo-600 hover:underline block disabled:opacity-60">
+                              {callBusyId === String(booking._id) ? "Connecting…" : "Call Customer"}
+                            </button>
                           </div>
                           {booking.email && (
                             <div className="space-y-0.5 col-span-2">
@@ -1123,7 +1148,7 @@ export default function BookingsPage() {
                             </div>
                           )}
                         </div>
-                        <button
+                        <button type="button"
                           onClick={(e) => { e.stopPropagation(); handleStartService(booking, []); }}
                           className="w-full flex items-center justify-center gap-2 py-3 bg-blue-600 hover:bg-blue-700 text-white text-sm font-bold rounded-xl transition-all shadow-md shadow-blue-200"
                         >
@@ -1191,7 +1216,7 @@ export default function BookingsPage() {
         {/* Pagination Controls */}
         {totalPages > 1 && (
           <div className="flex justify-between items-center mt-8 bg-white p-4 rounded-[24px] border border-slate-100 shadow-sm">
-            <button
+            <button type="button"
               disabled={page === 1}
               onClick={() => setPage(page - 1)}
               className="px-6 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-2xl disabled:opacity-50 transition-all text-sm"
@@ -1201,7 +1226,7 @@ export default function BookingsPage() {
             <span className="text-sm font-bold text-[#1D2B83]">
               Page {page} of {totalPages}
             </span>
-            <button
+            <button type="button"
               disabled={page === totalPages}
               onClick={() => setPage(page + 1)}
               className="px-6 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-2xl disabled:opacity-50 transition-all text-sm"

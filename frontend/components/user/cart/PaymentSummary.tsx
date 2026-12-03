@@ -74,14 +74,14 @@ export default function PaymentSummary({
         {/* Coupon Code */}
         <div className="relative mb-8">
           <AntTag className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 border-none bg-transparent" />
-          <input 
+          <input aria-label="Coupon Code" 
             type="text"
             placeholder="Coupon Code"
             value={couponCode}
             onChange={(e) => setCouponCode(e.target.value.toUpperCase())}
             className="w-full h-14 pl-12 pr-28 bg-slate-50 border border-transparent focus:border-[#1D2B83]/20 focus:bg-white rounded-2xl outline-none transition-all text-sm font-bold text-slate-700"
           />
-          <button 
+          <button type="button" 
             onClick={() => (couponCode === "FIXVO50" || couponCode === "BHARATCLAP50") ? messageApi.success("Promo code applied!") : messageApi.error("Invalid promo code")}
             className="absolute right-2 top-1/2 -translate-y-1/2 px-6 py-2.5 bg-slate-900 text-white text-[10px] font-black uppercase tracking-widest rounded-xl hover:bg-black transition-colors"
           >
@@ -89,7 +89,7 @@ export default function PaymentSummary({
           </button>
         </div>
 
-        <button 
+        <button type="button" 
           onClick={handleCheckout}
           className="w-full h-16 bg-[#1D2B83] hover:bg-blue-800 text-white font-black uppercase tracking-[0.2em] rounded-[1.25rem] shadow-2xl shadow-blue-900/30 transition-all active:scale-[0.98] flex items-center justify-center gap-3"
         >

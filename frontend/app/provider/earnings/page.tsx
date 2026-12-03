@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useState, useEffect, useMemo, useRef } from "react";
 import { API_URL } from "@/config/api";
 import { authFetch } from "@/utils/authFetch";
 import {
@@ -249,6 +249,8 @@ export default function EarningsPage() {
   const [selectedSettlement, setSelectedSettlement] = useState<any>(null);
   const [walletTxns, setWalletTxns] = useState<any[]>([]);
   const [showHubModal, setShowHubModal] = useState(false);
+  const codRemitAttempt = useRef<{ key: string; amount: number } | null>(null);
+  const packageAttempts = useRef<Record<string, { key: string; packageId: string }>>({});
 
   // Bank Form State
   const [bankForm, setBankForm] = useState({
@@ -354,18 +356,35 @@ export default function EarningsPage() {
     }
   };
 
-  const handleRemitCOD = async () => {
+  const handleRemitCOD = async (method: "wallet" | "online" = "wallet") => {
     if (!data || data.codDues <= 0) return;
+    const amount = Number(data.codDues);
+    if (!Number.isFinite(amount) || amount <= 0) {
+      messageApi.error("Outstanding COD dues are unavailable. Please refresh and try again.");
+      return;
+    }
+
+    if (!codRemitAttempt.current || codRemitAttempt.current.amount !== amount) {
+      const attemptId = typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+        ? crypto.randomUUID()
+        : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+      codRemitAttempt.current = { key: `COD-REMIT-${attemptId}`, amount };
+    }
+    const idempotencyKey = codRemitAttempt.current.key;
+
     try {
       setRemitting(true);
       const res = await authFetch(`${API_URL}/providers/wallet/remit-cod`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ amount: data.codDues }),
+        headers: {
+          "Content-Type": "application/json",
+          "Idempotency-Key": idempotencyKey,
+        },
+        body: JSON.stringify({ amount, paymentMethod: method, idempotency_key: idempotencyKey }),
       });
 
       if (!res.ok) {
-        const errData = await res.json();
+        const errData = await res.json().catch(() => ({}));
         messageApi.error(errData.message || "Failed to remit COD dues");
         return;
       }
@@ -373,15 +392,27 @@ export default function EarningsPage() {
       const remitRes = await res.json();
 
       if (remitRes.method === "wallet") {
+        codRemitAttempt.current = null;
         messageApi.success(remitRes.message || "COD dues paid successfully using wallet credit!");
         fetchData();
         return;
       }
 
+      if (remitRes.method === "online" && !remitRes.razorpayOrder) {
+        codRemitAttempt.current = null;
+        messageApi.success(remitRes.message || "COD remittance payment was already processed.");
+        fetchData();
+        return;
+      }
+
       if (remitRes.method === "online" && remitRes.razorpayOrder) {
+        if (!remitRes.key_id || !remitRes.dbOrderId || !remitRes.razorpayOrder.id) {
+          messageApi.error("Secure payment initialization is incomplete. Please try again.");
+          return;
+        }
         const orderToUse = remitRes.razorpayOrder;
         const options = {
-          key: remitRes.key_id || process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID || "rzp_test_mock",
+          key: remitRes.key_id,
           amount: orderToUse.amount,
           currency: orderToUse.currency || "INR",
           name: "BharatClap COD Remittance",
@@ -396,15 +427,17 @@ export default function EarningsPage() {
                   razorpay_payment_id: response.razorpay_payment_id,
                   razorpay_order_id: response.razorpay_order_id,
                   razorpay_signature: response.razorpay_signature,
-                  amount: remitRes.amount,
+                  dbOrderId: remitRes.dbOrderId,
                 }),
               });
 
               if (verifyRes.ok) {
+                codRemitAttempt.current = null;
                 messageApi.success("COD dues remitted successfully via online payment!");
                 fetchData();
               } else {
-                messageApi.error("Online payment verification failed.");
+                const errData = await verifyRes.json().catch(() => ({}));
+                messageApi.error(errData.message || "Online payment verification failed.");
               }
             } catch (err) {
               messageApi.error("Error verifying payment.");
@@ -415,7 +448,10 @@ export default function EarningsPage() {
 
         const rzp = new window.Razorpay(options);
         rzp.open();
+        return;
       }
+
+      messageApi.error("Payment method was not returned by the server. Please try again.");
     } catch (err: any) {
       messageApi.error(err.message || "Failed to process COD remittance");
     } finally {
@@ -426,12 +462,20 @@ export default function EarningsPage() {
   const handlePurchasePackage = async (pkg: any) => {
     try {
       setPurchasingPkgId(pkg._id);
+      const priorAttempt = packageAttempts.current[pkg._id];
+      if (!priorAttempt || priorAttempt.packageId !== pkg._id) {
+        const attemptId = typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+          ? crypto.randomUUID()
+          : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+        packageAttempts.current[pkg._id] = { key: `LEAD-PACKAGE-${attemptId}`, packageId: pkg._id };
+      }
+      const idempotencyKey = packageAttempts.current[pkg._id].key;
       const orderRes = await authFetch(
         `${API_URL}/providers/lead-packages/purchase`,
         {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ packageId: pkg._id }),
+          headers: { "Content-Type": "application/json", "Idempotency-Key": idempotencyKey },
+          body: JSON.stringify({ packageId: pkg._id, idempotency_key: idempotencyKey }),
         }
       );
 
@@ -451,11 +495,11 @@ export default function EarningsPage() {
 
       const orderToUse =
         orderData.razorpayOrder || orderData.rzpOrder || orderData.order;
+      if (!orderToUse?.id || !orderData.key_id || !orderData.dbOrderId) {
+        throw new Error("Secure payment initialization is incomplete. Please try again.");
+      }
       const options = {
-        key:
-          orderData.key_id ||
-          process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID ||
-          "rzp_test_mock",
+        key: orderData.key_id,
         amount: orderToUse.amount,
         currency: orderToUse.currency || "INR",
         name: "BharatClap Lead Package",
@@ -472,11 +516,13 @@ export default function EarningsPage() {
                   razorpay_payment_id: response.razorpay_payment_id,
                   razorpay_order_id: response.razorpay_order_id,
                   razorpay_signature: response.razorpay_signature,
+                  dbOrderId: orderData.dbOrderId,
                 }),
               }
             );
 
             if (verifyRes.ok) {
+              delete packageAttempts.current[pkg._id];
               messageApi.success(
                 `Package "${pkg.name}" purchased successfully!`
               );
@@ -644,14 +690,14 @@ export default function EarningsPage() {
             <p className="text-3xl font-black text-white">₹{derived.outstandingCod.toLocaleString('en-IN')}</p>
           </div>
           <div className="flex items-center gap-3 w-full md:w-auto">
-            <button
-              onClick={() => handleRemitCOD()}
+            <button type="button"
+              onClick={() => handleRemitCOD("online")}
               disabled={remitting}
               className="flex-1 md:flex-initial px-5 py-3 bg-emerald-500 hover:bg-emerald-600 text-white rounded-2xl text-xs font-black uppercase tracking-wider shadow-md transition-all flex items-center justify-center gap-2"
             >
               <CreditCard size={14} /> Pay Online (UPI / GPay)
             </button>
-            <button
+            <button type="button"
               onClick={() => setShowHubModal(true)}
               className="flex-1 md:flex-initial px-5 py-3 bg-white/10 hover:bg-white/20 text-white border border-white/20 rounded-2xl text-xs font-black uppercase tracking-wider transition-all flex items-center justify-center gap-2"
             >
@@ -878,7 +924,7 @@ export default function EarningsPage() {
               <h2 className="text-sm font-black text-slate-900">Settlement Ledger & History</h2>
               <div className="flex gap-1">
                 {FILTER_TABS.map((tab) => (
-                  <button
+                  <button type="button"
                     key={tab.id}
                     onClick={() => setTableFilter(tab.id)}
                     className={`px-3 py-1.5 rounded-xl text-[10px] font-black uppercase tracking-wider transition-all ${
@@ -1082,7 +1128,7 @@ export default function EarningsPage() {
               )}
             </div>
 
-            <button
+            <button type="button"
               onClick={() => setShowBankModal(true)}
               className="w-full mt-6 py-3 border border-slate-200 hover:bg-slate-50 rounded-xl text-xs font-black uppercase tracking-wider transition-all text-slate-700"
             >
@@ -1113,8 +1159,8 @@ export default function EarningsPage() {
               Remit your outstanding COD cash commission to BharatClap from your wallet credit balance.
             </p>
 
-            <button
-              onClick={handleRemitCOD}
+            <button type="button"
+              onClick={() => handleRemitCOD("wallet")}
               disabled={remitting || !data || data.codDues <= 0}
               className="w-full py-3.5 bg-rose-50 text-rose-600 hover:bg-rose-100 disabled:opacity-50 disabled:pointer-events-none rounded-xl text-xs font-black uppercase tracking-wider transition-all text-center"
             >
@@ -1161,7 +1207,7 @@ export default function EarningsPage() {
                             {pkg.leads + (pkg.bonusLeads || 0)} Leads • {pkg.validityDays}D
                           </span>
                         </div>
-                        <button
+                        <button type="button"
                           onClick={() => handlePurchasePackage(pkg)}
                           disabled={purchasingPkgId === pkg._id}
                           className="px-3 py-1.5 bg-white text-indigo-950 hover:bg-blue-50 font-black text-[9px] uppercase tracking-wider rounded-xl transition-all shadow-sm disabled:opacity-50"
@@ -1244,7 +1290,7 @@ export default function EarningsPage() {
           <div className="w-full max-w-md bg-white h-full shadow-2xl p-6 overflow-y-auto animate-in slide-in-from-right duration-300" onClick={e => e.stopPropagation()}>
             <div className="flex items-center justify-between mb-6">
               <h3 className="text-lg font-black text-slate-900">Settlement Timeline</h3>
-              <button onClick={() => setSelectedSettlement(null)} className="p-2 hover:bg-slate-100 rounded-xl"><X size={16} /></button>
+              <button type="button" onClick={() => setSelectedSettlement(null)} className="p-2 hover:bg-slate-100 rounded-xl"><X size={16} /></button>
             </div>
             <div className="space-y-3 mb-6">
               <div className="flex justify-between text-xs">
@@ -1299,7 +1345,7 @@ export default function EarningsPage() {
                   <p className="text-[10px] font-bold text-slate-400">Cash Deposit Locations</p>
                 </div>
               </div>
-              <button onClick={() => setShowHubModal(false)} className="text-slate-400 hover:text-slate-600"><X size={18} /></button>
+              <button type="button" onClick={() => setShowHubModal(false)} className="text-slate-400 hover:text-slate-600"><X size={18} /></button>
             </div>
 
             <div className="space-y-4">
@@ -1324,7 +1370,7 @@ export default function EarningsPage() {
               ))}
             </div>
 
-            <button onClick={() => setShowHubModal(false)} className="w-full py-3 bg-slate-100 text-slate-600 rounded-xl text-xs font-bold">
+            <button type="button" onClick={() => setShowHubModal(false)} className="w-full py-3 bg-slate-100 text-slate-600 rounded-xl text-xs font-bold">
               Remind Me Later
             </button>
           </div>

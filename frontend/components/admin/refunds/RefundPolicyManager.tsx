@@ -3,9 +3,10 @@
 import React, { useState, useEffect } from 'react';
 import { motion } from 'framer-motion';
 import { Save, Clock, Edit3, X, CheckCircle2, XCircle, ShieldAlert, FileText, Users, Calendar, Shield, Info } from 'lucide-react';
-import axios from 'axios';
+import { apiClient } from '@/config/api';
+import { API_BASE as API_URL } from '@/utils/apiBase';
+import { authHeaders } from "@/utils/sessionToken";
 
-const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000/api';
 
 export default function RefundPolicyManager() {
   const [policy, setPolicy] = useState({
@@ -23,9 +24,9 @@ export default function RefundPolicyManager() {
   const fetchPolicy = async () => {
     try {
       setIsLoading(true);
-      const token = localStorage.getItem('token') || localStorage.getItem('adminToken');
-      const response = await axios.get(`${API_URL}/admin/refund-policy`, {
-        headers: { Authorization: `Bearer ${token}` }
+
+      const response = await apiClient.get(`${API_URL}/admin/refund-policy`, {
+        headers: { ...authHeaders() }
       });
       if (response.data) {
         setPolicy(response.data);
@@ -47,9 +48,9 @@ export default function RefundPolicyManager() {
 
   const handleSave = async () => {
     try {
-      const token = localStorage.getItem('token') || localStorage.getItem('adminToken');
-      const response = await axios.put(`${API_URL}/admin/refund-policy`, policy, {
-        headers: { Authorization: `Bearer ${token}` }
+
+      const response = await apiClient.put(`${API_URL}/admin/refund-policy`, policy, {
+        headers: { ...authHeaders() }
       });
       if (response.data) {
         setPolicy(response.data);
@@ -84,7 +85,7 @@ export default function RefundPolicyManager() {
         </div>
         <div>
           {!isEditing ? (
-            <button 
+            <button type="button" 
               onClick={() => setIsEditing(true)}
               className="flex items-center gap-1.5 px-4 py-2 bg-white border border-blue-200 hover:border-blue-400 hover:bg-blue-50/50 text-blue-600 text-xs font-bold rounded-xl shadow-sm transition-all cursor-pointer"
             >
@@ -92,7 +93,7 @@ export default function RefundPolicyManager() {
             </button>
           ) : (
             <div className="flex items-center gap-2">
-              <button 
+              <button type="button" 
                 onClick={() => {
                   setIsEditing(false);
                   fetchPolicy();
@@ -101,7 +102,7 @@ export default function RefundPolicyManager() {
               >
                 <X size={14} /> Cancel
               </button>
-              <button 
+              <button type="button" 
                 onClick={handleSave}
                 className="flex items-center gap-1.5 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-xl shadow-md shadow-blue-500/20 transition-all cursor-pointer"
               >

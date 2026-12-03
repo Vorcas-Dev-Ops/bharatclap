@@ -79,7 +79,7 @@ export default function PaymentSuccessPage() {
           <div className="text-3xl font-bold text-[#1D2B83]">{countdown}</div>
         </div>
 
-        <button
+        <button type="button"
           onClick={() => router.push("/provider/dashboard")}
           className="w-full flex items-center justify-center gap-2 py-3.5 bg-[#1D2B83] text-white rounded-xl font-medium hover:bg-blue-900 transition-colors"
         >

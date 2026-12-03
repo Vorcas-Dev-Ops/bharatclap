@@ -83,7 +83,7 @@ const OfferModal: React.FC<OfferModalProps> = ({ isOpen, onClose, onSave, offerS
                             <p className="text-[10px] text-gray-400 font-bold uppercase tracking-widest mt-0.5">Define marketing incentives</p>
                         </div>
                     </div>
-                    <button onClick={onClose} className="p-3 hover:bg-red-50 hover:text-red-500 text-gray-400 rounded-2xl transition-all">
+                    <button type="button" onClick={onClose} className="p-3 hover:bg-red-50 hover:text-red-500 text-gray-400 rounded-2xl transition-all">
                         <X size={20} />
                     </button>
                 </div>
@@ -95,7 +95,7 @@ const OfferModal: React.FC<OfferModalProps> = ({ isOpen, onClose, onSave, offerS
                             <label className="text-[10px] font-black text-gray-400 tracking-widest ml-1 flex items-center gap-2">
                                 <Tag size={12} className="text-blue-500" /> Offer Code
                             </label>
-                            <input
+                            <input aria-label="E.G. NEW2025"
                                 required
                                 type="text"
                                 value={formData.code}
@@ -110,7 +110,7 @@ const OfferModal: React.FC<OfferModalProps> = ({ isOpen, onClose, onSave, offerS
                             <label className="text-[10px] font-black text-gray-400 tracking-widest ml-1 flex items-center gap-2">
                                 <Activity size={12} className="text-blue-500" /> Reference ID
                             </label>
-                            <input
+                            <input aria-label="External ID (Optional)"
                                 type="text"
                                 value={formData.coupon_id}
                                 onChange={(e) => setFormData({ ...formData, coupon_id: e.target.value })}

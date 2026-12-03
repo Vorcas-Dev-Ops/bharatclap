@@ -6,6 +6,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { authFetch } from '@/utils/authFetch';
 import { API_URL } from '@/config/api';
 import { message } from 'antd';
+import { downloadCsv } from '@/lib/csv';
 
 interface KitOrderDetails {
   _id: string;
@@ -126,26 +127,14 @@ export default function KitTrackingTab() {
   };
 
   const exportCSV = () => {
-    const rows = filteredProviders.map(p => ({
-      Provider: p.providerName,
-      Phone: p.providerPhone,
-      Status: p.status,
-      'Purchase Date': formatDate(p.purchaseDate),
-      'Order ID': p.orderId || 'N/A'
-    }));
-    if (!rows.length) return;
-    const headers = Object.keys(rows[0]);
-    const csv = [
-      headers.join(','),
-      ...rows.map(r => headers.map(h => `"${(r as any)[h] ?? ''}"`).join(','))
-    ].join('\n');
-    const blob = new Blob([csv], { type: 'text/csv' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `kit-tracking-${new Date().toISOString().slice(0, 10)}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
+    if (!filteredProviders.length) return;
+    downloadCsv(
+      `kit-tracking-${new Date().toISOString().slice(0, 10)}.csv`,
+      ['Provider', 'Phone', 'Status', 'Purchase Date', 'Order ID'],
+      filteredProviders.map((p) => [
+        p.providerName, p.providerPhone, p.status, formatDate(p.purchaseDate), p.orderId || 'N/A',
+      ])
+    );
   };
 
   if (loading) return <div className="p-8 text-center font-bold text-slate-500">Loading kit tracking...</div>;
@@ -186,7 +175,7 @@ export default function KitTrackingTab() {
 
           <div className="relative">
             <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-            <input
+            <input aria-label="Search provider"
               type="text"
               placeholder="Search provider..."
               value={search}
@@ -206,7 +195,7 @@ export default function KitTrackingTab() {
             <option value="not_purchased">Not Purchased</option>
           </select>
 
-          <button
+          <button type="button"
             onClick={exportCSV}
             className="flex items-center gap-2 px-5 py-2.5 bg-slate-900 text-white text-sm font-bold rounded-xl hover:bg-slate-800 transition-colors shadow-sm shadow-slate-900/10"
           >
@@ -245,7 +234,7 @@ export default function KitTrackingTab() {
                     {formatDate(p.purchaseDate)}
                   </td>
                   <td className="px-6 py-4.5 text-right">
-                    <button
+                    <button type="button"
                       disabled={loadingOrder}
                       onClick={() => handleActionClick(p)}
                       className={`inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-black rounded-xl transition-all shadow-sm ${
@@ -297,7 +286,7 @@ export default function KitTrackingTab() {
                     <h3 className="text-2xl font-black text-slate-800">Order Details</h3>
                     <p className="text-sm font-bold text-slate-400 mt-1">{selectedOrder.razorpayOrderId || selectedOrder._id}</p>
                   </div>
-                  <button onClick={() => setSelectedOrder(null)} className="p-2 bg-slate-100 text-slate-500 hover:bg-slate-200 hover:text-slate-800 rounded-full transition-colors">
+                  <button type="button" onClick={() => setSelectedOrder(null)} className="p-2 bg-slate-100 text-slate-500 hover:bg-slate-200 hover:text-slate-800 rounded-full transition-colors">
                     <X size={20} />
                   </button>
                 </div>
@@ -340,7 +329,7 @@ export default function KitTrackingTab() {
                 )}
 
                 <div className="flex justify-end">
-                  <button onClick={() => setSelectedOrder(null)} className="px-6 py-2.5 bg-slate-900 text-white text-sm font-bold rounded-xl hover:bg-slate-800 transition-colors">Close</button>
+                  <button type="button" onClick={() => setSelectedOrder(null)} className="px-6 py-2.5 bg-slate-900 text-white text-sm font-bold rounded-xl hover:bg-slate-800 transition-colors">Close</button>
                 </div>
               </div>
             </motion.div>

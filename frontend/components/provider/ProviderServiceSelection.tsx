@@ -13,6 +13,7 @@ import {
 import { API_URL } from '@/config/api';
 import CelebrationModal from "@/components/common/CelebrationModal";
 import { lookupRazorpayIfsc } from "@/utils/razorpayIfsc";
+import { authHeaders, hasStoredSession } from "@/utils/sessionToken";
 
 interface Category {
   _id: string;
@@ -40,16 +41,9 @@ interface LocationData {
   status?: string;
 }
 
-const DEFAULT_FALLBACK_LOCATIONS: LocationData[] = [
-  { _id: '3d03b46a-911b-47c5-ad0c-31e875e42532', id: '3d03b46a-911b-47c5-ad0c-31e875e42532', name: 'HSR Layout', city: 'Bengaluru', state: 'Karnataka', status: 'active' },
-  { _id: '3654781d-a02e-4dd2-a6cb-0b2d0fec2b6f', id: '3654781d-a02e-4dd2-a6cb-0b2d0fec2b6f', name: 'Koramangala', city: 'Bengaluru', state: 'Karnataka', status: 'active' },
-  { _id: 'e1ec5e75-0c1a-47f4-8a95-e74a6c9fa196', id: 'e1ec5e75-0c1a-47f4-8a95-e74a6c9fa196', name: 'Indiranagar', city: 'Bengaluru', state: 'Karnataka', status: 'active' },
-  { _id: '435e1812-5465-4787-9c09-77e68f5310c7', id: '435e1812-5465-4787-9c09-77e68f5310c7', name: 'Whitefield', city: 'Bengaluru', state: 'Karnataka', status: 'active' },
-  { _id: '6a9074b8-3517-422c-ab9c-fb14e96687e7', id: '6a9074b8-3517-422c-ab9c-fb14e96687e7', name: 'Jayanagar', city: 'Bengaluru', state: 'Karnataka', status: 'active' },
-  { _id: '5366eac3-82b6-4dd8-8aca-7fb4ab2cffc1', id: '5366eac3-82b6-4dd8-8aca-7fb4ab2cffc1', name: 'JP Nagar', city: 'Bengaluru', state: 'Karnataka', status: 'active' },
-  { _id: '98e77728-f571-48c9-9d6a-c1540450e984', id: '98e77728-f571-48c9-9d6a-c1540450e984', name: 'BTM Layout', city: 'Bengaluru', state: 'Karnataka', status: 'active' },
-  { _id: 'cef9ff0f-3953-4de7-80de-1ab9e9e89386', id: 'cef9ff0f-3953-4de7-80de-1ab9e9e89386', name: 'Electronic City', city: 'Bengaluru', state: 'Karnataka', status: 'active' }
-];
+// Service areas come from auth.locations only. There used to be a hardcoded
+// Bengaluru list here with primary keys copied from an old database — those ids
+// no longer exist, so a provider could "select" a location the backend rejects.
 
 
 interface ServiceDetail {
@@ -73,6 +67,7 @@ export default function ProviderServiceSelection() {
   const [servicesMap, setServicesMap] = useState<Record<string, Service[]>>({});
   const [subServicesMap, setSubServicesMap] = useState<Record<string, any[]>>({});
   const [locations, setLocations] = useState<LocationData[]>([]);
+  const [locationsLoaded, setLocationsLoaded] = useState(false);
   const [selectedCategoryIds, setSelectedCategoryIds] = useState<string[]>([]);
   const [selectedServices, setSelectedServices] = useState<string[]>([]);
   const [loading, setLoading] = useState(false);
@@ -138,8 +133,7 @@ export default function ProviderServiceSelection() {
   useEffect(() => {
     const storedUserStr = localStorage.getItem("user");
     if (!storedUserStr) {
-      const token = localStorage.getItem("token");
-      if (token) {
+      if (hasStoredSession()) {
         router.push("/provider/onboarding");
         return;
       }
@@ -148,10 +142,10 @@ export default function ProviderServiceSelection() {
     }
     setUser(JSON.parse(storedUserStr));
 
-    const token = localStorage.getItem("token");
-    if (token) {
+
+    if (hasStoredSession()) {
       fetch(`${API_URL}/providers/me`, {
-        headers: { 'Authorization': `Bearer ${token}` }
+        headers: { ...authHeaders() }
       })
         .then(res => res.ok ? res.json() : null)
         .then(data => {
@@ -253,13 +247,12 @@ export default function ProviderServiceSelection() {
             ...l,
             _id: l._id || l.id
           }));
-        setLocations(activeLocs.length > 0 ? activeLocs : DEFAULT_FALLBACK_LOCATIONS);
-      } else {
-        setLocations(DEFAULT_FALLBACK_LOCATIONS);
+        setLocations(activeLocs);
       }
     } catch (err) {
       console.error("Failed to fetch locations", err);
-      setLocations(DEFAULT_FALLBACK_LOCATIONS);
+    } finally {
+      setLocationsLoaded(true);
     }
   };
 
@@ -356,8 +349,8 @@ export default function ProviderServiceSelection() {
 
   const saveDraft = async (nextStep: number, customDraft?: any) => {
     try {
-      const token = localStorage.getItem("token");
-      if (!token) return;
+
+      if (!hasStoredSession()) return;
       const draftPayload = customDraft || {
         selected_category_ids: selectedCategoryIds,
         selected_services: selectedServices,
@@ -368,7 +361,7 @@ export default function ProviderServiceSelection() {
         method: 'PUT',
         headers: {
           'Content-Type': 'application/json',
-          'Authorization': `Bearer ${token}`
+          ...authHeaders()
         },
         body: JSON.stringify({
           onboarding_step: nextStep,
@@ -480,11 +473,11 @@ export default function ProviderServiceSelection() {
 
     setLoading(true);
     try {
-      const token = localStorage.getItem("token");
+
 
       // 1. Get Provider ID
       const pRes = await fetch(`${API_URL}/providers/me`, {
-        headers: { 'Authorization': `Bearer ${token}` }
+        headers: { ...authHeaders() }
       });
       const pData = await pRes.json();
       if (!pRes.ok) throw new Error(pData.message || "Failed to find provider profile");
@@ -497,7 +490,7 @@ export default function ProviderServiceSelection() {
         method: 'PUT',
         headers: {
           'Content-Type': 'application/json',
-          'Authorization': `Bearer ${token}`
+          ...authHeaders()
         },
         body: JSON.stringify({
           aadhar_id: aadharId,
@@ -528,7 +521,7 @@ export default function ProviderServiceSelection() {
 
         const psRes = await fetch(`${API_URL}/provider-services`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+          headers: { 'Content-Type': 'application/json', ...authHeaders() },
           body: JSON.stringify({
             provider_id: providerId,
             experience: details.experience || 0,
@@ -553,7 +546,7 @@ export default function ProviderServiceSelection() {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'Authorization': `Bearer ${token}`
+          ...authHeaders()
         }
       });
 
@@ -635,7 +628,7 @@ export default function ProviderServiceSelection() {
             <div className="relative group px-10">
               <div className="grid grid-cols-3 gap-2.5">
                 {visibleCategories.map((cat) => (
-                  <button key={cat._id} onClick={() => handleCategoryToggle(cat._id)} className={`flex flex-col items-center justify-center p-3 rounded-xl border-2 transition-all group min-h-[100px] ${selectedCategoryIds.includes(cat._id) ? "border-[#1D2B83] bg-[#F0F2FF] shadow-sm" : "border-slate-50 bg-[#F5F7FA]"}`}>
+                  <button type="button" key={cat._id} onClick={() => handleCategoryToggle(cat._id)} className={`flex flex-col items-center justify-center p-3 rounded-xl border-2 transition-all group min-h-[100px] ${selectedCategoryIds.includes(cat._id) ? "border-[#1D2B83] bg-[#F0F2FF] shadow-sm" : "border-slate-50 bg-[#F5F7FA]"}`}>
                     <div className={`mb-2 p-2.5 rounded-full ${selectedCategoryIds.includes(cat._id) ? "bg-[#1D2B83] text-white" : "bg-white text-[#1D2B83]"}`}>{getIcon(cat.icon)}</div>
                     <span className={`text-[10px] font-bold text-center leading-tight ${selectedCategoryIds.includes(cat._id) ? "text-[#1D2B83]" : "text-slate-600"}`}>{cat.category_name}</span>
                   </button>
@@ -643,8 +636,8 @@ export default function ProviderServiceSelection() {
               </div>
               {totalPages > 1 && (
                 <>
-                  <button onClick={prevPage} disabled={currentPage === 0} className="absolute left-0 top-1/2 -translate-y-1/2 p-2"><ChevronLeft className="w-5 h-5 text-[#1D2B83]" /></button>
-                  <button onClick={nextPage} disabled={currentPage === totalPages - 1} className="absolute right-0 top-1/2 -translate-y-1/2 p-2"><ChevronRight className="w-5 h-5 text-[#1D2B83]" /></button>
+                  <button type="button" onClick={prevPage} disabled={currentPage === 0} className="absolute left-0 top-1/2 -translate-y-1/2 p-2"><ChevronLeft className="w-5 h-5 text-[#1D2B83]" /></button>
+                  <button type="button" onClick={nextPage} disabled={currentPage === totalPages - 1} className="absolute right-0 top-1/2 -translate-y-1/2 p-2"><ChevronRight className="w-5 h-5 text-[#1D2B83]" /></button>
                 </>
               )}
             </div>
@@ -665,18 +658,18 @@ export default function ProviderServiceSelection() {
                   <div key={catId} className="space-y-2.5">
                     <div className="flex items-center justify-between pl-1 pr-2">
                       <h4 className="text-[11px] font-bold text-slate-500">{category?.category_name}</h4>
-                      <button onClick={() => handleCategoryToggle(catId)} className="p-1 rounded-md bg-red-50 text-red-500 hover:bg-red-500 hover:text-white transition-all"><Minus className="w-3 h-3" /></button>
+                      <button type="button" onClick={() => handleCategoryToggle(catId)} className="p-1 rounded-md bg-red-50 text-red-500 hover:bg-red-500 hover:text-white transition-all"><Minus className="w-3 h-3" /></button>
                     </div>
                     
                     {category?.requiresGenderSelection && (
                       <div className="flex bg-slate-100 p-1 rounded-xl mb-2">
-                        <button 
+                        <button type="button" 
                           onClick={() => setCategoryGenders(prev => ({...prev, [catId]: 'men'}))}
                           className={`flex-1 py-1.5 text-[11px] font-bold rounded-lg transition-all ${selectedGender === 'men' ? 'bg-white text-[#1D2B83] shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}
                         >
                           Men
                         </button>
-                        <button 
+                        <button type="button" 
                           onClick={() => setCategoryGenders(prev => ({...prev, [catId]: 'women'}))}
                           className={`flex-1 py-1.5 text-[11px] font-bold rounded-lg transition-all ${selectedGender === 'women' ? 'bg-white text-[#1D2B83] shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}
                         >
@@ -688,7 +681,7 @@ export default function ProviderServiceSelection() {
                     {(!category?.requiresGenderSelection || selectedGender) && (
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                         {displayServices.map(svc => (
-                          <button key={svc._id} onClick={() => toggleService(svc._id)} className={`flex items-center justify-between px-3 py-2.5 rounded-lg border-2 ${selectedServices.includes(svc._id) ? "border-[#1D2B83] bg-[#F0F2FF]" : "border-slate-50 bg-[#F5F7FA]"}`}>
+                          <button type="button" key={svc._id} onClick={() => toggleService(svc._id)} className={`flex items-center justify-between px-3 py-2.5 rounded-lg border-2 ${selectedServices.includes(svc._id) ? "border-[#1D2B83] bg-[#F0F2FF]" : "border-slate-50 bg-[#F5F7FA]"}`}>
                             <span className="text-[12px] font-bold">{svc.service_name}</span>
                             {selectedServices.includes(svc._id) ? <Check className="w-3.5 h-3.5 text-[#1D2B83]" /> : <Plus className="w-3.5 h-3.5 text-slate-300" />}
                           </button>
@@ -722,7 +715,7 @@ export default function ProviderServiceSelection() {
                     </div>
                     <div className="space-y-1">
                       <label className="text-[10px] font-bold text-slate-400 uppercase ml-1">Experience (Years)</label>
-                      <input
+                      <input aria-label="e.g. 3"
                         type="number"
                         min="0"
                         max="50"
@@ -758,6 +751,8 @@ export default function ProviderServiceSelection() {
                               </button>
                             );
                           })
+                        ) : locationsLoaded ? (
+                          <div className="text-[11px] text-slate-400 italic pl-1">No service areas are configured yet — add them under Admin → Locations.</div>
                         ) : (
                           <div className="text-[11px] text-slate-400 italic pl-1">Loading locations...</div>
                         )}
@@ -771,7 +766,7 @@ export default function ProviderServiceSelection() {
                           <div className="text-[11px] text-slate-400 italic pl-1">Loading sub-services...</div>
                         ) : subServices.length > 0 ? (
                           subServices.map(sub => (
-                            <button
+                            <button type="button"
                               key={sub._id}
                               onClick={() => {
                                 const isSelected = details.subserviceIds.includes(sub._id);
@@ -800,7 +795,7 @@ export default function ProviderServiceSelection() {
                           <div key={idx} className="flex items-center gap-2 bg-blue-50 px-3 py-1.5 rounded-lg border border-blue-100">
                             <FileText className="w-3.5 h-3.5 text-[#1D2B83]" />
                             <span className="text-[10px] font-medium text-[#1D2B83] truncate max-w-[100px]">{doc.file?.name}</span>
-                            <button onClick={() => {
+                            <button type="button" onClick={() => {
                               const nextDocs = (details.documents || []).filter((_, i) => i !== idx);
                               handleServiceDetailChange(serviceId, 'documents', nextDocs);
                             }}><Minus className="w-3 h-3 text-red-500" /></button>
@@ -861,7 +856,7 @@ export default function ProviderServiceSelection() {
                   <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">
                     Aadhar ID Number <span className="text-red-500 font-bold">*</span>
                   </label>
-                  <input
+                  <input aria-label="12 Digit Aadhar Number"
                     type="text"
                     value={aadharId}
                     maxLength={12}
@@ -892,7 +887,7 @@ export default function ProviderServiceSelection() {
                     <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">
                       Account Holder Name <span className="text-red-500 font-bold">*</span>
                     </label>
-                    <input
+                    <input aria-label="Full name as per bank records"
                       type="text"
                       value={bankDetails.account_holder_name}
                       onChange={(e) => {
@@ -909,7 +904,7 @@ export default function ProviderServiceSelection() {
                       <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">
                         Account Number <span className="text-red-500 font-bold">*</span>
                       </label>
-                      <input
+                      <input aria-label="Account Number"
                         type="text"
                         value={bankDetails.account_number}
                         onChange={(e) => {
@@ -930,7 +925,7 @@ export default function ProviderServiceSelection() {
                       <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">
                         IFSC Code <span className="text-red-500 font-bold">*</span>
                       </label>
-                      <input
+                      <input aria-label="e.g. SBIN0000123"
                         type="text"
                         value={bankDetails.ifsc_code}
                         maxLength={11}
@@ -949,7 +944,7 @@ export default function ProviderServiceSelection() {
                       <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">
                         Bank Name <span className="text-red-500 font-bold">*</span>
                       </label>
-                      <input
+                      <input aria-label="Auto-filled via IFSC"
                         type="text"
                         value={bankDetails.bank_name}
                         onChange={(e) => {
@@ -964,7 +959,7 @@ export default function ProviderServiceSelection() {
                       <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">
                         Branch <span className="text-red-500 font-bold">*</span>
                       </label>
-                      <input
+                      <input aria-label="Auto-filled via IFSC"
                         type="text"
                         value={bankDetails.branch}
                         onChange={(e) => {

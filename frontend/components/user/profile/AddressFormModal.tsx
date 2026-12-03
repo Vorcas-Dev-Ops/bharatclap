@@ -9,6 +9,7 @@ import { reverseGeocode, GOOGLE_MAPS_API_KEY } from "@/utils/geocode";
 import { API_URL, apiClient } from "@/config/api";
 import { message } from "antd";
 import { useGoogleMaps } from "@/components/common/GoogleMapsProvider";
+import { authHeaders, hasStoredSession } from "@/utils/sessionToken";
 
 /* ─── Types ─────────────────────────────────────────────────────────────── */
 interface AddressFormData {
@@ -262,8 +263,8 @@ export default function AddressFormModal({ isOpen, onClose, onSaved, editAddress
   /* ── Save ── */
   const handleSave = async () => {
     if (!validate()) { messageApi.error("Please fill all required fields and pin on map"); return; }
-    const token = localStorage.getItem("token");
-    if (!token) { messageApi.error("Not logged in"); return; }
+
+    if (!hasStoredSession()) { messageApi.error("Not logged in"); return; }
     setSaving(true);
     const payload = {
       address_type: form.address_type,
@@ -298,13 +299,13 @@ export default function AddressFormModal({ isOpen, onClose, onSaved, editAddress
       let savedAddr = null;
       if (editAddress?._id) {
         const res = await apiClient.put(`${API_URL}/addresses/${editAddress._id}`, payload, {
-          headers: { Authorization: `Bearer ${token}` },
+          headers: { ...authHeaders() },
         });
         savedAddr = res.data;
         messageApi.success("Address updated!");
       } else {
         const res = await apiClient.post(`${API_URL}/addresses`, payload, {
-          headers: { Authorization: `Bearer ${token}` },
+          headers: { ...authHeaders() },
         });
         savedAddr = res.data;
         messageApi.success("Address saved!");
@@ -356,7 +357,7 @@ export default function AddressFormModal({ isOpen, onClose, onSaved, editAddress
                     <p className="text-xs text-slate-400 font-medium">Enter details or pick on map</p>
                   </div>
                 </div>
-                <button onClick={onClose} className="p-2 hover:bg-slate-100 rounded-xl transition-colors">
+                <button type="button" onClick={onClose} className="p-2 hover:bg-slate-100 rounded-xl transition-colors">
                   <X className="w-5 h-5 text-slate-400" />
                 </button>
               </div>
@@ -372,7 +373,7 @@ export default function AddressFormModal({ isOpen, onClose, onSaved, editAddress
                     </label>
                     <div className="flex gap-3 mb-3">
                       {(["Home", "Work", "Other"] as const).map(t => (
-                        <button
+                        <button type="button"
                           key={t}
                           onClick={() => set("address_type", t)}
                           className={`flex items-center gap-2 px-4 py-2.5 rounded-xl border-2 text-sm font-bold transition-all ${
@@ -461,7 +462,7 @@ export default function AddressFormModal({ isOpen, onClose, onSaved, editAddress
                         >
                           <div className="relative flex items-center border border-slate-200 rounded-xl bg-slate-50/50 focus-within:border-[#1D2B83]/50 focus-within:ring-2 focus-within:ring-[#1D2B83]/20 transition-all">
                             <Search className="absolute left-3 w-4 h-4 text-slate-400" />
-                            <input
+                            <input aria-label="Search for your address, area, landmark"
                               type="text"
                               placeholder="Search for your address, area, landmark..."
                               className="w-full pl-9 pr-4 py-3 rounded-xl bg-transparent text-sm font-medium text-slate-800 placeholder:text-slate-300 outline-none"
@@ -555,7 +556,7 @@ export default function AddressFormModal({ isOpen, onClose, onSaved, editAddress
                           <CheckCircle2 className="w-4 h-4 text-emerald-600" />
                           <span className="text-xs font-bold text-emerald-700">Address auto-filled from Google Maps</span>
                         </div>
-                        <button
+                        <button type="button"
                           onClick={() => { setForm(EMPTY); setMapFilled(false); setMapCenter(INDIA_CENTER); setMarkerPos(INDIA_CENTER); }}
                           className="flex items-center gap-1 text-[10px] font-bold text-emerald-700 hover:text-emerald-900"
                         >
@@ -585,13 +586,13 @@ export default function AddressFormModal({ isOpen, onClose, onSaved, editAddress
 
               {/* Footer */}
               <div className="px-6 py-4 border-t border-slate-100 bg-slate-50/50 flex items-center justify-end gap-3 shrink-0">
-                <button
+                <button type="button"
                   onClick={onClose}
                   className="px-6 py-2.5 rounded-xl border border-slate-200 text-sm font-bold text-slate-600 hover:bg-slate-100 transition-all"
                 >
                   Cancel
                 </button>
-                <button
+                <button type="button"
                   onClick={handleSave}
                   disabled={saving}
                   className="px-8 py-2.5 rounded-xl bg-[#1D2B83] text-white text-sm font-bold hover:bg-[#1D2B83]/90 transition-all flex items-center gap-2 disabled:opacity-60"

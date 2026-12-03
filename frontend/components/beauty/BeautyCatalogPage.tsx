@@ -14,11 +14,13 @@ import {
   Award,
   Leaf,
 } from "lucide-react";
-import { API_URL, BACKEND_URL } from "@/config/api";
+import { API_URL } from "@/config/api";
+import { catalogImageUrl } from "@/utils/catalogImage";
 import { useCart } from "@/context/CartContext";
 import { LoginModal } from "@/components/services/booking/LoginModal";
 import TimeSlotModal from "@/components/services/booking/TimeSlotModal";
 import { ServiceDetailPreview } from "@/components/services/booking/ServiceDetailPreview";
+import { hasStoredSession } from "@/utils/sessionToken";
 
 // ─────────────────────────────────────────────
 // Types
@@ -97,9 +99,7 @@ interface SubServiceItem {
 // Helper
 // ─────────────────────────────────────────────
 function resolveImage(url: string): string {
-  if (!url) return "/images/services/placeholder.png";
-  if (url.startsWith("http")) return url;
-  return `${BACKEND_URL}${url}`;
+  return catalogImageUrl(url) || "/images/services/placeholder.png";
 }
 
 // ─────────────────────────────────────────────
@@ -225,7 +225,7 @@ const ServiceCard: React.FC<ServiceCardProps> = ({
                 ADDED
               </button>
             ) : (
-              <button
+              <button type="button"
                 onClick={(e) => {
                   e.stopPropagation();
                   onAddToCart(sub.id);
@@ -629,9 +629,8 @@ const BeautyCatalogPage: React.FC<BeautyCatalogPageProps> = ({
   // ── Cart handlers ──
   const handleAddToCart = useCallback(
     async (subserviceId: string) => {
-      const token =
-        typeof window !== "undefined" ? localStorage.getItem("token") : null;
-      if (!token || token === "null" || token === "undefined") {
+
+      if (!hasStoredSession()) {
         setShowLoginModal(true);
         return;
       }
@@ -799,7 +798,7 @@ const BeautyCatalogPage: React.FC<BeautyCatalogPageProps> = ({
 
                 <div className="flex lg:flex-col gap-2 overflow-x-auto lg:overflow-visible no-scrollbar">
                   {/* All Services */}
-                  <button
+                  <button type="button"
                     onClick={() => handleServiceSelect("all")}
                     className={`flex lg:w-full items-center gap-2 lg:gap-3 p-2 lg:p-3 rounded-xl lg:rounded-2xl transition-all border text-left group shrink-0 lg:shrink ${activeServiceId === "all"
                       ? "bg-indigo-50 border-indigo-200"
@@ -855,7 +854,7 @@ const BeautyCatalogPage: React.FC<BeautyCatalogPageProps> = ({
                     visibleSidebarServices.map((svc) => {
                       const isActive = activeServiceId === svc.id;
                       return (
-                        <button
+                        <button type="button"
                           key={svc.id}
                           onClick={() => handleServiceSelect(svc.id)}
                           className={`flex lg:w-full items-center gap-2 lg:gap-3 p-2 lg:p-3 rounded-xl lg:rounded-2xl transition-all border text-left group shrink-0 lg:shrink ${isActive
@@ -911,7 +910,7 @@ const BeautyCatalogPage: React.FC<BeautyCatalogPageProps> = ({
                   const isActive = selectedPackage === pkgName;
                   const IconComponent = PACKAGE_ICONS[pkgName.toLowerCase()];
                   return (
-                    <button
+                    <button type="button"
                       key={pkgName}
                       onClick={() => setSelectedPackage(pkgName)}
                       className={`shrink-0 flex items-center gap-2 px-4.5 py-2.5 rounded-full text-xs font-bold transition-all duration-300 whitespace-nowrap border-2 ${isActive
@@ -1004,7 +1003,7 @@ const BeautyCatalogPage: React.FC<BeautyCatalogPageProps> = ({
                 <p className="text-sm font-medium text-gray-400 mt-2">
                   Try adjusting your search or select a different service.
                 </p>
-                <button
+                <button type="button"
                   onClick={() => {
                     setSearchQuery("");
                     handleServiceSelect("all");
@@ -1071,7 +1070,7 @@ const BeautyCatalogPage: React.FC<BeautyCatalogPageProps> = ({
                     </span>{" "}
                     at the moment.
                   </p>
-                  <button
+                  <button type="button"
                     onClick={() => setNoProviderModal(null)}
                     className="mt-6 w-full h-12 bg-indigo-600 hover:bg-indigo-700 text-white font-black text-sm rounded-2xl transition-colors"
                   >

@@ -40,8 +40,9 @@ import {
   BarChart,
   Bar
 } from 'recharts';
-import axios from 'axios';
-import { API_URL } from '@/config/api';
+
+import { API_URL, apiClient } from '@/config/api';
+import { authHeaders } from "@/utils/sessionToken";
 
 interface CouponAnalyticsProps {
   coupon: any;
@@ -60,10 +61,10 @@ const CouponAnalytics: React.FC<CouponAnalyticsProps> = ({ coupon, onClose }) =>
 
   const fetchAnalytics = async () => {
     setLoading(true);
-    const token = localStorage.getItem('token');
+
     try {
-      const res = await axios.get(`${API_URL}/admin/coupons/${coupon._id}/analytics`, {
-        headers: { Authorization: `Bearer ${token}` }
+      const res = await apiClient.get(`${API_URL}/admin/coupons/${coupon._id}/analytics`, {
+        headers: { ...authHeaders() }
       });
       setData(res.data);
     } catch (error) {

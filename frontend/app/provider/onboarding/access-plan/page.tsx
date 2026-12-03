@@ -14,6 +14,7 @@ import {
   Award
 } from "lucide-react";
 import { API_URL } from "@/config/api";
+import { authHeaders, hasStoredSession } from "@/utils/sessionToken";
 
 export default function AccessPlanPage() {
   const router = useRouter();
@@ -26,14 +27,14 @@ export default function AccessPlanPage() {
   useEffect(() => {
     const fetchStatus = async () => {
       try {
-        const token = localStorage.getItem("token") || localStorage.getItem("jwt");
-        if (!token) {
+
+        if (!hasStoredSession()) {
           router.replace("/login");
           return;
         }
 
         const res = await fetch(`${API_URL}/providers/me`, {
-          headers: { Authorization: `Bearer ${token}` }
+          headers: { ...authHeaders() }
         });
 
         if (res.ok) {
@@ -74,15 +75,14 @@ export default function AccessPlanPage() {
     fetchStatus();
   }, [router]);
 
-  const handleActivatePlan = async (planType: "FREE" | "SUBSCRIPTION") => {
+  const handleActivatePlan = async (planType: "FREE" | "SUBSCRIPTION") => {    
     setActivating(true);
     try {
-      const token = localStorage.getItem("token") || localStorage.getItem("jwt");
       const res = await fetch(`${API_URL}/providers/access-plan`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`
+          ...authHeaders()
         },
         body: JSON.stringify({ plan_type: planType })
       });
@@ -297,7 +297,7 @@ export default function AccessPlanPage() {
               </div>
             </div>
 
-            <button
+            <button type="button"
               onClick={() => router.push("/provider/dashboard")}
               className="w-full py-4 bg-[#1D2B83] text-white rounded-2xl font-bold hover:bg-blue-900 transition-all shadow-xl shadow-blue-900/20 flex items-center justify-center gap-2"
             >

@@ -21,7 +21,7 @@ export const ErrorCard: React.FC<ErrorCardProps> = ({
         <p className="text-rose-700 leading-snug">{message}</p>
       </div>
       {onDismiss && (
-        <button
+        <button type="button"
           onClick={onDismiss}
           className="text-rose-400 hover:text-rose-600 transition text-lg leading-none p-1"
           aria-label="Dismiss error"

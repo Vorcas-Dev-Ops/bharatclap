@@ -115,7 +115,7 @@ const AddUserModal: React.FC<AddUserModalProps> = ({ isOpen, onClose, onAdd }) =
                {/* Header */}
                <div className="px-8 pt-6 pb-2 flex justify-between items-center bg-white sticky top-0 z-20">
                   <h2 className="text-xl font-black text-gray-900 tracking-tight uppercase tracking-[0.1em]">Onboard New Member</h2>
-                  <button onClick={onClose} className="p-2 hover:bg-gray-100 rounded-full transition-colors">
+                  <button type="button" onClick={onClose} className="p-2 hover:bg-gray-100 rounded-full transition-colors">
                      <X size={20} className="text-gray-400" />
                   </button>
                </div>
@@ -158,7 +158,7 @@ const AddUserModal: React.FC<AddUserModalProps> = ({ isOpen, onClose, onAdd }) =
                            <label className="text-[10px] font-black text-gray-400 tracking-widest ml-1 flex items-center gap-2">
                               <UserIcon size={12} className="text-blue-500" /> Full Name
                            </label>
-                           <input
+                           <input aria-label="e.g. Alexander Pierce"
                               type="text"
                               required
                               placeholder="e.g. Alexander Pierce"
@@ -174,7 +174,7 @@ const AddUserModal: React.FC<AddUserModalProps> = ({ isOpen, onClose, onAdd }) =
                               <label className="text-[10px] font-black text-gray-400 tracking-widest ml-1 flex items-center gap-2">
                                  <Mail size={12} className="text-blue-500" /> Email Access
                               </label>
-                              <input
+                              <input aria-label="alex@nexus.com"
                                  type="email"
                                  required
                                  placeholder="alex@nexus.com"
@@ -188,7 +188,7 @@ const AddUserModal: React.FC<AddUserModalProps> = ({ isOpen, onClose, onAdd }) =
                               <label className="text-[10px] font-black text-gray-400 tracking-widest ml-1 flex items-center gap-2">
                                  <Phone size={12} className="text-blue-500" /> Contact Link
                               </label>
-                              <input
+                              <input aria-label="+919876543210"
                                  type="tel"
                                  required
                                  placeholder="+919876543210"
@@ -204,7 +204,7 @@ const AddUserModal: React.FC<AddUserModalProps> = ({ isOpen, onClose, onAdd }) =
                            <label className="text-[10px] font-black text-gray-400 tracking-widest ml-1 flex items-center gap-2">
                               <Shield size={12} className="text-blue-500" /> Secret Key (Password)
                            </label>
-                           <input
+                           <input aria-label="••••••••"
                               type="password"
                               required
                               placeholder="••••••••"

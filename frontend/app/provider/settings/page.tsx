@@ -42,10 +42,10 @@ import { useRouter } from "next/navigation";
 import { motion, AnimatePresence } from "framer-motion";
 import { apiClient } from "@/config/api";
 import { lookupRazorpayIfsc } from "@/utils/razorpayIfsc";
-import Cookies from "js-cookie";
 import { clearAuthState } from "@/utils/auth";
 import DeleteAccountModal from "@/components/common/DeleteAccountModal";
 import PhoneChangeModal from "@/components/common/PhoneChangeModal";
+import { hasStoredSession } from "@/utils/sessionToken";
 
 export default function SettingsPage() {
   const router = useRouter();
@@ -435,8 +435,7 @@ export default function SettingsPage() {
   // Sign Out Handler
   const handleLogout = async () => {
     try {
-      const token = localStorage.getItem("token");
-      if (token) {
+      if (hasStoredSession()) {
         await apiClient.put("/providers/availability", { status: 'offline' }).catch(() => {});
       }
       await apiClient.post("/users/logout", {}).catch(() => {});
@@ -458,7 +457,7 @@ export default function SettingsPage() {
     }
 
     const completedJobs = providerData?.completed_jobs ?? providerData?.jobsCompletedToday ?? providerData?.total_jobs ?? 0;
-    const responseRate = providerData?.acceptanceRate !== undefined ? `${providerData.acceptanceRate}%` : "100%";
+    const responseRate = providerData?.acceptanceRate !== undefined && providerData?.acceptanceRate !== null ? `${providerData.acceptanceRate}%` : '—';
 
     return { avgRating, totalReviews, completedJobs, responseRate };
   };
@@ -516,7 +515,7 @@ export default function SettingsPage() {
         </div>
         <h2 className="text-lg font-bold text-slate-900">Failed to load account settings</h2>
         <p className="text-slate-500 text-xs font-medium">{error}</p>
-        <button
+        <button type="button"
           onClick={loadDashboardData}
           className="px-6 py-2.5 bg-primary text-white rounded-xl font-bold text-xs hover:bg-primary-dark transition-all shadow-sm"
         >
@@ -562,7 +561,7 @@ export default function SettingsPage() {
               {onlineStatus ? "• Online" : "• Offline"}
             </span>
           </div>
-          <button
+          <button type="button"
             onClick={handleToggleStatus}
             disabled={updatingStatus}
             className="p-1 hover:scale-105 transition-transform disabled:opacity-50"
@@ -591,7 +590,7 @@ export default function SettingsPage() {
                 <User className="h-4 w-4 text-primary" />
                 <h2 className="text-xs font-bold text-slate-700 uppercase tracking-wider">Profile Information</h2>
               </div>
-              <button
+              <button type="button"
                 onClick={() => setEditProfileOpen(true)}
                 className="flex items-center gap-1.5 px-3 py-1 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-bold rounded-lg transition-all"
               >
@@ -625,7 +624,7 @@ export default function SettingsPage() {
                 <Briefcase className="h-4 w-4 text-primary" />
                 <h2 className="text-xs font-bold text-slate-700 uppercase tracking-wider">Business Information</h2>
               </div>
-              <button
+              <button type="button"
                 onClick={() => setEditBusinessOpen(true)}
                 className="flex items-center gap-1.5 px-3 py-1 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-bold rounded-lg transition-all"
               >
@@ -703,7 +702,7 @@ export default function SettingsPage() {
                           Active Now
                         </span>
                       ) : (
-                        <button
+                        <button type="button"
                           onClick={async () => {
                             try {
                               await apiClient.delete(`/users/sessions/${s.id}`);
@@ -735,7 +734,7 @@ export default function SettingsPage() {
                 <Sliders className="h-4 w-4 text-primary" />
                 <h2 className="text-xs font-bold text-slate-700 uppercase tracking-wider">Service Preferences & Availability</h2>
               </div>
-              <button
+              <button type="button"
                 onClick={() => setEditServicePrefsOpen(true)}
                 className="flex items-center gap-1.5 px-3 py-1 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-bold rounded-lg transition-all"
               >
@@ -770,7 +769,7 @@ export default function SettingsPage() {
                 <CreditCard className="h-4 w-4 text-primary" />
                 <h2 className="text-xs font-bold text-slate-700 uppercase tracking-wider">Bank & Payout Details</h2>
               </div>
-              <button
+              <button type="button"
                 onClick={() => setEditBankDetailsOpen(true)}
                 className="flex items-center gap-1.5 px-3 py-1 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-bold rounded-lg transition-all"
               >
@@ -857,7 +856,7 @@ export default function SettingsPage() {
               </h3>
               <p className="text-xs text-rose-700 font-medium mt-0.5">Permanently remove your BharatClap provider account and data.</p>
             </div>
-            <button
+            <button type="button"
               onClick={() => setDeleteModalOpen(true)}
               className="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-xl font-bold text-xs uppercase tracking-wider transition-all shadow-sm shrink-0"
             >
@@ -958,14 +957,14 @@ export default function SettingsPage() {
 
           {/* Danger Zone: Delete Account & Sign Out */}
           <div className="space-y-3">
-            <button
+            <button type="button"
               onClick={() => setDeleteModalOpen(true)}
               className="w-full flex items-center justify-center gap-2 py-3 bg-rose-50 border border-rose-200 text-rose-700 rounded-2xl font-bold text-xs uppercase tracking-wider hover:bg-rose-100 transition-all shadow-sm group"
             >
               <Trash2 className="h-4 w-4 text-rose-600 group-hover:scale-110 transition-transform" />
               Delete Account
             </button>
-            <button
+            <button type="button"
               onClick={handleLogout}
               className="w-full flex items-center justify-center gap-2 py-3 bg-white border border-rose-200 text-rose-600 rounded-2xl font-bold text-xs uppercase tracking-wider hover:bg-rose-50 transition-all shadow-sm group"
             >
@@ -987,7 +986,7 @@ export default function SettingsPage() {
             <motion.div initial={{ scale: 0.95, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} exit={{ scale: 0.95, opacity: 0 }} className="bg-white rounded-2xl shadow-2xl p-6 max-w-md w-full space-y-4 border border-slate-100">
               <div className="flex items-center justify-between border-b border-slate-100 pb-3">
                 <h3 className="text-base font-bold text-slate-900">Edit Profile Details</h3>
-                <button onClick={() => setEditProfileOpen(false)} className="text-slate-400 hover:text-slate-600"><X className="h-5 w-5" /></button>
+                <button type="button" onClick={() => setEditProfileOpen(false)} className="text-slate-400 hover:text-slate-600"><X className="h-5 w-5" /></button>
               </div>
               <div className="space-y-3 text-xs">
                 <div>
@@ -1000,8 +999,8 @@ export default function SettingsPage() {
                 </div>
               </div>
               <div className="flex items-center justify-end gap-3 pt-3 border-t border-slate-100">
-                <button onClick={() => setEditProfileOpen(false)} className="px-4 py-2 border rounded-xl font-bold text-slate-600 text-xs hover:bg-slate-50">Cancel</button>
-                <button onClick={handleSaveProfile} disabled={savingProfile} className="px-5 py-2 bg-primary text-white rounded-xl font-bold text-xs hover:bg-primary-dark transition-all flex items-center gap-2">
+                <button type="button" onClick={() => setEditProfileOpen(false)} className="px-4 py-2 border rounded-xl font-bold text-slate-600 text-xs hover:bg-slate-50">Cancel</button>
+                <button type="button" onClick={handleSaveProfile} disabled={savingProfile} className="px-5 py-2 bg-primary text-white rounded-xl font-bold text-xs hover:bg-primary-dark transition-all flex items-center gap-2">
                   {savingProfile && <Loader2 className="h-4 w-4 animate-spin" />}
                   Save Profile
                 </button>
@@ -1018,7 +1017,7 @@ export default function SettingsPage() {
             <motion.div initial={{ scale: 0.95, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} exit={{ scale: 0.95, opacity: 0 }} className="bg-white rounded-2xl shadow-2xl p-6 max-w-md w-full space-y-4 border border-slate-100">
               <div className="flex items-center justify-between border-b border-slate-100 pb-3">
                 <h3 className="text-base font-bold text-slate-900">Edit Business Information</h3>
-                <button onClick={() => setEditBusinessOpen(false)} className="text-slate-400 hover:text-slate-600"><X className="h-5 w-5" /></button>
+                <button type="button" onClick={() => setEditBusinessOpen(false)} className="text-slate-400 hover:text-slate-600"><X className="h-5 w-5" /></button>
               </div>
               <div className="space-y-3 text-xs">
                 <div>
@@ -1043,8 +1042,8 @@ export default function SettingsPage() {
                 </div>
               </div>
               <div className="flex items-center justify-end gap-3 pt-3 border-t border-slate-100">
-                <button onClick={() => setEditBusinessOpen(false)} className="px-4 py-2 border rounded-xl font-bold text-slate-600 text-xs">Cancel</button>
-                <button onClick={handleSaveBusiness} disabled={savingBusiness} className="px-5 py-2 bg-primary text-white rounded-xl font-bold text-xs hover:bg-primary-dark transition-all flex items-center gap-2">
+                <button type="button" onClick={() => setEditBusinessOpen(false)} className="px-4 py-2 border rounded-xl font-bold text-slate-600 text-xs">Cancel</button>
+                <button type="button" onClick={handleSaveBusiness} disabled={savingBusiness} className="px-5 py-2 bg-primary text-white rounded-xl font-bold text-xs hover:bg-primary-dark transition-all flex items-center gap-2">
                   {savingBusiness && <Loader2 className="h-4 w-4 animate-spin" />}
                   Save Details
                 </button>
@@ -1061,7 +1060,7 @@ export default function SettingsPage() {
             <motion.div initial={{ scale: 0.95, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} exit={{ scale: 0.95, opacity: 0 }} className="bg-white rounded-2xl shadow-2xl p-6 max-w-sm w-full space-y-4 border border-slate-100">
               <div className="flex items-center justify-between border-b border-slate-100 pb-3">
                 <h3 className="text-base font-bold text-slate-900">Change Password</h3>
-                <button onClick={() => setEditPasswordOpen(false)} className="text-slate-400 hover:text-slate-600"><X className="h-5 w-5" /></button>
+                <button type="button" onClick={() => setEditPasswordOpen(false)} className="text-slate-400 hover:text-slate-600"><X className="h-5 w-5" /></button>
               </div>
               <div className="space-y-3 text-xs">
                 <div>
@@ -1093,8 +1092,8 @@ export default function SettingsPage() {
                 </div>
               </div>
               <div className="flex items-center justify-end gap-3 pt-3 border-t border-slate-100">
-                <button onClick={() => setEditPasswordOpen(false)} className="px-4 py-2 border rounded-xl font-bold text-slate-600 text-xs">Cancel</button>
-                <button onClick={handleSavePassword} disabled={savingPassword} className="px-5 py-2 bg-primary text-white rounded-xl font-bold text-xs hover:bg-primary-dark transition-all flex items-center gap-2">
+                <button type="button" onClick={() => setEditPasswordOpen(false)} className="px-4 py-2 border rounded-xl font-bold text-slate-600 text-xs">Cancel</button>
+                <button type="button" onClick={handleSavePassword} disabled={savingPassword} className="px-5 py-2 bg-primary text-white rounded-xl font-bold text-xs hover:bg-primary-dark transition-all flex items-center gap-2">
                   {savingPassword && <Loader2 className="h-4 w-4 animate-spin" />}
                   Update Password
                 </button>
@@ -1111,7 +1110,7 @@ export default function SettingsPage() {
             <motion.div initial={{ scale: 0.95, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} exit={{ scale: 0.95, opacity: 0 }} className="bg-white rounded-2xl shadow-2xl p-6 max-w-sm w-full space-y-4 border border-slate-100">
               <div className="flex items-center justify-between border-b border-slate-100 pb-3">
                 <h3 className="text-base font-bold text-slate-900">Service Preferences</h3>
-                <button onClick={() => setEditServicePrefsOpen(false)} className="text-slate-400 hover:text-slate-600"><X className="h-5 w-5" /></button>
+                <button type="button" onClick={() => setEditServicePrefsOpen(false)} className="text-slate-400 hover:text-slate-600"><X className="h-5 w-5" /></button>
               </div>
               <div className="space-y-3 text-xs">
                 <div>
@@ -1132,8 +1131,8 @@ export default function SettingsPage() {
                 </div>
               </div>
               <div className="flex items-center justify-end gap-3 pt-3 border-t border-slate-100">
-                <button onClick={() => setEditServicePrefsOpen(false)} className="px-4 py-2 border rounded-xl font-bold text-slate-600 text-xs">Cancel</button>
-                <button onClick={handleSaveServicePrefs} disabled={savingServicePrefs} className="px-5 py-2 bg-primary text-white rounded-xl font-bold text-xs hover:bg-primary-dark transition-all flex items-center gap-2">
+                <button type="button" onClick={() => setEditServicePrefsOpen(false)} className="px-4 py-2 border rounded-xl font-bold text-slate-600 text-xs">Cancel</button>
+                <button type="button" onClick={handleSaveServicePrefs} disabled={savingServicePrefs} className="px-5 py-2 bg-primary text-white rounded-xl font-bold text-xs hover:bg-primary-dark transition-all flex items-center gap-2">
                   {savingServicePrefs && <Loader2 className="h-4 w-4 animate-spin" />}
                   Save Preferences
                 </button>
@@ -1150,7 +1149,7 @@ export default function SettingsPage() {
             <motion.div initial={{ scale: 0.95, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} exit={{ scale: 0.95, opacity: 0 }} className="bg-white rounded-2xl shadow-2xl p-6 max-w-md w-full space-y-4 border border-slate-100">
               <div className="flex items-center justify-between border-b border-slate-100 pb-3">
                 <h3 className="text-base font-bold text-slate-900">Edit Bank Details</h3>
-                <button onClick={() => setEditBankDetailsOpen(false)} className="text-slate-400 hover:text-slate-600"><X className="h-5 w-5" /></button>
+                <button type="button" onClick={() => setEditBankDetailsOpen(false)} className="text-slate-400 hover:text-slate-600"><X className="h-5 w-5" /></button>
               </div>
               <div className="space-y-3 text-xs">
                 <div>
@@ -1163,7 +1162,7 @@ export default function SettingsPage() {
                   <label className="font-bold text-slate-700 block mb-1">
                     Account Number <span className="text-red-500 font-bold">*</span>
                   </label>
-                  <input 
+                  <input aria-label="Enter account number" 
                     type="text" 
                     value={bankForm.account_number} 
                     onChange={(e) => setBankForm(b => ({ ...b, account_number: e.target.value.replace(/\D/g, '') }))} 
@@ -1180,7 +1179,7 @@ export default function SettingsPage() {
                   <label className="font-bold text-slate-700 block mb-1">
                     IFSC Code <span className="text-red-500 font-bold">*</span>
                   </label>
-                  <input 
+                  <input aria-label="e.g. SBIN0000123" 
                     type="text" 
                     value={bankForm.ifsc_code} 
                     maxLength={11}
@@ -1202,7 +1201,7 @@ export default function SettingsPage() {
                   <label className="font-bold text-slate-700 block mb-1">
                     Bank Name <span className="text-red-500 font-bold">*</span>
                   </label>
-                  <input type="text" value={bankForm.bank_name} onChange={(e) => setBankForm(b => ({ ...b, bank_name: e.target.value }))} placeholder="Auto-filled via IFSC" className="w-full p-2.5 border rounded-xl font-medium" />
+                  <input aria-label="Auto-filled via IFSC" type="text" value={bankForm.bank_name} onChange={(e) => setBankForm(b => ({ ...b, bank_name: e.target.value }))} placeholder="Auto-filled via IFSC" className="w-full p-2.5 border rounded-xl font-medium" />
                 </div>
                 <div>
                   <label className="font-bold text-slate-700 block mb-1">UPI ID (Optional)</label>
@@ -1210,8 +1209,8 @@ export default function SettingsPage() {
                 </div>
               </div>
               <div className="flex items-center justify-end gap-3 pt-3 border-t border-slate-100">
-                <button onClick={() => setEditBankDetailsOpen(false)} className="px-4 py-2 border rounded-xl font-bold text-slate-600 text-xs">Cancel</button>
-                <button onClick={handleSaveBank} disabled={savingBank} className="px-5 py-2 bg-primary text-white rounded-xl font-bold text-xs hover:bg-primary-dark transition-all flex items-center gap-2">
+                <button type="button" onClick={() => setEditBankDetailsOpen(false)} className="px-4 py-2 border rounded-xl font-bold text-slate-600 text-xs">Cancel</button>
+                <button type="button" onClick={handleSaveBank} disabled={savingBank} className="px-5 py-2 bg-primary text-white rounded-xl font-bold text-xs hover:bg-primary-dark transition-all flex items-center gap-2">
                   {savingBank && <Loader2 className="h-4 w-4 animate-spin" />}
                   Save Bank Details
                 </button>
@@ -1228,11 +1227,11 @@ export default function SettingsPage() {
             <motion.div initial={{ scale: 0.95, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} exit={{ scale: 0.95, opacity: 0 }} className="bg-white rounded-2xl shadow-2xl p-6 max-w-md w-full space-y-4 border border-slate-100">
               <div className="flex items-center justify-between border-b border-slate-100 pb-3">
                 <h3 className="text-base font-bold text-slate-900">{legalModal.title}</h3>
-                <button onClick={() => setLegalModal(null)} className="text-slate-400 hover:text-slate-600"><X className="h-5 w-5" /></button>
+                <button type="button" onClick={() => setLegalModal(null)} className="text-slate-400 hover:text-slate-600"><X className="h-5 w-5" /></button>
               </div>
               <p className="text-xs font-medium text-slate-600 leading-relaxed">{legalModal.content}</p>
               <div className="flex justify-end pt-3 border-t border-slate-100">
-                <button onClick={() => setLegalModal(null)} className="px-5 py-2 bg-primary text-white font-bold text-xs rounded-xl">Close</button>
+                <button type="button" onClick={() => setLegalModal(null)} className="px-5 py-2 bg-primary text-white font-bold text-xs rounded-xl">Close</button>
               </div>
             </motion.div>
           </div>
@@ -1245,7 +1244,6 @@ export default function SettingsPage() {
         onClose={() => setDeleteModalOpen(false)}
         userType="PROVIDER"
         userId={userData?.id || userData?._id || providerData?.user_id}
-        token={Cookies.get("token")}
         onDeletionConfirmed={() => {
           clearAuthState();
           window.location.replace("/login");

@@ -2,8 +2,9 @@
 
 import React, { useState } from 'react';
 import { X, IndianRupee, AlertCircle, ShieldAlert, CheckCircle2 } from 'lucide-react';
-import axios from 'axios';
-import { API_URL } from '@/config/api';
+
+import { API_URL, apiClient } from '@/config/api';
+import { authHeaders } from "@/utils/sessionToken";
 
 interface WalletAdjustmentModalProps {
   isOpen: boolean;
@@ -40,8 +41,8 @@ const WalletAdjustmentModal: React.FC<WalletAdjustmentModalProps> = ({
     setMessage({ type: '', text: '' });
 
     try {
-      const token = localStorage.getItem('token');
-      const res = await axios.post(
+
+      const res = await apiClient.post(
         `${API_URL}/providers/admin/wallet-adjustment`,
         {
           providerId: provider._id,
@@ -50,7 +51,7 @@ const WalletAdjustmentModal: React.FC<WalletAdjustmentModalProps> = ({
           reason,
           remarks
         },
-        { headers: { Authorization: `Bearer ${token}` } }
+        { headers: { ...authHeaders() } }
       );
 
       if (res.data.pendingApproval) {
@@ -84,7 +85,7 @@ const WalletAdjustmentModal: React.FC<WalletAdjustmentModalProps> = ({
               <p className="text-xs text-gray-300 font-medium">Expert: {provider.user_id?.name || 'Service Expert'}</p>
             </div>
           </div>
-          <button onClick={onClose} className="p-2 text-gray-400 hover:text-white rounded-full hover:bg-white/10 transition-all">
+          <button type="button" onClick={onClose} className="p-2 text-gray-400 hover:text-white rounded-full hover:bg-white/10 transition-all">
             <X size={18} />
           </button>
         </div>
@@ -136,7 +137,7 @@ const WalletAdjustmentModal: React.FC<WalletAdjustmentModalProps> = ({
           {/* Amount */}
           <div>
             <label className="block text-[10px] font-black uppercase tracking-wider text-gray-500 mb-1">Amount (₹) *</label>
-            <input
+            <input aria-label="e.g. 500"
               type="number"
               min="1"
               required

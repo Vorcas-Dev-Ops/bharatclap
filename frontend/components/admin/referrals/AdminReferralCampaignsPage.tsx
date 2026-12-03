@@ -139,7 +139,7 @@ export default function AdminReferralCampaignsPage() {
             </p>
           </div>
 
-          <button
+          <button type="button"
             onClick={() => setModalOpen(true)}
             className="px-5 py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-bold text-sm rounded-xl shadow-lg shadow-blue-900/20 transition flex items-center gap-2"
           >
@@ -157,7 +157,7 @@ export default function AdminReferralCampaignsPage() {
             <p className="text-xs text-slate-400 max-w-sm mx-auto mt-1 mb-4">
               Create your first priority referral campaign to start rewarding service providers.
             </p>
-            <button
+            <button type="button"
               onClick={() => setModalOpen(true)}
               className="px-4 py-2 bg-slate-900 text-white font-bold text-xs rounded-xl hover:bg-black transition"
             >
@@ -219,7 +219,7 @@ export default function AdminReferralCampaignsPage() {
 
                 {/* Actions */}
                 <div className="flex items-center justify-between pt-3 border-t border-slate-100">
-                  <button
+                  <button type="button"
                     onClick={() => handleToggleStatus(c)}
                     className="text-xs font-bold text-slate-600 hover:text-slate-900 flex items-center gap-1.5"
                   >
@@ -227,7 +227,7 @@ export default function AdminReferralCampaignsPage() {
                     {c.status === "active" ? "Pause Campaign" : "Resume Campaign"}
                   </button>
 
-                  <button
+                  <button type="button"
                     onClick={() => handleDuplicateCampaign(c._id)}
                     className="text-xs font-bold text-blue-600 hover:text-blue-700 flex items-center gap-1.5"
                   >
@@ -250,7 +250,7 @@ export default function AdminReferralCampaignsPage() {
           <form onSubmit={handleCreateCampaign} className="space-y-4 pt-2">
             <div>
               <label className="text-xs font-bold text-slate-700 block mb-1">Campaign Name</label>
-              <input
+              <input aria-label="e.g. Monsoon Partner Drive 2026"
                 type="text"
                 required
                 placeholder="e.g. Monsoon Partner Drive 2026"

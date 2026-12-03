@@ -14,8 +14,8 @@ html, body {
 }
 
 :root {
-  --background: #FCF8FF;
-  --foreground: #171717;
+  --background: #FBF6EE;
+  --foreground: #241C14;
   --primary: #1D2B83;
   --secondary: #6366f1;
 }
@@ -35,7 +35,7 @@ html, body {
 
 @layer base {
   body {
-    @apply bg-[#FCF8FF] text-[#171717] antialiased;
+    @apply bg-[var(--home-paper)] text-[var(--home-ink)] antialiased;
   }
 }
 
@@ -91,6 +91,178 @@ html, body {
 .custom-scrollbar,
 .dark-scrollbar { -ms-overflow-style: none !important; scrollbar-width: none !important; }
 
+/* ─── Home page world ──────────────────────────────────────────────────────
+   The marketing home page sits in a warmer neutral set than the product: paper
+   and teak instead of slate and violet, with the existing brand navy kept as
+   the only accent. The palette lives on :root so any component can read it;
+   the typeface is bound to `.home-world` only, so cart, booking, provider and
+   admin screens keep the typography they were designed around. */
+:root {
+  --home-paper: #FBF6EE;
+  --home-plinth: #F4EBDE;
+  --home-raised: #FFFDF9;
+  --home-ink: #241C14;
+  --home-ink-2: #5B4E41;
+  --home-ink-3: #6E5F4E;
+  --home-line: #E4D8C6;
+  /* One step darker than the hairline: the border a focused control and a
+     hovered underline are allowed to reach. Nothing else introduces a tint. */
+  --home-line-strong: #C2B096;
+  --home-accent: #1D2B83;
+  /* Chrome: the sticky bar is the raised surface at 86%, so what scrolls under
+     it stays faintly visible on every page, warm or not. */
+  --home-chrome: rgba(255, 253, 249, 0.86);
+  /* The one semantic colour in the warm set, for destructive actions. */
+  --home-alert: #C9765F;
+  /* Notices: the out-of-area answer is a note, not an error, so it sits in the
+     same family one step warmer than the plinth. */
+  --home-note: #FBF1DF;
+  --home-note-ink: #7A4A16;
+  /* Back cover: the footer and the menu drawer close the page in warm ink.
+     On dark, depth is a climb of surface steps, never a shadow. */
+  --home-dark: #1E1813;
+  --home-dark-raised: #2A231B;
+  --home-dark-raised-hover: #342B21;
+  --home-dark-line: #3A3128;
+  --home-dark-text: #F4EBDD;
+  --home-dark-mute: #A99B89;
+}
+
+.home-world {
+  font-family: var(--font-home-text), ui-sans-serif, system-ui, sans-serif;
+  color: var(--home-ink);
+  background-color: var(--home-paper);
+}
+
+.home-world .home-display {
+  font-family: var(--font-home-display), Georgia, "Times New Roman", serif;
+  font-weight: 500;
+  letter-spacing: -0.015em;
+}
+
+/* One heading scale for every section, so they cannot drift apart. */
+.home-world .home-title {
+  font-size: 1.75rem;
+  line-height: 1.14;
+  text-wrap: balance;
+}
+
+@media (min-width: 640px) {
+  .home-world .home-title { font-size: 2.125rem; }
+}
+
+@media (min-width: 1024px) {
+  .home-world .home-title { font-size: 2.5rem; }
+}
+
+.home-world .home-kicker {
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--home-ink-3);
+}
+
+/* antd's cssinjs reset ships unlayered — `:where(.css-…) a { color; background-color;
+   outline }` — and an unlayered declaration outranks every Tailwind utility inside
+   @layer utilities. An anchor could therefore never carry its own colour, so `text-*`,
+   `bg-*` and `underline` on an <a> silently fell back to antd's link blue. Home-page
+   anchors take their colour from the text around them instead, the few that need ink
+   of their own use the two classes below, and any remaining utility colour or
+   decoration on an <a> needs Tailwind's `!` suffix. */
+.home-world a {
+  color: inherit;
+  text-decoration: none;
+  outline: revert;
+}
+
+/* Accent link: navy ink on a warm rule, the page's one text-link treatment. */
+.home-world .home-link {
+  color: var(--home-accent);
+  text-decoration: underline;
+  text-decoration-color: var(--home-line-strong);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 4px;
+  transition: text-decoration-color 150ms ease;
+}
+
+.home-world .home-link:hover {
+  text-decoration-color: var(--home-accent);
+}
+/* The page's signature: a hairline that is already there and only warms on
+   hover, so a card never has to lift, gain a border or cast a shadow to say it
+   is interactive. Written outside @layer utilities because antd's unlayered
+   reset outranks Tailwind utilities on an <a>. */
+.home-world .home-tile .home-rule {
+  text-decoration: underline;
+  text-decoration-color: transparent;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+  transition: text-decoration-color 150ms ease;
+}
+
+.home-world .home-tile:hover .home-rule,
+.home-world .home-tile:focus-visible .home-rule {
+  text-decoration-color: var(--home-line-strong);
+}
+
+/* Primary action: the only filled control above the footer. */
+.home-world .home-button {
+  color: var(--home-raised);
+  background-color: var(--home-accent);
+  transition: background-color 150ms ease;
+}
+
+.home-world .home-button:hover {
+  background-color: #16226B;
+}
+
+/* The navbar and its drawer are the only UI on every page, warm or not, so their
+   filled controls cannot depend on `.home-world` nor on a utility that antd's
+   anchor reset would beat. They live here, unlayered, instead. The `a` in each
+   selector is what lets them outrank `.home-world a` above. */
+a.nav-cta {
+  color: var(--home-raised);
+  background-color: var(--home-accent);
+  transition: background-color 150ms ease;
+}
+
+a.nav-cta:hover {
+  background-color: #16226B;
+}
+
+a.nav-drawer-cta {
+  color: var(--home-dark);
+  background-color: var(--home-dark-text);
+  transition: background-color 150ms ease;
+}
+
+a.nav-drawer-cta:hover {
+  background-color: #FFFFFF;
+}
+
+a.nav-drawer-ghost {
+  color: var(--home-dark-text);
+  background-color: var(--home-dark-raised);
+  transition: background-color 150ms ease;
+}
+
+a.nav-drawer-ghost:hover {
+  background-color: var(--home-dark-raised-hover);
+}
+
+a.nav-drawer-quiet {
+  color: var(--home-dark-mute);
+  transition: color 150ms ease;
+}
+
+a.nav-drawer-quiet:hover {
+  color: var(--home-dark-text);
+}
+
+/* Figures on the job slip must not shift the dotted leader when they change. */
+.home-tnum {
+  font-variant-numeric: tabular-nums;
+}
+
 /* Google Maps Places Autocomplete Dropdown - Ensure it appears above all modals */
 .pac-container {
   z-index: 99999 !important;
@@ -111,4 +283,104 @@ html, body {
 .pac-item-query {
   font-weight: 700;
   color: #1e293b;
+}
+
+/* Admin dark auth screens: neutralise browser autofill.
+   Chrome paints its own light background inside autofilled inputs and
+   `background-color` cannot override it, so the only reliable fix is an inset
+   box-shadow large enough to cover the control. Scoped to the dark admin auth
+   pages so light-themed forms keep the browser's default treatment. */
+.admin-dark-auth input:-webkit-autofill,
+.admin-dark-auth input:-webkit-autofill:hover,
+.admin-dark-auth input:-webkit-autofill:focus,
+.admin-dark-auth input:-webkit-autofill:active {
+  -webkit-box-shadow: 0 0 0 1000px #1e293b inset !important;
+  box-shadow: 0 0 0 1000px #1e293b inset !important;
+  -webkit-text-fill-color: #e2e8f0 !important;
+  caret-color: #e2e8f0;
+}
+
+/* Chrome paints autofilled text through ::first-line, which ignores the plain
+   -webkit-text-fill-color declaration above. */
+.admin-dark-auth input:-webkit-autofill::first-line {
+  -webkit-text-fill-color: #e2e8f0 !important;
+  color: #e2e8f0 !important;
+}
+
+/* The white box appears while Chrome is *previewing* a saved entry on focus,
+   before any value is committed. In that state the field does NOT match
+   `:-webkit-autofill`, so the rule above never applies — it matches these
+   Chromium-internal pseudo-classes instead. Each is declared in its own rule so
+   a browser that cannot parse one still applies the others. */
+.admin-dark-auth input:-internal-autofill-previewed {
+  background-color: #1e293b !important;
+  background-image: none !important;
+  -webkit-box-shadow: 0 0 0 1000px #1e293b inset !important;
+  box-shadow: 0 0 0 1000px #1e293b inset !important;
+  -webkit-text-fill-color: #e2e8f0 !important;
+  caret-color: #e2e8f0;
+}
+
+.admin-dark-auth input:-internal-autofill-selected {
+  background-color: #1e293b !important;
+  background-image: none !important;
+  -webkit-box-shadow: 0 0 0 1000px #1e293b inset !important;
+  box-shadow: 0 0 0 1000px #1e293b inset !important;
+  -webkit-text-fill-color: #e2e8f0 !important;
+  caret-color: #e2e8f0;
+}
+
+/* ─── Boot splash ─────────────────────────────────────────────────────────
+   The 3D render of the mark already sits on #17167E — the field was matted off
+   the original white export and replaced with exactly this navy — so the
+   file's square canvas dissolves into the backdrop and only the figure is left
+   visible at any viewport size. It ships visible in the first HTML on purpose:
+   a splash that waits for hydration lets the page paint first, which is the one
+   thing a splash exists to prevent. The gate script in the root layout hides it
+   before paint for anyone who has already seen it in this session. */
+#app-splash {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  display: grid;
+  place-items: center;
+  background: radial-gradient(circle at 50% 45%, #0a0a7a 0%, #060640 68%, #04042e 100%);
+  opacity: 1;
+  transition: opacity 360ms ease;
+}
+
+#app-splash img {
+  width: 312px;
+  max-width: 72vw;
+  height: auto;
+  border-radius: 22px;
+  box-shadow: 0 20px 55px rgba(0, 0, 0, 0.45);
+  animation: splash-mark 620ms cubic-bezier(0.2, 0.7, 0.2, 1) both;
+}
+
+@keyframes splash-mark {
+  from {
+    opacity: 0;
+    transform: scale(0.94);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+html[data-splash="leaving"] #app-splash {
+  opacity: 0;
+}
+
+html[data-splash="off"] #app-splash {
+  display: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #app-splash,
+  #app-splash img {
+    animation: none;
+    transition: none;
+  }
 }

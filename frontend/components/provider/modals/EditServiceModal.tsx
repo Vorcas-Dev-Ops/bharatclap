@@ -3,8 +3,9 @@
 import React, { useState, useEffect } from 'react';
 import Modal from '@/components/admin/common/Modal';
 import { Save, X, Briefcase, IndianRupee, MapPin, Check, ChevronDown, Package } from 'lucide-react';
-import axios from 'axios';
-import { API_URL } from '@/config/api';
+
+import { API_URL, apiClient } from '@/config/api';
+import { authHeaders } from "@/utils/sessionToken";
 
 interface EditServiceModalProps {
   isOpen: boolean;
@@ -55,7 +56,7 @@ export default function EditServiceModal({ isOpen, onClose, service, onSuccess }
 
   const fetchLocations = async () => {
     try {
-      const res = await axios.get(`${API_URL}/locations`);
+      const res = await apiClient.get(`${API_URL}/locations`);
       setLocations(res.data);
     } catch (error) {
       console.error("Error fetching locations:", error);
@@ -64,7 +65,7 @@ export default function EditServiceModal({ isOpen, onClose, service, onSuccess }
 
   const fetchSubservices = async (serviceId: string) => {
     try {
-      const res = await axios.get(`${API_URL}/sub-services?service_id=${serviceId}`);
+      const res = await apiClient.get(`${API_URL}/sub-services?service_id=${serviceId}`);
       setSubservices(res.data);
     } catch (error) {
       console.error("Error fetching subservices:", error);
@@ -89,7 +90,7 @@ export default function EditServiceModal({ isOpen, onClose, service, onSuccess }
     e.preventDefault();
     setLoading(true);
     try {
-      const token = localStorage.getItem("token") || localStorage.getItem("jwt");
+
       
       const payload = {
         experience: formData.experience,
@@ -102,8 +103,8 @@ export default function EditServiceModal({ isOpen, onClose, service, onSuccess }
       };
 
       const sId = service._id || service.id;
-      await axios.put(`${API_URL}/provider-services/${sId}`, payload, {
-        headers: { Authorization: `Bearer ${token}` }
+      await apiClient.put(`${API_URL}/provider-services/${sId}`, payload, {
+        headers: { ...authHeaders() }
       });
       
       onSuccess();
@@ -126,13 +127,13 @@ export default function EditServiceModal({ isOpen, onClose, service, onSuccess }
       size="lg"
       footer={
         <>
-          <button 
+          <button type="button" 
             onClick={onClose}
             className="px-6 py-2.5 text-sm font-bold text-slate-500 hover:bg-slate-100 rounded-xl transition-all"
           >
             Cancel
           </button>
-          <button 
+          <button type="button" 
             onClick={handleSubmit}
             disabled={loading || selectedSubserviceIds.length === 0}
             className="px-6 py-2.5 bg-[#1D2B83] text-white text-sm font-bold rounded-xl hover:bg-[#16236b] transition-all shadow-lg shadow-blue-900/20 flex items-center gap-2 disabled:opacity-50"

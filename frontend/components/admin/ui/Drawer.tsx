@@ -55,7 +55,7 @@ export const Drawer: React.FC<DrawerProps> = ({
                 <h2 className="text-base font-bold text-slate-900">{title}</h2>
                 {subtitle && <p className="text-xs text-slate-500 font-medium">{subtitle}</p>}
               </div>
-              <button
+              <button type="button"
                 onClick={onClose}
                 className="w-8 h-8 rounded-lg flex items-center justify-center text-slate-400 hover:text-slate-600 hover:bg-slate-100 transition"
               >

@@ -1,5 +1,13 @@
 import React from 'react';
 import Link from 'next/link';
+import { createMetadata } from '@/utils/seo';
+
+export const metadata = createMetadata({
+  title: 'Access Denied — BharatClap',
+  description: 'You do not have permission to access this page.',
+  path: '/unauthorized',
+  noIndex: true,
+});
 
 export default function UnauthorizedPage() {
   return (

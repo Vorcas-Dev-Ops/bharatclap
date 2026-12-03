@@ -3,8 +3,9 @@
 import React, { useState, useEffect, useRef } from 'react';
 import Modal from '@/components/admin/common/Modal';
 import { Upload, Plus, X, Briefcase, IndianRupee, FileText, Check, Trash2, Camera, MapPin, ChevronDown } from 'lucide-react';
-import axios from 'axios';
-import { API_URL } from '@/config/api';
+
+import { API_URL, apiClient } from '@/config/api';
+import { authHeaders, hasStoredSession } from "@/utils/sessionToken";
 
 interface AddServiceModalProps {
   isOpen: boolean;
@@ -55,11 +56,11 @@ export default function AddServiceModal({ isOpen, onClose, existingProviderServi
 
   const fetchProviderProfile = async () => {
     try {
-      const token = localStorage.getItem("token") || localStorage.getItem("jwt");
-      if (!token) return;
 
-      const res = await axios.get(`${API_URL}/providers/me`, {
-        headers: { Authorization: `Bearer ${token}` }
+      if (!hasStoredSession()) return;
+
+      const res = await apiClient.get(`${API_URL}/providers/me`, {
+        headers: { ...authHeaders() }
       });
       const pId = res.data?.id || res.data?._id || res.data?.provider?.id || res.data?.provider?._id;
       setProviderId(pId);
@@ -79,7 +80,7 @@ export default function AddServiceModal({ isOpen, onClose, existingProviderServi
 
   const fetchCategories = async () => {
     try {
-      const res = await axios.get(`${API_URL}/categories`);
+      const res = await apiClient.get(`${API_URL}/categories`);
       setCategories(res.data);
     } catch (error) {
       console.error("Error fetching categories:", error);
@@ -88,7 +89,7 @@ export default function AddServiceModal({ isOpen, onClose, existingProviderServi
 
   const fetchLocations = async () => {
     try {
-      const res = await axios.get(`${API_URL}/locations`);
+      const res = await apiClient.get(`${API_URL}/locations`);
       setLocations(res.data);
     } catch (error) {
       console.error("Error fetching locations:", error);
@@ -97,7 +98,7 @@ export default function AddServiceModal({ isOpen, onClose, existingProviderServi
 
   const fetchServices = async (categoryId: string) => {
     try {
-      const res = await axios.get(`${API_URL}/services?category_id=${categoryId}`);
+      const res = await apiClient.get(`${API_URL}/services?category_id=${categoryId}`);
       setServices(res.data);
     } catch (error) {
       console.error("Error fetching services:", error);
@@ -106,7 +107,7 @@ export default function AddServiceModal({ isOpen, onClose, existingProviderServi
 
   const fetchSubservices = async (serviceId: string) => {
     try {
-      const res = await axios.get(`${API_URL}/sub-services?service_id=${serviceId}`);
+      const res = await apiClient.get(`${API_URL}/sub-services?service_id=${serviceId}`);
       setSubservices(res.data);
     } catch (error) {
       console.error("Error fetching subservices:", error);
@@ -176,7 +177,7 @@ export default function AddServiceModal({ isOpen, onClose, existingProviderServi
 
     setLoading(true);
     try {
-      const token = localStorage.getItem("token") || localStorage.getItem("jwt");
+
       
       // Parse price from range (e.g., "₹500 - ₹2000" -> 500)
       const priceStr = formData.priceRange.replace(/[^0-9.-]+/g, "");
@@ -199,8 +200,8 @@ export default function AddServiceModal({ isOpen, onClose, existingProviderServi
 
       console.log("Saving Provider Service:", payload);
       
-      await axios.post(`${API_URL}/provider-services`, payload, {
-        headers: { Authorization: `Bearer ${token}` }
+      await apiClient.post(`${API_URL}/provider-services`, payload, {
+        headers: { ...authHeaders() }
       });
       
       onClose();
@@ -222,13 +223,13 @@ export default function AddServiceModal({ isOpen, onClose, existingProviderServi
       size="lg"
       footer={
         <>
-          <button 
+          <button type="button" 
             onClick={onClose}
             className="px-6 py-2.5 text-sm font-bold text-slate-500 hover:bg-slate-100 rounded-xl transition-all"
           >
             Cancel
           </button>
-          <button 
+          <button type="button" 
             onClick={handleSubmit}
             disabled={loading || !selectedServiceId || selectedSubserviceIds.length === 0}
             className="px-6 py-2.5 bg-primary text-white text-sm font-bold rounded-xl hover:bg-primary-dark transition-all shadow-lg shadow-primary/20 flex items-center gap-2 disabled:opacity-50"
@@ -342,7 +343,7 @@ export default function AddServiceModal({ isOpen, onClose, existingProviderServi
                 <Briefcase className="w-3.5 h-3.5 text-primary" />
                 Years of Experience
               </label>
-              <input 
+              <input aria-label="e.g. 5" 
                 type="number"
                 placeholder="e.g. 5"
                 className="w-full px-4 py-3 rounded-xl bg-slate-50 border border-slate-100 text-sm font-bold text-slate-700 focus:ring-2 focus:ring-primary outline-none transition-all"
@@ -355,7 +356,7 @@ export default function AddServiceModal({ isOpen, onClose, existingProviderServi
                 <IndianRupee className="w-3.5 h-3.5 text-primary" />
                 Price Range / Fee
               </label>
-              <input 
+              <input aria-label="e.g. ₹500 - ₹2000" 
                 type="text"
                 placeholder="e.g. ₹500 - ₹2000"
                 className="w-full px-4 py-3 rounded-xl bg-slate-50 border border-slate-100 text-sm font-bold text-slate-700 focus:ring-2 focus:ring-primary outline-none transition-all"

@@ -107,7 +107,7 @@ export default function WaiversTab() {
       <div className="bg-white rounded-2xl shadow-sm border border-slate-100 overflow-hidden">
         <div className="p-6 border-b border-slate-100 flex items-center justify-between">
           <h2 className="text-lg font-bold text-slate-800">Granted Payment Waivers</h2>
-          <button 
+          <button type="button" 
             onClick={() => setIsModalOpen(true)} 
             className="flex items-center gap-2 px-4 py-2 bg-purple-600 hover:bg-purple-700 text-white text-sm font-bold rounded-xl transition-colors shadow-md shadow-purple-600/20"
           >
@@ -206,7 +206,7 @@ export default function WaiversTab() {
                       <p className="text-xs text-slate-500 font-medium mt-0.5">Waive starter kit fees for specific providers</p>
                     </div>
                   </div>
-                  <button onClick={() => setIsModalOpen(false)} className="p-2 bg-slate-100 text-slate-500 hover:bg-slate-200 hover:text-slate-800 rounded-full transition-colors">
+                  <button type="button" onClick={() => setIsModalOpen(false)} className="p-2 bg-slate-100 text-slate-500 hover:bg-slate-200 hover:text-slate-800 rounded-full transition-colors">
                     <X size={20} />
                   </button>
                 </div>
@@ -271,8 +271,8 @@ export default function WaiversTab() {
                       Provider will pay: <span className="font-black text-slate-900 text-lg ml-1">₹{waiverType === 'full' ? 0 : Math.max(0, 895 - amount)}</span>
                     </div>
                     <div className="flex items-center gap-3">
-                      <button onClick={() => setIsModalOpen(false)} className="px-6 py-2.5 bg-white border border-slate-200 text-slate-700 text-sm font-bold rounded-xl hover:bg-slate-50 transition-colors">Cancel</button>
-                      <button 
+                      <button type="button" onClick={() => setIsModalOpen(false)} className="px-6 py-2.5 bg-white border border-slate-200 text-slate-700 text-sm font-bold rounded-xl hover:bg-slate-50 transition-colors">Cancel</button>
+                      <button type="button" 
                         onClick={handleGrantWaiver} 
                         disabled={loading}
                         className="flex items-center gap-2 px-6 py-2.5 bg-purple-600 text-white text-sm font-bold rounded-xl hover:bg-purple-700 transition-all shadow-md shadow-purple-600/20 disabled:opacity-70"

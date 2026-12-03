@@ -94,7 +94,7 @@ const ConfirmationModal: React.FC<ConfirmationModalProps> = ({
           className="relative w-full max-w-[380px] bg-white rounded-[2rem] shadow-[0_20px_50px_rgba(0,0,0,0.1)] overflow-hidden border border-gray-100/50 pointer-events-auto flex flex-col items-center p-8 pt-10 text-center"
         >
           {/* Close Button */}
-          <button 
+          <button type="button" 
             onClick={onClose}
             className="absolute top-6 right-6 p-1 text-gray-400 hover:text-gray-600 transition-colors"
           >
@@ -123,7 +123,7 @@ const ConfirmationModal: React.FC<ConfirmationModalProps> = ({
 
           {/* Actions */}
           <div className="flex flex-col sm:flex-row gap-3 w-full">
-            <button
+            <button type="button"
               disabled={loading}
               onClick={async () => {
                 setLoading(true);
@@ -143,7 +143,7 @@ const ConfirmationModal: React.FC<ConfirmationModalProps> = ({
               ) : null}
               {confirmLabel}
             </button>
-            <button
+            <button type="button"
               onClick={onClose}
               className="flex-1 order-1 sm:order-2 py-3.5 bg-white border-2 border-gray-100 text-gray-400 rounded-xl text-[10px] font-black uppercase tracking-widest hover:bg-gray-50 active:scale-95 transition-all"
             >

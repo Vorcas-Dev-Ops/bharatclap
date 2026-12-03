@@ -203,7 +203,7 @@ export default function SettlementsManagerTab() {
       <div className="bg-white p-4 rounded-2xl border border-slate-100 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div className="relative flex-1 max-w-md">
           <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" size={18} />
-          <input
+          <input aria-label="Search booking ID"
             type="text"
             placeholder="Search booking ID..."
             value={search}
@@ -214,7 +214,7 @@ export default function SettlementsManagerTab() {
 
         <div className="flex flex-wrap gap-2">
           {['all', 'pending_hold', 'ready_for_payout', 'paid', 'failed', 'cod_pending', 'cod_settled'].map((filter) => (
-            <button
+            <button type="button"
               key={filter}
               onClick={() => setStatusFilter(filter)}
               className={`px-3 py-1.5 rounded-lg text-[10px] font-black uppercase tracking-wider transition-all ${
@@ -299,13 +299,13 @@ export default function SettlementsManagerTab() {
                       <div className="flex justify-end gap-1.5">
                         {s.status === 'pending_hold' && (
                           <>
-                            <button
+                            <button type="button"
                               onClick={() => handleAction(s._id, 'approve')}
                               className="px-2 py-1 bg-emerald-50 text-emerald-600 border border-emerald-100 text-[9px] font-black uppercase tracking-wider rounded"
                             >
                               Approve Early
                             </button>
-                            <button
+                            <button type="button"
                               onClick={() => handleAction(s._id, 'hold')}
                               className="px-2 py-1 bg-slate-100 text-slate-600 border border-slate-200 text-[9px] font-black uppercase tracking-wider rounded"
                             >
@@ -314,7 +314,7 @@ export default function SettlementsManagerTab() {
                           </>
                         )}
                         {s.status === 'failed' && (
-                          <button
+                          <button type="button"
                             onClick={() => handleAction(s._id, 'retry')}
                             className="px-2.5 py-1 bg-blue-50 text-blue-600 border border-blue-100 text-[9px] font-black uppercase tracking-wider rounded flex items-center gap-1"
                           >

@@ -12,8 +12,9 @@ import ServiceModal from './ServiceModal';
 import { motion, AnimatePresence } from 'framer-motion';
 import ConfirmationModal from '../common/ConfirmationModal';
 import CategoryCard from '../categories/CategoryCard';
-import axios from 'axios';
-import { API_URL } from '@/config/api';
+
+import { API_URL, apiClient } from '@/config/api';
+import { authHeaders } from "@/utils/sessionToken";
 
 const ServiceTable: React.FC = () => {
     const [categories, setCategories] = useState<any[]>([]);
@@ -28,7 +29,7 @@ const ServiceTable: React.FC = () => {
     const fetchCategories = async () => {
         try {
             setLoading(true);
-            const response = await axios.get(`${API_URL}/categories?includeInactive=true`);
+            const response = await apiClient.get(`${API_URL}/categories?includeInactive=true`);
             const data = Array.isArray(response.data) ? response.data : (response.data?.data || []);
             setCategories(data);
         } catch (error) {
@@ -50,13 +51,13 @@ const ServiceTable: React.FC = () => {
     const fetchServices = async () => {
         try {
             setLoading(true);
-            const token = localStorage.getItem('token');
+
 
             const [servicesResult, catResult] = await Promise.allSettled([
-                axios.get(`${API_URL}/services?category_id=${selectedCategory._id}&includeInactive=true`, {
-                    headers: { Authorization: `Bearer ${token}` }
+                apiClient.get(`${API_URL}/services?category_id=${selectedCategory._id}&includeInactive=true`, {
+                    headers: { ...authHeaders() }
                 }),
-                axios.get(`${API_URL}/categories/${selectedCategory._id}`)
+                apiClient.get(`${API_URL}/categories/${selectedCategory._id}`)
             ]);
 
             if (servicesResult.status === 'fulfilled') {
@@ -89,12 +90,12 @@ const ServiceTable: React.FC = () => {
     const handleStatusToggle = async () => {
         if (!serviceChangingStatus) return;
         try {
-            const token = localStorage.getItem('token');
+
             const config = {
-                headers: { Authorization: `Bearer ${token}` }
+                headers: { ...authHeaders() }
             };
             const newStatus = serviceChangingStatus.status === 'active' ? 'inactive' : 'active';
-            await axios.put(`${API_URL}/services/${serviceChangingStatus._id}`, {
+            await apiClient.put(`${API_URL}/services/${serviceChangingStatus._id}`, {
                 ...serviceChangingStatus,
                 status: newStatus
             }, config);
@@ -109,9 +110,9 @@ const ServiceTable: React.FC = () => {
     const handleDelete = async () => {
         if (!serviceToDelete) return;
         try {
-            const token = localStorage.getItem('token');
-            await axios.delete(`${API_URL}/services/${serviceToDelete._id}`, {
-                headers: { Authorization: `Bearer ${token}` }
+
+            await apiClient.delete(`${API_URL}/services/${serviceToDelete._id}`, {
+                headers: { ...authHeaders() }
             });
             fetchServices();
         } catch (error) {
@@ -141,15 +142,15 @@ const ServiceTable: React.FC = () => {
 
     const handleSave = async (savedService: any) => {
         try {
-            const token = localStorage.getItem('token');
+
             const config = {
-                headers: { Authorization: `Bearer ${token}` }
+                headers: { ...authHeaders() }
             };
 
             if (editingService) {
-                await axios.put(`${API_URL}/services/${editingService._id}`, savedService, config);
+                await apiClient.put(`${API_URL}/services/${editingService._id}`, savedService, config);
             } else {
-                await axios.post(`${API_URL}/services`, savedService, config);
+                await apiClient.post(`${API_URL}/services`, savedService, config);
             }
             fetchServices();
             setIsModalOpen(false);
@@ -266,7 +267,7 @@ const ServiceTable: React.FC = () => {
                                             className="absolute top-full right-8 mt-2 w-40 bg-white border border-gray-100 rounded-xl shadow-xl z-50 overflow-hidden"
                                         >
                                             {['All', 'Active', 'Inactive'].map(status => (
-                                                <button
+                                                <button type="button"
                                                     key={status}
                                                     onClick={() => { setFilterStatus(status); setIsFilterDropdownOpen(false); }}
                                                     className={`w-full px-4 py-2.5 text-left text-[10px] font-black uppercase tracking-widest hover:bg-blue-50 transition-colors ${filterStatus === status ? 'text-blue-600 bg-blue-50/50' : 'text-gray-500'}`}
@@ -278,7 +279,7 @@ const ServiceTable: React.FC = () => {
                                     )}
                                 </AnimatePresence>
 
-                                <button
+                                <button type="button"
                                     onClick={() => { setSearchTerm(''); setFilterStatus('All'); }}
                                     className="p-2.5 text-gray-400 hover:text-blue-600 hover:bg-blue-50 rounded-xl transition-all border border-transparent hover:border-blue-100"
                                     title="Reset view"
@@ -362,7 +363,7 @@ const ServiceTable: React.FC = () => {
 
                                                 <td className="px-6 py-4">
                                                     <div className="flex items-center">
-                                                        <button
+                                                        <button type="button"
                                                             onClick={() => setServiceChangingStatus(s)}
                                                             className={`relative w-12 h-6 flex items-center p-0.5 rounded-full transition-all duration-300 shadow-inner group/toggle ${s.status === 'active' ? 'bg-green-600' : 'bg-red-600'}`}
                                                             title={s.status === 'active' ? 'Service Live' : 'Service Offline'}
@@ -380,14 +381,14 @@ const ServiceTable: React.FC = () => {
                                                 </td>
                                                 <td className="px-6 py-4 text-right">
                                                     <div className="flex justify-end gap-1.5 transition-opacity">
-                                                        <button
+                                                        <button type="button"
                                                             onClick={() => handleOpenEdit(s)}
                                                             className="p-1 px-3 text-blue-600 hover:bg-blue-50 rounded-lg transition-all border border-transparent hover:border-blue-100 active:scale-95"
                                                             title="Edit Service"
                                                         >
                                                             <Pencil size={12} />
                                                         </button>
-                                                        <button
+                                                        <button type="button"
                                                             onClick={() => setServiceToDelete(s)}
                                                             className="p-1 px-3 text-red-600 hover:bg-red-50 rounded-lg transition-all border border-transparent hover:border-red-100 active:scale-95"
                                                             title="Remove Entry"

@@ -4,8 +4,8 @@ import React, { useState, useEffect } from "react";
 import Navbar from "@/components/common/Navbar";
 import Footer from "@/components/common/Footer";
 import { Ticket, Copy, CheckCheck, Search, Tag, Clock, Zap, Gift } from "lucide-react";
-import axios from "axios";
-import { API_URL } from "@/config/api";
+
+import { API_URL, apiClient } from "@/config/api";
 import { Skeleton } from "antd";
 
 const typeColor: Record<string, string> = {
@@ -28,7 +28,7 @@ const OffersPage = () => {
 
   const fetchCoupons = async () => {
     try {
-      const res = await axios.get(`${API_URL}/admin/coupons`);
+      const res = await apiClient.get(`${API_URL}/admin/coupons`);
       const allCoupons = res.data;
       
       // Filter active coupons
@@ -83,7 +83,7 @@ const OffersPage = () => {
         <div className="max-w-2xl mx-auto">
           <div className="relative group">
             <Search className="absolute left-5 top-1/2 -translate-y-1/2 w-5 h-5 text-slate-400 group-focus-within:text-[#1D2B83] transition-colors" />
-            <input
+            <input aria-label="Search coupon codes"
               type="text"
               placeholder="Search coupon codes..."
               value={search}
@@ -181,7 +181,7 @@ const OffersPage = () => {
                         <div className="flex-1 bg-slate-50 border border-slate-100 border-dashed rounded-xl px-2 py-2 font-black text-xs text-slate-700 tracking-widest text-center uppercase truncate">
                           {c.code}
                         </div>
-                        <button 
+                        <button type="button" 
                           onClick={() => handleCopy(c.code)}
                           className={`w-9 h-9 flex items-center justify-center rounded-xl transition-all flex-shrink-0 ${copied === c.code ? "bg-emerald-500 text-white scale-110" : "bg-[#1D2B83] text-white hover:bg-blue-900"}`}
                         >

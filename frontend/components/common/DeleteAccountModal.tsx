@@ -2,14 +2,15 @@
 
 import React, { useState } from "react";
 import { AlertTriangle, ShieldCheck, Trash2, X, RefreshCw, CheckCircle2, Lock, ArrowRight, ExternalLink } from "lucide-react";
-import axios from "axios";
+import { apiClient } from "@/config/api";
+import { API_BASE } from "@/utils/apiBase";
+import { authHeaders } from "@/utils/sessionToken";
 
 interface DeleteAccountModalProps {
   isOpen: boolean;
   onClose: () => void;
   userType: "CUSTOMER" | "PROVIDER";
   userId?: string;
-  token?: string;
   onDeletionConfirmed: () => void;
 }
 
@@ -18,7 +19,6 @@ export default function DeleteAccountModal({
   onClose,
   userType,
   userId,
-  token,
   onDeletionConfirmed,
 }: DeleteAccountModalProps) {
   const [step, setStep] = useState<number>(1); // 1: Warning, 2: Obligation check, 3: Re-auth, 4: Typed confirmation, 5: Complete
@@ -29,7 +29,6 @@ export default function DeleteAccountModal({
   const [requestId, setRequestId] = useState("");
   const [otpCode, setOtpCode] = useState("");
 
-  const AUTH_API = process.env.NEXT_PUBLIC_AUTH_SERVICE_URL || "http://localhost:5001";
 
   if (!isOpen) return null;
 
@@ -39,10 +38,10 @@ export default function DeleteAccountModal({
     setErrorMsg("");
     try {
       // Trigger initiation pre-check
-      const res = await axios.post(
-        `${AUTH_API}/api/users/deletion/initiate`,
+      const res = await apiClient.post(
+        `${API_BASE}/users/deletion/initiate`,
         { user_id: userId, account_type: userType },
-        { headers: token ? { Authorization: `Bearer ${token}` } : {} }
+        { headers: authHeaders(), withCredentials: true }
       );
 
       if (res.data?.status === "PROCESSING") {
@@ -73,10 +72,10 @@ export default function DeleteAccountModal({
     setLoading(true);
     setErrorMsg("");
     try {
-      const res = await axios.post(
-        `${AUTH_API}/api/users/deletion/initiate`,
+      const res = await apiClient.post(
+        `${API_BASE}/users/deletion/initiate`,
         { user_id: userId, reason: "In-App user deletion request" },
-        { headers: token ? { Authorization: `Bearer ${token}` } : {} }
+        { headers: authHeaders(), withCredentials: true }
       );
 
       if (res.data?.success) {
@@ -114,7 +113,7 @@ export default function DeleteAccountModal({
               </p>
             </div>
           </div>
-          <button onClick={onClose} className="p-2 rounded-full hover:bg-white/10 text-white/80">
+          <button type="button" onClick={onClose} className="p-2 rounded-full hover:bg-white/10 text-white/80">
             <X className="w-5 h-5" />
           </button>
         </div>
@@ -146,13 +145,13 @@ export default function DeleteAccountModal({
             )}
 
             <div className="flex items-center justify-end gap-3 pt-2">
-              <button
+              <button type="button"
                 onClick={onClose}
                 className="px-5 py-2.5 rounded-xl border border-slate-200 text-slate-600 text-xs font-bold hover:bg-slate-50"
               >
                 Cancel
               </button>
-              <button
+              <button type="button"
                 onClick={() => setStep(4)}
                 disabled={loading}
                 className="px-6 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold flex items-center gap-2 shadow-lg shadow-rose-900/20"
@@ -173,7 +172,7 @@ export default function DeleteAccountModal({
               </p>
             </div>
 
-            <input
+            <input aria-label="Type DELETE"
               type="text"
               value={confirmText}
               onChange={(e) => setConfirmText(e.target.value)}
@@ -182,13 +181,13 @@ export default function DeleteAccountModal({
             />
 
             <div className="flex items-center justify-end gap-3 pt-2">
-              <button
+              <button type="button"
                 onClick={() => setStep(1)}
                 className="px-5 py-2.5 rounded-xl border border-slate-200 text-slate-600 text-xs font-bold hover:bg-slate-50"
               >
                 Back
               </button>
-              <button
+              <button type="button"
                 onClick={handleFinalSubmit}
                 disabled={loading || confirmText.trim().toUpperCase() !== "DELETE"}
                 className="px-6 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white text-xs font-bold flex items-center gap-2 shadow-lg shadow-rose-900/20"
@@ -223,7 +222,7 @@ export default function DeleteAccountModal({
             <div className="p-3 bg-blue-50 border border-blue-100 rounded-xl text-xs text-blue-900 flex items-center justify-between">
               <span>Need assistance resolving obligations?</span>
               <a
-                href="https://bharatclap.com/support"
+                href="/support"
                 target="_blank"
                 rel="noreferrer"
                 className="font-black text-[#1D2B83] flex items-center gap-1 hover:underline"
@@ -233,7 +232,7 @@ export default function DeleteAccountModal({
             </div>
 
             <div className="flex items-center justify-end gap-3 pt-2">
-              <button
+              <button type="button"
                 onClick={onClose}
                 className="px-6 py-2.5 rounded-xl bg-slate-900 text-white text-xs font-bold"
               >
@@ -255,7 +254,7 @@ export default function DeleteAccountModal({
             </p>
             <div className="pt-2">
               <a
-                href="https://bharatclap.com/help/provider-deletion"
+                href="/help"
                 target="_blank"
                 rel="noreferrer"
                 className="text-xs font-bold text-[#1D2B83] hover:underline inline-flex items-center gap-1"

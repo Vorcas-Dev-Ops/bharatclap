@@ -1,10 +1,12 @@
 import React from 'react';
 import PrivacyPageClient from './PrivacyPageClient';
+import { createMetadata } from '@/utils/seo';
 
-export const metadata = {
-  title: 'Privacy Policy — BharatClap | DPDP Act 2023 Compliance',
-  description: 'Read BharatClap\u0027s privacy policy. Learn how we collect, process, and protect your personal data in compliance with India\u0027s DPDP Act 2023.',
-};
+export const metadata = createMetadata({
+  title: 'Privacy Policy — BharatClap',
+  description: 'Read how BharatClap collects, uses, shares and protects personal data, including account deletion and data-principal rights under India\u0027s DPDP Act 2023.',
+  path: '/privacy',
+});
 
 export default function PrivacyPage() {
   return <PrivacyPageClient />;

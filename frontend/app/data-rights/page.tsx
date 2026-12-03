@@ -83,7 +83,7 @@ export default function DataRightsPage() {
               <p><strong>Response SLA:</strong> Acknowledgment &lt; 48 hours | Resolution &lt; 30 Days</p>
             </div>
             <div className="pt-2">
-              <button
+              <button type="button"
                 onClick={() => {
                   setSubmitted(false);
                   setFormData({ fullName: "", emailOrPhone: "", requestType: "access", details: "", identityConfirmed: false });
@@ -109,7 +109,7 @@ export default function DataRightsPage() {
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">Full Name *</label>
-                  <input
+                  <input aria-label="Enter your full legal name"
                     type="text"
                     required
                     value={formData.fullName}
@@ -120,7 +120,7 @@ export default function DataRightsPage() {
                 </div>
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">Registered Phone / Email *</label>
-                  <input
+                  <input aria-label="+91-XXXXX-XXXXX or user@email.com"
                     type="text"
                     required
                     value={formData.emailOrPhone}
@@ -198,7 +198,7 @@ export default function DataRightsPage() {
             {/* Submit button */}
             <div className="flex items-center justify-between pt-2">
               <p className="text-[11px] text-slate-500">
-                Grievance Officer Email: <code>dpo@bharatclap.com</code>
+                Grievance Officer Email: <code>dpo@bharatclap.in</code>
               </p>
               <button
                 type="submit"

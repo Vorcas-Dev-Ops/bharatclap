@@ -144,7 +144,7 @@ export default function SavedServicesPage() {
         <div className="flex flex-col sm:flex-row gap-3">
           <div className="relative flex-1">
             <Search className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
-            <input
+            <input aria-label="Search saved services"
               type="text"
               placeholder="Search saved services..."
               value={search}
@@ -155,7 +155,7 @@ export default function SavedServicesPage() {
           <div className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar">
             <SlidersHorizontal className="w-4 h-4 text-slate-400 flex-shrink-0" />
             {categories.map(c => (
-              <button
+              <button type="button"
                 key={c}
                 onClick={() => setFilter(c)}
                 className={`flex-shrink-0 px-3 py-2 rounded-xl text-xs font-black transition-all ${
@@ -209,7 +209,7 @@ export default function SavedServicesPage() {
                     </div>
                   )}
                   {/* Heart button */}
-                  <button
+                  <button type="button"
                     onClick={() => toggleSave(s.id)}
                     className="absolute top-2 right-2 w-7 h-7 rounded-full bg-white/90 backdrop-blur-sm flex items-center justify-center shadow hover:scale-110 transition-transform"
                   >
@@ -238,7 +238,7 @@ export default function SavedServicesPage() {
                       <span className="text-base font-black text-slate-900">₹{s.price}</span>
                       <span className="text-xs text-slate-400 line-through ml-1.5 font-medium">₹{s.originalPrice}</span>
                     </div>
-                    <button
+                    <button type="button"
                       onClick={() => addToCart(s.id)}
                       className={`flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-black transition-all ${
                         inCart.has(s.id)

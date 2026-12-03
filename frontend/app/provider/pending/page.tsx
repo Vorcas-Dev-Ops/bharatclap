@@ -4,6 +4,8 @@ import React, { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Clock, AlertCircle, FileText, HelpCircle } from "lucide-react";
 import { clearAuthState } from "@/utils/auth";
+import { API_BASE as API_URL } from "@/utils/apiBase";
+import { authHeaders } from "@/utils/sessionToken";
 
 export default function PendingVerificationPage() {
   const router = useRouter();
@@ -13,12 +15,11 @@ export default function PendingVerificationPage() {
   useEffect(() => {
     const fetchStatus = async () => {
       try {
-        const token = localStorage.getItem("token") || localStorage.getItem("jwt");
-        const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000/api';
+
         
         const res = await fetch(`${API_URL}/providers/me`, {
           headers: {
-            'Authorization': `Bearer ${token}`
+            ...authHeaders()
           }
         });
 
@@ -128,14 +129,14 @@ export default function PendingVerificationPage() {
           </div>
           <div className="flex gap-3 w-full sm:w-auto">
             {isActionRequired && (
-              <button 
+              <button type="button" 
                 onClick={() => router.push('/provider/onboarding')}
                 className="flex-1 sm:flex-none px-6 py-2.5 bg-[#1D2B83] text-white rounded-lg font-medium hover:bg-blue-900 transition-colors"
               >
                 Update & Resubmit
               </button>
             )}
-            <button 
+            <button type="button" 
               onClick={() => {
                 clearAuthState();
                 window.location.replace('/login');

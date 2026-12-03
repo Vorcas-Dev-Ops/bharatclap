@@ -3,15 +3,17 @@
 import React, { useState, useEffect } from "react";
 import { QrCode, CheckCircle2, Clock, Banknote, AlertTriangle, ShieldCheck, RefreshCw, X, ChevronRight } from "lucide-react";
 import QRCodeDisplay from "../../common/QRCodeDisplay";
-import axios from "axios";
+import { apiClient } from "@/config/api";
+import { API_BASE } from "@/utils/apiBase";
+import { authHeaders } from "@/utils/sessionToken";
 
 interface ServiceCompletionPaymentModalProps {
   isOpen: boolean;
   onClose: () => void;
   booking: any;
-  providerUpiId: string;
+  /** @deprecated The payee VPA is resolved server-side from the partner's verified collection VPA. */
+  providerUpiId?: string;
   providerDisplayName: string;
-  token?: string;
   onPaymentSuccess: (details: any) => void;
 }
 
@@ -19,9 +21,7 @@ export default function ServiceCompletionPaymentModal({
   isOpen,
   onClose,
   booking,
-  providerUpiId,
   providerDisplayName,
-  token,
   onPaymentSuccess,
 }: ServiceCompletionPaymentModalProps) {
   const [step, setStep] = useState<"BILL_CONFIRM" | "QR_SCAN" | "CASH_FALLBACK" | "COMPLETED">("BILL_CONFIRM");
@@ -34,7 +34,6 @@ export default function ServiceCompletionPaymentModal({
   const [cashReason, setCashReason] = useState<string>("CUSTOMER_UPI_UNAVAILABLE");
   const [cashReasonDetails, setCashReasonDetails] = useState<string>("");
 
-  const PAYMENT_API = process.env.NEXT_PUBLIC_PAYMENT_SERVICE_URL || "http://localhost:5005";
 
   // Countdown timer for 15-min QR expiry
   useEffect(() => {
@@ -59,22 +58,18 @@ export default function ServiceCompletionPaymentModal({
   const provId = booking.provider_id?._id || booking.provider_id || (typeof window !== 'undefined' ? JSON.parse(localStorage.getItem('user') || '{}')?.provider_id || JSON.parse(localStorage.getItem('user') || '{}')?._id : '') || 'provider';
   const custId = booking.user_id?._id || booking.user_id || booking.customer_id?._id || booking.customer_id || 'customer';
   const bId = booking._id || booking.booking_id || booking.id;
-  const upi = providerUpiId || 'bharatclap.partner@upi';
-
-  const authToken = token || (typeof window !== 'undefined' ? localStorage.getItem("token") : '');
 
   const handleGenerateQr = async () => {
     try {
       setLoading(true);
       setErrorMsg("");
 
-      const res = await axios.post(
-        `${PAYMENT_API}/api/payments/provider-collection/qr`,
+      const res = await apiClient.post(
+        `${API_BASE}/payments/provider-collection/qr`,
         {
           bookingId: bId,
           providerId: provId,
           customerId: custId,
-          upiId: upi,
           displayName: providerDisplayName || "BharatClap Partner",
           amountBreakdown: {
             amount: grandTotal,
@@ -83,7 +78,7 @@ export default function ServiceCompletionPaymentModal({
             discount: Number(booking.discount_amount) || 0,
           },
         },
-        { headers: authToken ? { Authorization: `Bearer ${authToken}` } : {} }
+        { headers: authHeaders(), withCredentials: true }
       );
 
       if (res.data?.data) {
@@ -103,10 +98,10 @@ export default function ServiceCompletionPaymentModal({
       setLoading(true);
       setErrorMsg("");
 
-      const res = await axios.post(
-        `${PAYMENT_API}/api/payments/provider-collection/provider-confirm`,
+      const res = await apiClient.post(
+        `${API_BASE}/payments/provider-collection/provider-confirm`,
         { collectionId: collection._id },
-        { headers: authToken ? { Authorization: `Bearer ${authToken}` } : {} }
+        { headers: authHeaders(), withCredentials: true }
       );
 
       setStep("COMPLETED");
@@ -125,54 +120,51 @@ export default function ServiceCompletionPaymentModal({
       setLoading(true);
       setErrorMsg("");
 
-      // 1. Log cash collection in payment-service
-      try {
-        const res = await axios.post(
-          `${PAYMENT_API}/api/payments/provider-collection/cash`,
-          {
-            bookingId: bId,
-            providerId: provId,
-            customerId: custId,
-            amountBreakdown: {
-              amount: grandTotal,
-              serviceAmount: basePrice,
-              additionalCharges: Number(additionalCharges) || 0,
-            },
-            reason: cashReason || 'CUSTOMER_UPI_UNAVAILABLE',
-            reasonDetails: cashReasonDetails || 'Cash collected directly by provider',
+      // 1. payment-service owns the collection record. A failure here means the
+      //    platform has no evidence the cash was collected, so it must surface
+      //    to the partner instead of being swallowed.
+      const res = await apiClient.post(
+        `${API_BASE}/payments/provider-collection/cash`,
+        {
+          bookingId: bId,
+          providerId: provId,
+          customerId: custId,
+          amountBreakdown: {
+            amount: grandTotal,
+            serviceAmount: basePrice,
+            additionalCharges: Number(additionalCharges) || 0,
           },
-          { headers: authToken ? { Authorization: `Bearer ${authToken}` } : {} }
-        );
+          reason: cashReason || 'CUSTOMER_UPI_UNAVAILABLE',
+          reasonDetails: cashReasonDetails || 'Cash collected directly by provider',
+        },
+        { headers: authHeaders(), withCredentials: true }
+      );
 
-        if (res.data?.data?.collectionId) {
-          await axios.post(
-            `${PAYMENT_API}/api/payments/provider-collection/cash/provider-confirm`,
-            { collectionId: res.data.data.collectionId },
-            { headers: authToken ? { Authorization: `Bearer ${authToken}` } : {} }
-          ).catch(() => {});
-        }
-      } catch (err: any) {
-        console.warn("[PAYMENT] Payment service cash record note:", err?.response?.data?.message || err?.message);
+      const collectionId = res.data?.data?.collectionId;
+      if (!collectionId) {
+        throw new Error("Payment service did not return a collection id. Cash collection was not recorded.");
       }
 
-      // 2. Also confirm cash in booking-service
-      try {
-        const BOOKING_API = process.env.NEXT_PUBLIC_BOOKING_SERVICE_URL || 'http://localhost:5004';
-        await axios.post(
-          `${BOOKING_API}/api/bookings/${bId}/payment/collect-cash`,
-          {},
-          { headers: authToken ? { Authorization: `Bearer ${authToken}` } : {} }
-        ).catch(() => {});
-      } catch (err: any) {
-        console.warn("[BOOKING] Booking service cash collect note:", err?.response?.data?.message || err?.message);
-      }
+      // Provider's half of the dual confirmation. Without it the collection
+      // never reaches CASH_CONFIRMED and the commission receivable is never created.
+      await apiClient.post(
+        `${API_BASE}/payments/provider-collection/cash/provider-confirm`,
+        { collectionId },
+        { headers: authHeaders(), withCredentials: true }
+      );
 
+      // 2. Nothing is written to booking-service from the client. The booking
+      //    record is a projection of the payment-service collection and is
+      //    updated by the outbox dispatcher (`provider_collection.confirmed` →
+      //    POST /api/bookings/internal/payment-collection/apply). Calling the
+      //    legacy `/payment/collect-cash` here used to mark the booking paid for
+      //    the full payable amount no matter what was actually collected.
       setStep("COMPLETED");
       setTimeout(() => {
-        onPaymentSuccess({ status: 'completed' });
+        onPaymentSuccess({ status: 'completed', collectionId });
       }, 1500);
     } catch (err: any) {
-      setErrorMsg(err?.response?.data?.message || "Failed recording cash collection.");
+      setErrorMsg(err?.response?.data?.message || err?.message || "Failed recording cash collection.");
     } finally {
       setLoading(false);
     }
@@ -200,7 +192,7 @@ export default function ServiceCompletionPaymentModal({
               </p>
             </div>
           </div>
-          <button onClick={onClose} className="p-2 rounded-full hover:bg-white/10 transition-all text-white/80">
+          <button type="button" onClick={onClose} className="p-2 rounded-full hover:bg-white/10 transition-all text-white/80">
             <X className="w-5 h-5" />
           </button>
         </div>
@@ -250,12 +242,12 @@ export default function ServiceCompletionPaymentModal({
             <div className="p-4 bg-blue-50/70 border border-blue-100 rounded-2xl flex items-start gap-3">
               <ShieldCheck className="w-5 h-5 text-[#1D2B83] shrink-0 mt-0.5" />
               <p className="text-xs text-slate-600 font-medium leading-relaxed">
-                Clicking <strong className="text-slate-800">Generate Booking QR</strong> will construct a dynamic UPI payment link for ₹{grandTotal} encoded with your verified handle <strong className="text-slate-800">({providerUpiId})</strong>.
+                Clicking <strong className="text-slate-800">Generate Booking QR</strong> will create a dynamic UPI payment link for ₹{grandTotal} encoded with your platform-verified collection UPI ID.
               </p>
             </div>
 
             <div className="space-y-3">
-              <button
+              <button type="button"
                 onClick={handleGenerateQr}
                 disabled={loading}
                 className="w-full h-14 bg-[#1D2B83] text-white rounded-2xl font-black text-xs uppercase tracking-widest flex items-center justify-center gap-2 shadow-lg shadow-blue-900/20 hover:bg-blue-900 transition-all disabled:opacity-50"
@@ -271,7 +263,7 @@ export default function ServiceCompletionPaymentModal({
                 )}
               </button>
 
-              <button
+              <button type="button"
                 onClick={handleInitiateCashFallback}
                 disabled={loading}
                 className="w-full h-14 bg-emerald-600 hover:bg-emerald-700 text-white rounded-2xl font-black text-xs uppercase tracking-widest flex items-center justify-center gap-2 shadow-lg shadow-emerald-900/20 transition-all disabled:opacity-50"
@@ -313,7 +305,7 @@ export default function ServiceCompletionPaymentModal({
             <div>
               <p className="text-xl font-black text-slate-800">₹{grandTotal}</p>
               <p className="text-xs font-bold text-slate-400 uppercase tracking-wider mt-0.5">
-                Pay to: {providerDisplayName} ({providerUpiId})
+                Pay to: {providerDisplayName} ({collection?.upiId || collection?.provider_upi_id || 'verified UPI ID'})
               </p>
               <p className="text-[11px] text-slate-500 font-medium mt-1">
                 Ref: {collection?.qrReference}
@@ -321,7 +313,7 @@ export default function ServiceCompletionPaymentModal({
             </div>
 
             <div className="space-y-3 pt-2">
-              <button
+              <button type="button"
                 onClick={handleProviderConfirmUpi}
                 disabled={loading}
                 className="w-full h-14 bg-emerald-600 hover:bg-emerald-700 text-white rounded-2xl font-black text-xs uppercase tracking-widest flex items-center justify-center gap-2 shadow-lg shadow-emerald-900/10 transition-all disabled:opacity-50"
@@ -335,7 +327,7 @@ export default function ServiceCompletionPaymentModal({
                 )}
               </button>
 
-              <button
+              <button type="button"
                 onClick={() => setStep("CASH_FALLBACK")}
                 className="w-full h-12 bg-amber-50 hover:bg-amber-100 border border-amber-200/80 text-amber-800 rounded-2xl font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 transition-all"
               >
@@ -382,13 +374,13 @@ export default function ServiceCompletionPaymentModal({
             </div>
 
             <div className="flex justify-between items-center pt-2">
-              <button
+              <button type="button"
                 onClick={() => setStep("QR_SCAN")}
                 className="px-5 h-12 border border-slate-200 text-slate-600 rounded-2xl font-bold text-xs uppercase"
               >
                 Back to QR
               </button>
-              <button
+              <button type="button"
                 onClick={handleInitiateCashFallback}
                 disabled={loading}
                 className="px-6 h-12 bg-amber-600 hover:bg-amber-700 text-white rounded-2xl font-black text-xs uppercase tracking-wider flex items-center gap-2 shadow-lg shadow-amber-900/10 disabled:opacity-50"

@@ -5,9 +5,12 @@ import { Table, Typography, Button, Select, DatePicker, message, Pagination, Mod
 const { TextArea } = Input;
 import { Download, Eye, CheckCircle, XCircle, ChevronRight, Clock, FileText, Check } from 'lucide-react';
 import Link from 'next/link';
-import axios from 'axios';
-import { API_URL } from '@/config/api';
+
+import { API_URL, apiClient } from '@/config/api';
 import { normalizeError } from '@/utils/errorNormalizer';
+import { entityId } from '@/utils/entity';
+import { authHeaders } from '@/utils/sessionToken';
+import { downloadCsv } from '@/lib/csv';
 
 const { RangePicker } = DatePicker;
 
@@ -55,7 +58,6 @@ export default function RefundsContent() {
     }
 
     try {
-      const token = localStorage.getItem('token');
       let status = selectedRefund.status;
       if (actionType === 'request_info') status = 'info_requested';
       if (actionType === 'reject') status = 'rejected';
@@ -66,12 +68,13 @@ export default function RefundsContent() {
       const amount = actionType === 'partial_refund' ? Number(actionAmount) : undefined;
       const reason = actionMessage || undefined;
 
-      await axios.put(`${API_URL}/refunds/${selectedRefund.key}/status`, {
+      await apiClient.put(`${API_URL}/refunds/${selectedRefund.key}/status`, {
         status,
         amount,
         reason
       }, {
-        headers: { Authorization: `Bearer ${token}` }
+        headers: authHeaders(),
+        withCredentials: true
       });
 
       message.success(`Refund status updated to ${status} successfully`);
@@ -101,10 +104,9 @@ export default function RefundsContent() {
 
   const fetchFilterData = async (attempt = 1) => {
     try {
-      const token = localStorage.getItem('token') || localStorage.getItem('adminToken') || localStorage.getItem('jwt');
       const [categoriesRes, providersRes] = await Promise.all([
-        axios.get(`${API_URL}/categories`),
-        axios.get(`${API_URL}/providers`, { headers: { Authorization: `Bearer ${token}` } })
+        apiClient.get(`${API_URL}/categories`, { withCredentials: true }),
+        apiClient.get(`${API_URL}/providers`, { headers: authHeaders(), withCredentials: true })
       ]);
       const catData = Array.isArray(categoriesRes.data) ? categoriesRes.data : (categoriesRes.data?.data || []);
       const provData = Array.isArray(providersRes.data) ? providersRes.data : (providersRes.data?.data || []);
@@ -125,25 +127,19 @@ export default function RefundsContent() {
 
   const exportCSV = () => {
     if (refunds.length === 0) return message.warning('No data to export');
-    const headers = 'Refund ID,Booking ID,Customer,Provider,Amount Paid,Refund Amount,Refund Reason,Request Date,Status,Processed By,Processed Date';
-    const csvRows = (refunds as any[]).map((r: any) =>
-      `${r.refundId},${r.bookingId},${r.customer},${r.provider},${r.amountPaid},${r.refundAmount},"${r.reason}",${r.requestDate},${r.status},${r.processedBy},${r.processedDate}`
+    downloadCsv(
+      `refunds_report_${new Date().toISOString().split('T')[0]}.csv`,
+      ['Refund ID', 'Booking ID', 'Customer', 'Provider', 'Amount Paid', 'Refund Amount', 'Refund Reason', 'Request Date', 'Status', 'Processed By', 'Processed Date'],
+      (refunds as any[]).map((r: any) => [
+        r.refundId, r.bookingId, r.customer, r.provider, r.amountPaid,
+        r.refundAmount, r.reason, r.requestDate, r.status, r.processedBy, r.processedDate,
+      ])
     );
-    const blob = new Blob([[headers, ...csvRows].join('\n')], { type: 'text/csv' });
-    const url = window.URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `refunds_report_${new Date().toISOString().split('T')[0]}.csv`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    window.URL.revokeObjectURL(url);
   };
 
   const fetchRefunds = async (attempt = 1) => {
     try {
       setLoading(true);
-      const token = localStorage.getItem('token') || localStorage.getItem('adminToken') || localStorage.getItem('jwt');
       const params: any = {
         page: currentPage,
         limit: PAGE_SIZE
@@ -152,9 +148,10 @@ export default function RefundsContent() {
         params.status = statusFilter;
       }
 
-      const response = await axios.get(`${API_URL}/refunds`, {
+      const response = await apiClient.get(`${API_URL}/refunds`, {
         params,
-        headers: { Authorization: `Bearer ${token}` }
+        headers: authHeaders(),
+        withCredentials: true
       });
 
       let totalRefunded = 0;
@@ -178,11 +175,15 @@ export default function RefundsContent() {
           totalRefunded += r.amount || 0;
         }
 
+        // payment.refunds has no human display id (only the UUID `id` and the
+        // gateway's refund id), so a stable shortened UUID tail is the label.
+        const rid = entityId(r);
+        const uid = typeof r.user_id === 'string' ? r.user_id : entityId(r.user_id);
         return {
-          key: r._id,
-          refundId: `RF${r._id.substring(r._id.length - 6).toUpperCase()}`,
+          key: rid,
+          refundId: rid ? `RF${rid.slice(-6).toUpperCase()}` : 'RF—',
           bookingId: r.booking_id?.booking_id || r.booking_id || 'N/A',
-          customer: r.user_id?.name || `User ${r.user_id ? r.user_id.substring(r.user_id.length - 4) : 'N/A'}`,
+          customer: r.user_id?.name || (uid ? `User ${uid.slice(-4)}` : 'N/A'),
           provider: r.booking_id?.provider_id?.user_id?.name || 'Unassigned',
           amountPaid: r.original_amount || r.amount || 0,
           refundAmount: r.amount || 0,
@@ -262,7 +263,7 @@ export default function RefundsContent() {
       {/* Page Header */}
       <div className="flex justify-between items-center">
         <h1 className="text-2xl font-bold text-slate-800 mb-0.5">Refunds Page</h1>
-        <Link href="/admin/refund-policy" className="px-4 py-2 bg-blue-50 border border-blue-200 text-blue-600 text-xs font-bold rounded-xl hover:bg-blue-100 transition-all flex items-center gap-1.5">
+        <Link href="/admin/refunds/policies" className="px-4 py-2 bg-blue-50 border border-blue-200 text-blue-600 text-xs font-bold rounded-xl hover:bg-blue-100 transition-all flex items-center gap-1.5">
           <FileText size={14} /> Refund Policy
         </Link>
       </div>

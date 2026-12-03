@@ -70,16 +70,15 @@ export default function ProviderLayout({ children }: ProviderLayoutProps) {
           setGpsErrorMsg("");
           const { latitude, longitude } = position.coords;
 
-          // Socket location update
+          // Ensure the provider's socket is connected (chat, job assignments).
           const currentUserId = user?.id || user?._id;
           if (currentUserId) {
-            const socket = connectSocket(currentUserId, "provider");
-            socket.emit("location_update", {
-              providerId: providerDetails?._id,
-              lat: latitude,
-              lng: longitude,
-            });
+            connectSocket(currentUserId, "provider");
           }
+
+          // The location itself is persisted over REST: the socket service has
+          // no `location_update` handler, and the dispatch query reads
+          // `live_location_updated_at` straight from the database.
 
           // Resolve live area name via reverse geocode
           const { area, city } = await getAreaFromCoords(latitude, longitude);
@@ -282,7 +281,7 @@ export default function ProviderLayout({ children }: ProviderLayoutProps) {
                   </span>
                 </div>
               </div>
-              <button
+              <button type="button"
                 onClick={() => router.push("/provider/onboarding/kit")}
                 className="shrink-0 px-5 py-2.5 bg-red-600 hover:bg-red-700 text-white font-bold text-xs rounded-xl transition-colors shadow-sm"
               >
@@ -303,7 +302,7 @@ export default function ProviderLayout({ children }: ProviderLayoutProps) {
                 </div>
               </div>
               <div className="flex items-center gap-2 shrink-0 w-full sm:w-auto">
-                <button
+                <button type="button"
                   onClick={() => router.push(providerDetails?.kitPurchased === false ? "/provider/onboarding/kit" : "/provider/earnings")}
                   className="flex-1 sm:flex-none px-4 py-2 bg-white text-indigo-900 hover:bg-indigo-50 font-bold text-xs rounded-xl transition-colors shadow-sm"
                 >
@@ -321,7 +320,7 @@ export default function ProviderLayout({ children }: ProviderLayoutProps) {
       {showRechargeModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm animate-fade-in">
           <div className="bg-white rounded-3xl max-w-lg w-full p-6 sm:p-8 shadow-2xl border border-slate-100 relative flex flex-col gap-6">
-            <button
+            <button type="button"
               onClick={() => {
                 setShowRechargeModal(false);
                 sessionStorage.setItem("recharge_modal_dismissed", "true");
@@ -349,7 +348,7 @@ export default function ProviderLayout({ children }: ProviderLayoutProps) {
             </p>
 
             <div className="flex flex-col sm:flex-row gap-3 pt-2">
-              <button
+              <button type="button"
                 onClick={() => {
                   setShowRechargeModal(false);
                   sessionStorage.setItem("recharge_modal_dismissed", "true");
@@ -362,7 +361,7 @@ export default function ProviderLayout({ children }: ProviderLayoutProps) {
               </button>
             </div>
 
-            <button
+            <button type="button"
               onClick={() => {
                 setShowRechargeModal(false);
                 sessionStorage.setItem("recharge_modal_dismissed", "true");
@@ -402,13 +401,13 @@ export default function ProviderLayout({ children }: ProviderLayoutProps) {
             )}
 
             <div className="space-y-3 pt-2">
-              <button
+              <button type="button"
                 onClick={requestGpsPermission}
                 className="w-full py-3.5 bg-blue-600 hover:bg-blue-700 text-white font-black text-xs uppercase tracking-wider rounded-2xl shadow-lg shadow-blue-500/20 transition-all cursor-pointer"
               >
                 Enable Location Access
               </button>
-              <button
+              <button type="button"
                 onClick={() => window.location.replace('/login')}
                 className="w-full py-3 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs uppercase tracking-wider rounded-2xl transition-all cursor-pointer"
               >

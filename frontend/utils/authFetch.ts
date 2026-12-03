@@ -1,125 +1,28 @@
 "use client";
 /**
- * authFetch — drop-in replacement for fetch() that:
- * 1. Attaches token from localStorage to Authorization header
- * 2. On 401, attempts a deduplicated token refresh via /api/users/refresh
- * 3. On refresh success, retries original request once
- * 4. On refresh failure, delegates to central handleAuthenticationFailure()
+ * authFetch — the explicit name for the shared API request.
+ *
+ * This module used to be a second, independent implementation of the session
+ * contract: it attached the bearer token, sent the cookie, refreshed on a 401
+ * and retried. The axios client had its own copy of that logic, and about a
+ * hundred bare `fetch()` calls had none of it at all.
+ *
+ * There is now ONE implementation, in `utils/httpClient.ts`, and this file is
+ * just its alias. Keeping the name means the ~120 existing call sites keep
+ * working unchanged while there is only one place where the session rules
+ * live.
+ *
+ * The rules, for the record:
+ *   1. The in-memory access token is attached as a bearer header.
+ *   2. The httpOnly session cookie is sent (credentials: 'include').
+ *   3. `X-Requested-With` marks the request as script-initiated, which the
+ *      gateway requires for a cookie-authenticated mutation.
+ *   4. On a 401 the session is refreshed once and the request is replayed.
+ *   5. If the refresh fails the user is signed out centrally.
+ *
+ * The token is never read from localStorage: the persistent session lives in
+ * the httpOnly `access_token` cookie, so a request authenticated by the cookie
+ * carries no readable token at all.
  */
 
-import { API_URL } from '@/config/api';
-import { handleAuthenticationFailure, authLog, getIsLoggingOut, setAuthState } from '@/utils/auth';
-
-const getToken = (): string | null =>
-  typeof window !== 'undefined' ? localStorage.getItem('token') : null;
-
-// Singleton refresh promise to deduplicate concurrent refresh requests
-let refreshPromise: Promise<string | null> | null = null;
-
-async function tryRefresh(): Promise<string | null> {
-  if (getIsLoggingOut()) {
-    authLog('Logout in progress, skipping token refresh attempt');
-    return null;
-  }
-
-  if (refreshPromise) return refreshPromise;
-
-  refreshPromise = (async (): Promise<string | null> => {
-    authLog('Attempting token refresh via /api/users/refresh...');
-    try {
-      const res = await fetch(`${API_URL}/users/refresh`, {
-        method: 'POST',
-        headers: {
-          'X-Requested-With': 'XMLHttpRequest',
-          'X-Client': 'web',
-        },
-        credentials: 'include',
-      });
-
-      if (!res.ok) {
-        authLog('Token refresh endpoint responded with status:', res.status);
-        return null;
-      }
-
-      const data = await res.json().catch(() => ({}));
-      if (getIsLoggingOut()) {
-        return null;
-      }
-      authLog('Token refresh successful');
-      const token = data?.token || data?.accessToken;
-      if (token) {
-        setAuthState(token);
-      }
-      return token || 'cookie_refreshed';
-    } catch (err: any) {
-      authLog('Token refresh request error:', err?.message);
-      return null;
-    } finally {
-      refreshPromise = null;
-    }
-  })();
-
-  return refreshPromise;
-}
-
-async function safeFetch(input: RequestInfo, init: RequestInit): Promise<Response> {
-  try {
-    return await fetch(input, init);
-  } catch {
-    await new Promise(r => setTimeout(r, 300));
-    try {
-      return await fetch(input, init);
-    } catch {
-      return new Response(
-        JSON.stringify({ error: 'SERVICE_UNAVAILABLE', message: 'Backend service unreachable' }),
-        { status: 503, headers: { 'Content-Type': 'application/json' } }
-      );
-    }
-  }
-}
-
-export async function authFetch(
-  input: RequestInfo,
-  init: RequestInit = {}
-): Promise<Response> {
-  const token = getToken();
-
-  const headers: Record<string, string> = {
-    'X-Requested-With': 'XMLHttpRequest',
-    ...(init.headers as Record<string, string>),
-  };
-  if (token) headers['Authorization'] = `Bearer ${token}`;
-
-  let res = await safeFetch(input, { ...init, headers, credentials: 'include' });
-
-  if (res.status !== 401) return res;
-
-  // Prevent recursive refresh loops if the refresh call itself is the one failing
-  const requestUrl = typeof input === 'string' ? input : (input as Request).url;
-  if (requestUrl.includes('/users/refresh')) {
-    return res;
-  }
-
-  authLog('Received 401 for request:', requestUrl, 'Attempting token refresh...');
-  const refreshed = await tryRefresh();
-
-  if (!refreshed) {
-    handleAuthenticationFailure('Token refresh failed');
-    return res;
-  }
-
-  // Retry original request with fresh credentials
-  const updatedToken = getToken();
-  if (updatedToken) {
-    headers['Authorization'] = `Bearer ${updatedToken}`;
-  } else {
-    delete headers['Authorization'];
-  }
-  res = await safeFetch(input, { ...init, headers, credentials: 'include' });
-
-  if (res.status === 401) {
-    handleAuthenticationFailure('Retried request still unauthorized');
-  }
-
-  return res;
-}
+export { apiFetch as authFetch } from '@/utils/httpClient';

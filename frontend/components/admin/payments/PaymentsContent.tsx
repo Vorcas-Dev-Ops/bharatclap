@@ -3,10 +3,12 @@
 import React, { useState, useEffect } from 'react';
 import { Table, Tag, Typography, Button, Select, DatePicker, message, Pagination, Modal, Divider, Timeline } from 'antd';
 import { Download, Eye, ChevronRight, CheckCircle, Clock, XCircle, FileText } from 'lucide-react';
-import axios from 'axios';
-import { API_URL } from '@/config/api';
+
+import { API_URL, apiClient } from '@/config/api';
 import Link from 'next/link';
 import { useSettings } from '@/context/SettingsContext';
+import { authHeaders } from '@/utils/sessionToken';
+import { downloadCsv } from '@/lib/csv';
 
 const { RangePicker } = DatePicker;
 
@@ -32,15 +34,15 @@ export default function PaymentsContent() {
 
   useEffect(() => {
     fetchPayments();
+    fetchPaymentStats();
     fetchFilterData();
   }, []);
 
   const fetchFilterData = async (attempt = 1) => {
     try {
-      const token = localStorage.getItem('token') || localStorage.getItem('adminToken') || localStorage.getItem('jwt');
       const [categoriesRes, providersRes] = await Promise.all([
-        axios.get(`${API_URL}/categories`),
-        axios.get(`${API_URL}/providers?limit=50`, { headers: { Authorization: `Bearer ${token}` } })
+        apiClient.get(`${API_URL}/categories`, { withCredentials: true }),
+        apiClient.get(`${API_URL}/providers?limit=50`, { headers: authHeaders(), withCredentials: true })
       ]);
       // Handle both raw array and paginated { data: [] } response shapes
       const catData = Array.isArray(categoriesRes.data) ? categoriesRes.data : (categoriesRes.data?.data || []);
@@ -63,29 +65,15 @@ export default function PaymentsContent() {
   const fetchPayments = async (attempt = 1) => {
     try {
       setLoading(true);
-      const token = localStorage.getItem('token') || localStorage.getItem('adminToken') || localStorage.getItem('jwt');
-      const response = await axios.get(`${API_URL}/payments`, {
-        headers: { Authorization: `Bearer ${token}` }
+      const response = await apiClient.get(`${API_URL}/payments`, {
+        headers: authHeaders(),
+        withCredentials: true
       });
       
-      let totalRevenue = 0;
-      let successCount = 0;
-      let pendingCount = 0;
-      let failedCount = 0;
-
       const rawPayments = Array.isArray(response.data) ? response.data : (response.data?.data || []);
       const formattedData = rawPayments.map((p: any, index: number) => {
         const amt = p.amount || 0;
         const status = p.payment_status ? (p.payment_status.charAt(0).toUpperCase() + p.payment_status.slice(1)) : 'Pending';
-        
-        if (status === 'Completed' || status === 'Success') {
-          totalRevenue += amt;
-          successCount++;
-        } else if (status === 'Pending') {
-          pendingCount++;
-        } else {
-          failedCount++;
-        }
 
         const bookingInfo = p.booking_id && typeof p.booking_id === 'object' ? p.booking_id : null;
 
@@ -178,16 +166,6 @@ export default function PaymentsContent() {
       });
 
       setPayments(formattedData);
-      
-      setDashboardStats([
-        { title: 'Total Revenue', value: `₹ ${totalRevenue.toLocaleString()}`, subtitle: 'All Time', icon: <span className="text-[14px] font-bold">₹</span>, color: 'bg-emerald-50 text-emerald-500' },
-        { title: "Today's Revenue", value: `₹ ${Math.floor(totalRevenue * 0.1).toLocaleString()}`, subtitle: 'Today', icon: <FileText size={14} />, color: 'bg-blue-50 text-blue-500' },
-        { title: 'This Month Revenue', value: `₹ ${Math.floor(totalRevenue * 0.5).toLocaleString()}`, subtitle: 'This Month', icon: <FileText size={14} />, color: 'bg-blue-50 text-blue-500' },
-        { title: 'Successful Payments', value: successCount.toString(), subtitle: 'This Month', icon: <CheckCircle size={14} />, color: 'bg-emerald-50 text-emerald-500' },
-        { title: 'Pending Payments', value: pendingCount.toString(), subtitle: 'This Month', icon: <FileText size={14} />, color: 'bg-orange-50 text-orange-500' },
-        { title: 'Failed Payments', value: failedCount.toString(), subtitle: 'This Month', icon: <FileText size={14} />, color: 'bg-red-50 text-red-500' },
-      ]);
-      
       setLoading(false);
     } catch (error: any) {
       const status = error?.response?.status;
@@ -204,21 +182,34 @@ export default function PaymentsContent() {
     }
   };
 
+  // Server-side aggregate stats (whole dataset), independent of pagination.
+  const fetchPaymentStats = async () => {
+    try {
+      const { data } = await apiClient.get(`${API_URL}/payments/admin/stats`, { headers: authHeaders(), withCredentials: true });
+      setDashboardStats([
+        { title: 'Total Revenue', value: `₹ ${Number(data.totalRevenue || 0).toLocaleString()}`, subtitle: 'All Time', icon: <span className="text-[14px] font-bold">₹</span>, color: 'bg-emerald-50 text-emerald-500' },
+        { title: "Today's Revenue", value: `₹ ${Number(data.todayRevenue || 0).toLocaleString()}`, subtitle: 'Today', icon: <FileText size={14} />, color: 'bg-blue-50 text-blue-500' },
+        { title: 'This Month Revenue', value: `₹ ${Number(data.monthRevenue || 0).toLocaleString()}`, subtitle: 'This Month', icon: <FileText size={14} />, color: 'bg-blue-50 text-blue-500' },
+        { title: 'Successful Payments', value: Number(data.successCount || 0).toString(), subtitle: 'All Time', icon: <CheckCircle size={14} />, color: 'bg-emerald-50 text-emerald-500' },
+        { title: 'Pending Payments', value: Number(data.pendingCount || 0).toString(), subtitle: 'All Time', icon: <FileText size={14} />, color: 'bg-orange-50 text-orange-500' },
+        { title: 'Failed Payments', value: Number(data.failedCount || 0).toString(), subtitle: 'All Time', icon: <FileText size={14} />, color: 'bg-red-50 text-red-500' },
+      ]);
+    } catch (e: any) {
+      console.warn('[PaymentsContent] Stats fetch failed:', e?.message || e);
+    }
+  };
+
   const exportCSV = () => {
     if (payments.length === 0) return message.warning('No data to export');
-    const headers = 'Payment ID,Booking ID,Customer,Provider,Service,Amount,Commission,Provider Share,Method,Transaction ID,Status,Date';
-    const csvRows = (payments as any[]).map((p: any) =>
-      `${p.paymentId},${p.bookingId},${p.customer},${p.provider},${p.service},${p.amount},${p.commission.toFixed(2)},${p.providerShare.toFixed(2)},${p.method},${p.transactionId},${p.status},"${String(p.date).replace(/\n/g, ' ')}"`
+    downloadCsv(
+      `payments_report_${new Date().toISOString().split('T')[0]}.csv`,
+      ['Payment ID', 'Booking ID', 'Customer', 'Provider', 'Service', 'Amount', 'Commission', 'Provider Share', 'Method', 'Transaction ID', 'Status', 'Date'],
+      (payments as any[]).map((p: any) => [
+        p.paymentId, p.bookingId, p.customer, p.provider, p.service, p.amount,
+        p.commission.toFixed(2), p.providerShare.toFixed(2), p.method,
+        p.transactionId, p.status, p.date,
+      ])
     );
-    const blob = new Blob([[headers, ...csvRows].join('\n')], { type: 'text/csv' });
-    const url = window.URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `payments_report_${new Date().toISOString().split('T')[0]}.csv`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    window.URL.revokeObjectURL(url);
   };
 
   const exportPDF = () => {

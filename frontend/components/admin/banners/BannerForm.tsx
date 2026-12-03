@@ -104,6 +104,9 @@ export const PLACEMENT_OPTIONS = [
   { value: "homepage_after_categories", label: "Website — After Categories / Featured Offers", group: "Website" },
   { value: "homepage_after_services", label: "Website — After Services / Trust", group: "Website" },
   { value: "homepage_bottom", label: "Website — Bottom before Footer", group: "Website" },
+  { value: "homepage_section_men-salon-massage", label: "Home Section — Top of Men Salon & Massage", group: "Home Sections" },
+  { value: "homepage_section_women-salon-massage", label: "Home Section — Top of Women Salon & Massage", group: "Home Sections" },
+  { value: "homepage_section_electrician", label: "Home Section — Top of Electrician", group: "Home Sections" },
   { value: "services_page", label: "Services Listing Page", group: "Other Pages" },
   { value: "provider_dashboard", label: "Partner App / Provider Dashboard", group: "Partner App" },
 ];

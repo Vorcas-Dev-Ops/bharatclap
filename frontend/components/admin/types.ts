@@ -47,6 +47,7 @@ export interface Provider {
   availability_status: 'available' | 'busy' | 'offline';
   isBusy?: boolean;
   kyc_status: 'pending' | 'verified' | 'rejected';
+  kyc_rejection_reason?: string;
   is_verified: boolean;
   completed_jobs?: number;
   total_jobs?: number;
@@ -60,7 +61,10 @@ export interface Provider {
     branch: string;
   };
   verification_docs?: {
-    id_proof_url: string;
+    id_proof_url?: string;
+    selfie_url?: string;
+    aadhaar_front_url?: string;
+    aadhaar_back_url?: string;
   };
   services?: ProviderService[]; 
   walletBalance?: number;
@@ -75,6 +79,10 @@ export interface Provider {
   subscriptionType?: 'wallet_based' | 'free_trial';
   accessMode?: 'standard' | 'premium' | 'sponsored';
   subscriptionStatus?: 'active' | 'expiring' | 'grace_period' | 'expired' | 'suspended';
+  /** Dispatch eligibility is paused for this partner (new offers stop). */
+  dispatch_paused?: boolean;
+  dispatch_paused_at?: string | null;
+  dispatch_paused_reason?: string | null;
   isFreeAccessEnabled?: boolean;
   freeAccessStartDate?: string | Date;
   freeAccessEndDate?: string | Date;
@@ -87,6 +95,19 @@ export interface Provider {
 }
 
 
+
+export interface VerificationAction {
+  id: string;
+  action_type: 'approved' | 'rejected' | 'requested_docs';
+  status: string;
+  details?: {
+    reasons?: string[];
+    custom_message?: string;
+    requested_docs?: string[];
+  };
+  created_at: string;
+  performed_by?: { name: string; email?: string } | null;
+}
 
 export interface User {
   id: string | number;

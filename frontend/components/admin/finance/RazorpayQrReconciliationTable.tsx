@@ -2,28 +2,25 @@
 
 import React, { useState, useEffect } from "react";
 import { QrCode, ShieldCheck, AlertTriangle, Search, Filter, RefreshCw, CheckCircle2 } from "lucide-react";
-import axios from "axios";
+import { apiClient } from "@/config/api";
+import { API_BASE } from "@/utils/apiBase";
+import { authHeaders } from "@/utils/sessionToken";
 
-interface RazorpayQrReconciliationTableProps {
-  token?: string;
-}
-
-export default function RazorpayQrReconciliationTable({ token }: RazorpayQrReconciliationTableProps) {
+export default function RazorpayQrReconciliationTable() {
   const [records, setRecords] = useState<any[]>([]);
   const [loading, setLoading] = useState(false);
   const [searchTerm, setSearchTerm] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
 
-  const PAYMENT_API = process.env.NEXT_PUBLIC_PAYMENT_SERVICE_URL || "http://localhost:5005";
 
   const fetchReconciliationData = async () => {
     try {
       setLoading(true);
-      const headers = token ? { Authorization: `Bearer ${token}` } : {};
+      const headers = { ...authHeaders() };
 
-      const res = await axios.get(
-        `${PAYMENT_API}/api/payments/admin/payments/razorpay-qr/reconciliation?search=${searchTerm}&status=${statusFilter}`,
-        { headers }
+      const res = await apiClient.get(
+        `${API_BASE}/payments/admin/payments/razorpay-qr/reconciliation?search=${searchTerm}&status=${statusFilter}`,
+        { headers, withCredentials: true }
       );
 
       if (res.data?.data?.records) {
@@ -38,7 +35,7 @@ export default function RazorpayQrReconciliationTable({ token }: RazorpayQrRecon
 
   useEffect(() => {
     fetchReconciliationData();
-  }, [searchTerm, statusFilter, token]);
+  }, [searchTerm, statusFilter]);
 
   return (
     <div className="bg-white border border-slate-100 rounded-3xl p-6 shadow-sm space-y-5">
@@ -52,7 +49,7 @@ export default function RazorpayQrReconciliationTable({ token }: RazorpayQrRecon
           </p>
         </div>
 
-        <button
+        <button type="button"
           onClick={fetchReconciliationData}
           disabled={loading}
           className="h-10 px-4 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold uppercase tracking-wider flex items-center gap-2 transition-all"
@@ -65,7 +62,7 @@ export default function RazorpayQrReconciliationTable({ token }: RazorpayQrRecon
       <div className="flex flex-col md:flex-row items-center justify-between gap-4">
         <div className="relative w-full md:w-80">
           <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-3.5" />
-          <input
+          <input aria-label="Search Razorpay QR ID or Payment ID"
             type="text"
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}

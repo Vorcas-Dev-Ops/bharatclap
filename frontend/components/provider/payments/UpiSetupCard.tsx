@@ -2,13 +2,11 @@
 
 import React, { useState, useEffect } from "react";
 import { QrCode, CheckCircle2, AlertCircle, RefreshCw, Sparkles, Building2 } from "lucide-react";
-import axios from "axios";
+import { apiClient } from "@/config/api";
+import { API_BASE } from "@/utils/apiBase";
+import { authHeaders } from "@/utils/sessionToken";
 
-interface UpiSetupCardProps {
-  token?: string;
-}
-
-export default function UpiSetupCard({ token }: UpiSetupCardProps) {
+export default function UpiSetupCard() {
   const [upiId, setUpiId] = useState("");
   const [displayName, setDisplayName] = useState("");
   const [upiStatus, setUpiStatus] = useState<"PENDING" | "VERIFIED" | "REJECTED">("PENDING");
@@ -17,13 +15,13 @@ export default function UpiSetupCard({ token }: UpiSetupCardProps) {
   const [errorMsg, setErrorMsg] = useState("");
   const [successMsg, setSuccessMsg] = useState("");
 
-  const PROVIDER_API = process.env.NEXT_PUBLIC_PROVIDER_SERVICE_URL || "http://localhost:5003";
 
   const fetchUpiProfile = async () => {
     try {
       setLoading(true);
-      const res = await axios.get(`${PROVIDER_API}/api/providers/me/payment-profile`, {
-        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      const res = await apiClient.get(`${API_BASE}/providers/me/payment-profile`, {
+        headers: authHeaders(),
+        withCredentials: true,
       });
       if (res.data) {
         setUpiId(res.data.upiId || "");
@@ -39,7 +37,7 @@ export default function UpiSetupCard({ token }: UpiSetupCardProps) {
 
   useEffect(() => {
     fetchUpiProfile();
-  }, [token]);
+  }, []);
 
   const handleSaveAndVerify = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -53,18 +51,55 @@ export default function UpiSetupCard({ token }: UpiSetupCardProps) {
 
     try {
       setSaving(true);
-      const res = await axios.post(
-        `${PROVIDER_API}/api/providers/me/upi-profile`,
+      const res = await apiClient.post(
+        `${API_BASE}/providers/me/upi-profile`,
         { upiId, displayName },
-        { headers: token ? { Authorization: `Bearer ${token}` } : {} }
+        { headers: authHeaders(), withCredentials: true }
       );
 
       if (res.data) {
-        setUpiStatus(res.data.upiStatus || "VERIFIED");
-        setSuccessMsg("UPI ID verified successfully! You are now ready to receive direct booking payments.");
+        // The server only reports VERIFIED once RazorpayX has confirmed the
+        // handle belongs to this partner. Pending is not a success.
+        const status = String(res.data?.collectionVpa?.status || res.data?.upiStatus || '').toLowerCase();
+        if (status === 'verified') {
+          setUpiStatus("VERIFIED");
+          setSuccessMsg("UPI ID verified. You can now receive direct booking payments.");
+        } else {
+          setUpiStatus("PENDING");
+          setSuccessMsg(
+            res.data?.message ||
+              "UPI ID submitted. Verification is in progress — you can collect payments once it is confirmed."
+          );
+        }
       }
     } catch (err: any) {
       setErrorMsg(err?.response?.data?.message || "Failed verifying UPI ID. Please check the handle format.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleRefreshStatus = async () => {
+    setErrorMsg("");
+    setSuccessMsg("");
+    try {
+      setSaving(true);
+      const res = await apiClient.post(
+        `${API_BASE}/providers/collection-vpa/refresh`,
+        {},
+        { headers: authHeaders(), withCredentials: true }
+      );
+      const status = String(res.data?.collectionVpa?.status || '').toLowerCase();
+      setUpiStatus(status === 'verified' ? "VERIFIED" : status === 'rejected' ? "REJECTED" : "PENDING");
+      setSuccessMsg(
+        status === 'verified'
+          ? "UPI ID verified. You can now receive direct booking payments."
+          : status === 'rejected'
+            ? res.data?.collectionVpa?.note || "Verification failed. Please submit a UPI ID registered in your name."
+            : "Verification is still in progress. Please check again in a few minutes."
+      );
+    } catch (err: any) {
+      setErrorMsg(err?.response?.data?.message || "Could not refresh the verification status.");
     } finally {
       setSaving(false);
     }
@@ -119,7 +154,7 @@ export default function UpiSetupCard({ token }: UpiSetupCardProps) {
               UPI ID / VPA Handle
             </label>
             <div className="relative">
-              <input
+              <input aria-label="e.g. 9876543210@paytm or name@okicici"
                 type="text"
                 value={upiId}
                 onChange={(e) => setUpiId(e.target.value)}
@@ -135,7 +170,7 @@ export default function UpiSetupCard({ token }: UpiSetupCardProps) {
               Display Name on QR
             </label>
             <div className="relative">
-              <input
+              <input aria-label="e.g. Rajesh Kumar Services"
                 type="text"
                 value={displayName}
                 onChange={(e) => setDisplayName(e.target.value)}
@@ -154,6 +189,16 @@ export default function UpiSetupCard({ token }: UpiSetupCardProps) {
         </div>
 
         <div className="flex justify-end gap-3 pt-2">
+          {upiStatus === "PENDING" && upiId && (
+            <button
+              type="button"
+              onClick={handleRefreshStatus}
+              disabled={saving}
+              className="px-5 h-12 bg-white border border-slate-200 text-slate-700 rounded-2xl font-black text-xs uppercase tracking-wider flex items-center gap-2 transition-all disabled:opacity-50"
+            >
+              <RefreshCw className={`w-4 h-4 ${saving ? "animate-spin" : ""}`} /> Check Status
+            </button>
+          )}
           <button
             type="submit"
             disabled={saving}

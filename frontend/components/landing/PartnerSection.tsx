@@ -3,57 +3,46 @@
 import React from "react";
 import Link from "next/link";
 import Cookies from "js-cookie";
-import { Button } from "antd";
-import {
-  CheckCircle2, Sparkles, Scissors, Wind, Zap, Wrench, Settings,
-  Paintbrush, Heart, Hammer, Bug,
-} from "lucide-react";
+import { ArrowRight, Check } from "lucide-react";
 import { motion } from "framer-motion";
+import {
+  AcIcon,
+  ApplianceIcon,
+  BeautyIcon,
+  CarpentryIcon,
+  CleaningIcon,
+  ElectricalIcon,
+  PaintingIcon,
+  PestControlIcon,
+  PlumbingIcon,
+  SalonIcon,
+} from "./TradeIcons";
 
-const partnerCategories = [
-  { label: "Cleaning", icon: Sparkles },
-  { label: "Salon", icon: Scissors },
-  { label: "AC Repair", icon: Wind },
-  { label: "Electrical", icon: Zap },
-  { label: "Plumbing", icon: Wrench },
-  { label: "Painting", icon: Paintbrush },
-  { label: "Carpentry", icon: Hammer },
-  { label: "Pest Control", icon: Bug },
-  { label: "Appliance Repair", icon: Settings },
-  { label: "Beauty & Spa", icon: Heart },
+const trades = [
+  { label: "Cleaning", Icon: CleaningIcon },
+  { label: "Salon", Icon: SalonIcon },
+  { label: "AC repair", Icon: AcIcon },
+  { label: "Electrical", Icon: ElectricalIcon },
+  { label: "Plumbing", Icon: PlumbingIcon },
+  { label: "Painting", Icon: PaintingIcon },
+  { label: "Carpentry", Icon: CarpentryIcon },
+  { label: "Pest control", Icon: PestControlIcon },
+  { label: "Appliance repair", Icon: ApplianceIcon },
+  { label: "Beauty and spa", Icon: BeautyIcon },
 ];
 
-const ROWS = [
-  [0, 1, 2],
-  [3, 4, 5, 6],
-  [7, 8, 9],
+const benefits = [
+  "Flexible working hours",
+  "Reliable weekly payments",
+  "Marketing and support included",
+  "Leads from customers near you",
 ];
 
-const Card = ({ catIdx, rowIdx, colIdx }: { catIdx: number; rowIdx: number; colIdx: number }) => {
-  const { label, icon: Icon } = partnerCategories[catIdx];
-  return (
-    <motion.div
-      initial={{ opacity: 0, scale: 0.8 }}
-      whileInView={{ opacity: 1, scale: 1 }}
-      viewport={{ once: true, margin: "-40px" }}
-      transition={{
-        duration: 0.32,
-        delay: rowIdx * 0.08 + colIdx * 0.04,
-        ease: "easeOut",
-      }}
-      whileHover={{ scale: 1.1, y: -5 }}
-      className="flex w-[55px] sm:w-[70px] flex-col items-center justify-center gap-2 sm:gap-4 rounded-xl sm:rounded-2xl bg-[#EEF2FF] p-2 sm:p-2.5 text-[#1D2B83] shadow-soft border border-[#C7D2FE]/60 cursor-pointer hover:shadow-md hover:bg-[#E0E7FF] transition-all duration-200"
-    >
-      <div className="flex h-6 w-6 sm:h-8 sm:w-8 items-center justify-center rounded-lg sm:rounded-xl bg-[#C7D2FE]">
-        <Icon className="h-3 w-3 sm:h-3.5 sm:w-3.5" />
-      </div>
-      <span className="text-center text-[6px] sm:text-[7.5px] font-bold uppercase leading-tight tracking-wide">
-        {label}
-      </span>
-    </motion.div>
-  );
-};
-
+/**
+ * The recruiting half of the page. Each trade carries a mark drawn for this
+ * section (see TradeIcons) rather than a borrowed glyph, hung on the same
+ * warm badge the step list above uses, so the ten read as one tool roll.
+ */
 const PartnerSection = () => {
   const [userRole, setUserRole] = React.useState<string | null>(null);
 
@@ -62,57 +51,97 @@ const PartnerSection = () => {
   }, []);
 
   return (
-    <section className="bg-[#FCF8FF] py-12 sm:py-20">
-      <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
-        <div className="grid grid-cols-1 gap-12 lg:grid-cols-2 items-center">
-          
-          {/* Left Side: Content */}
-          <div className="text-center lg:text-left">
-            <span className="text-[10px] font-bold uppercase tracking-widest text-[#1D2B83]">
-              Partner with BharatClap · Bengaluru
-            </span>
-            <h2 className="mt-4 text-2xl sm:text-3xl lg:text-3xl xl:text-4xl font-bold text-slate-900 leading-tight">
-              Grow Your Service Business in Bengaluru
+    <section className="bg-[var(--home-paper)] py-16 sm:py-24">
+      <div className="mx-auto max-w-7xl px-5 sm:px-8">
+        <div className="grid gap-12 lg:grid-cols-12 lg:items-center lg:gap-16">
+          <motion.div
+            initial={{ opacity: 0, y: 12 }}
+            whileInView={{ opacity: 1, y: 0 }}
+            viewport={{ once: true }}
+            transition={{ duration: 0.4 }}
+            className="lg:col-span-6"
+          >
+            <p className="home-kicker">For service professionals</p>
+            <h2 className="home-display home-title mt-3">
+              Grow your service business in Bengaluru
             </h2>
-            <p className="mt-6 text-sm sm:text-lg text-slate-600 leading-relaxed max-w-2xl mx-auto lg:mx-0">
-              Are you an expert in your field? Whether you&apos;re a skilled
-              technician, cleaning specialist, or grooming professional,
-              BharatClap connects you with steady customer jobs across Bengaluru.
+            <p className="mt-5 max-w-[46ch] text-[15px] leading-relaxed text-[var(--home-ink-2)]">
+              BharatClap connects skilled technicians, cleaning specialists and
+              grooming professionals with steady work across the city.
             </p>
 
-            <div className="mt-8 sm:mt-10 grid grid-cols-1 gap-4 sm:grid-cols-2">
-              {[
-                "Flexible working hours",
-                "Reliable weekly payments",
-                "Marketing & support",
-                "High-quality leads",
-              ].map((item, i) => (
-                <div key={i} className="flex items-center justify-center lg:justify-start gap-3">
-                  <CheckCircle2 className="h-5 w-5 text-[#1D2B83]" />
-                  <span className="text-sm font-medium text-slate-700">{item}</span>
-                </div>
+            <ul className="mt-8 grid gap-x-8 gap-y-3 sm:grid-cols-2">
+              {benefits.map((benefit) => (
+                <li
+                  key={benefit}
+                  className="flex items-start gap-2.5 text-[13.5px] leading-snug text-[var(--home-ink-2)]"
+                >
+                  <Check
+                    size={15}
+                    strokeWidth={1.75}
+                    className="mt-px shrink-0 text-[var(--home-accent)]"
+                    aria-hidden
+                  />
+                  {benefit}
+                </li>
               ))}
-            </div>
+            </ul>
 
             {!userRole && (
-              <Link href="/join-as-partner" className="inline-block mt-8 sm:mt-10">
-                <button className="group relative flex items-center justify-center overflow-hidden transition-all duration-300 border-none outline-none px-8 sm:px-10 h-12 sm:h-14 rounded-xl cursor-pointer active:scale-95 shadow-lg shadow-blue-500/20 bg-[#1D2B83] text-white">
-                  <span className="text-xs sm:text-sm font-bold uppercase tracking-wider">Become a Provider</span>
-                </button>
+              <Link
+                href="/join-as-partner"
+                className="home-button mt-8 inline-flex h-11 items-center rounded-lg px-5 text-[14px] font-medium"
+              >
+                Become a provider
               </Link>
             )}
-          </div>
+          </motion.div>
 
-          {/* Right Side: Diamond Grid - Scale down for mobile */}
-          <div className="flex flex-col items-center gap-2 sm:gap-2.5 overflow-hidden py-4">
-            {ROWS.map((rowIndices, rowIdx) => (
-              <div key={rowIdx} className="flex gap-2 sm:gap-2.5 justify-center">
-                {rowIndices.map((catIdx, colIdx) => (
-                  <Card key={catIdx} catIdx={catIdx} rowIdx={rowIdx} colIdx={colIdx} />
-                ))}
+          <motion.div
+            initial={{ opacity: 0, y: 12 }}
+            whileInView={{ opacity: 1, y: 0 }}
+            viewport={{ once: true }}
+            transition={{ duration: 0.4, delay: 0.08 }}
+            className="lg:col-span-6"
+          >
+            <div className="rounded-lg border border-[var(--home-line)] bg-[var(--home-raised)] p-6 sm:p-8">
+              <div className="flex items-baseline justify-between gap-4">
+                <p className="text-[13px] text-[var(--home-ink-3)]">
+                  Trades onboarding now
+                </p>
+                <span className="shrink-0 text-[11px] tabular-nums text-[var(--home-ink-3)]">
+                  {trades.length} trades
+                </span>
               </div>
-            ))}
-          </div>
+
+              <ul className="mt-5 grid gap-x-3 gap-y-0 sm:grid-cols-2">
+                {trades.map(({ label, Icon }) => (
+                  <li key={label} className="flex h-12 items-center gap-3">
+                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-[var(--home-plinth)] text-[var(--home-accent)]">
+                      <Icon size={20} />
+                    </span>
+                    <span className="text-[14px] leading-tight text-[var(--home-ink)]">
+                      {label}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+
+              <div className="mt-6 border-t border-[var(--home-line)] pt-5">
+                <Link
+                  href="/provider-guidelines"
+                  className="home-link group inline-flex items-center gap-1.5 text-[13.5px] font-medium"
+                >
+                  Read the provider guidelines
+                  <ArrowRight
+                    size={14}
+                    className="transition-transform group-hover:translate-x-0.5"
+                    aria-hidden
+                  />
+                </Link>
+              </div>
+            </div>
+          </motion.div>
         </div>
       </div>
     </section>

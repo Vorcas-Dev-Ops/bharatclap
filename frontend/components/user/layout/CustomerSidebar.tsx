@@ -28,11 +28,11 @@ import { clearAuthState } from '@/utils/auth';
 import { useSettings } from '@/context/SettingsContext';
 
 const sidebarLinks = [
-  { icon: Briefcase, label: "Services", href: "/home" },
+  { icon: Briefcase, label: "Services", href: "/services" },
   { icon: List, label: "Categories", href: "/categories" },
   { icon: ShoppingCart, label: "My Cart", href: "/user/cart" },
   { icon: Calendar, label: "My Bookings", href: "/user/bookings" },
-  { icon: Ticket, label: "Offers", href: "/offers" },
+  { icon: Ticket, label: "Offers", href: "/user/offers" },
   { icon: Bell, label: "Notifications", href: "/user/notifications" },
   { icon: Bookmark, label: "Saved Services", href: "/user/saved" },
   { icon: RefreshCcw, label: "Refunds & Cancellations", href: "/user/refunds" },
@@ -75,7 +75,7 @@ const CustomerSidebar: React.FC<SidebarProps> = ({ isOpen, onClose }) => {
       {/* Branding Header */}
       <div className="flex items-center justify-between h-20 px-6 relative overflow-hidden group shrink-0">
         <div className="absolute top-0 left-0 w-full h-full bg-gradient-to-br from-blue-600/10 to-transparent pointer-events-none" />
-        <Link href="/home" className="flex items-center gap-3 relative z-10">
+        <Link href="/" className="flex items-center gap-3 relative z-10">
           <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-blue-500 to-blue-700 flex items-center justify-center shadow-lg shadow-blue-500/20 group-hover:rotate-6 transition-transform overflow-hidden">
             {platformLogo ? (
               <img src={platformLogo} alt={platformName} className="w-full h-full object-contain" />
@@ -87,7 +87,7 @@ const CustomerSidebar: React.FC<SidebarProps> = ({ isOpen, onClose }) => {
             <span className="text-base font-bold text-white tracking-tight leading-none">{platformName}</span>
           </div>
         </Link>
-        <button
+        <button type="button"
           className="lg:hidden text-gray-400 hover:text-white transition-colors"
           onClick={onClose}
         >
@@ -150,7 +150,7 @@ const CustomerSidebar: React.FC<SidebarProps> = ({ isOpen, onClose }) => {
           <Settings size={14} className="text-gray-500 group-hover:text-blue-400 transition-colors" />
         </Link>
 
-        <button
+        <button type="button"
           onClick={handleSignOut}
           className="w-full flex items-center gap-3 px-3 py-2 text-red-400 hover:text-red-300 hover:bg-red-400/10 rounded-lg transition-all text-[10px] font-bold uppercase tracking-widest"
         >

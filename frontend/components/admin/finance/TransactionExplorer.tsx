@@ -15,7 +15,7 @@ export default function TransactionExplorer() {
   const transactions: any[] = [];
 
   const handleExportCSV = () => {
-    alert('Exporting 17-field complete transaction audit ledger to CSV file...');
+    alert('No transactions to export yet. The unified transaction ledger will populate from payment and settlement records.');
   };
 
   return (
@@ -27,7 +27,7 @@ export default function TransactionExplorer() {
             Single-Screen 17-Field Double-Entry Transaction Ledger across Customer, Provider, Payment, and Settlement
           </p>
         </div>
-        <button
+        <button type="button"
           onClick={handleExportCSV}
           className="px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-xl shadow-xs transition flex items-center gap-2 self-start md:self-auto"
         >
@@ -121,6 +121,15 @@ export default function TransactionExplorer() {
                   </td>
                 </tr>
               ))}
+              {transactions.length === 0 && (
+                <tr>
+                  <td colSpan={11} className="p-10 text-center">
+                    <Database size={28} className="mx-auto text-slate-300 mb-2" />
+                    <p className="text-xs font-semibold text-slate-500">No ledger entries available yet</p>
+                    <p className="text-[11px] text-slate-400 mt-1">The unified double-entry transaction view will populate as payments and settlements are recorded.</p>
+                  </td>
+                </tr>
+              )}
             </tbody>
           </table>
         </div>

@@ -196,7 +196,7 @@ export default function ProviderResponseAnalytics() {
           </div>
           <div>
             <span className="text-xs font-bold text-slate-400 uppercase tracking-wider">Acceptance Rate</span>
-            <h3 className="text-2xl font-black text-slate-900 mt-0.5">{stats?.acceptanceRate ?? 78}%</h3>
+            <h3 className="text-2xl font-black text-slate-900 mt-0.5">{stats?.acceptanceRate != null ? `${stats.acceptanceRate}%` : '—'}</h3>
             <span className="text-[10px] font-bold text-emerald-600 bg-emerald-50 px-2 py-0.5 rounded-md mt-1 inline-block">
               Target ≥75%
             </span>
@@ -310,7 +310,7 @@ export default function ProviderResponseAnalytics() {
                     <td className="p-4">
                       <Tag
                         color={
-                          b.raw_status === "unassigned_timeout" || b.status.includes("Timeout")
+                          b.raw_status === "unassigned_timeout" || b.raw_status === "no_availability" || b.status.includes("Timeout")
                             ? "amber"
                             : b.raw_status === "accepted"
                             ? "blue"
@@ -498,11 +498,11 @@ export default function ProviderResponseAnalytics() {
             <div className="grid grid-cols-2 gap-3">
               <div className="bg-white p-4 rounded-2xl border border-slate-100 shadow-2xs">
                 <span className="text-[10px] font-black uppercase text-slate-400 tracking-wider">Acceptance Rate</span>
-                <p className="text-xl font-black text-emerald-600">{providerDrawer.provider.acceptanceRate || "78%"}</p>
+                <p className="text-xl font-black text-emerald-600">{providerDrawer.provider.acceptanceRate != null ? `${providerDrawer.provider.acceptanceRate}%` : '—'}</p>
               </div>
               <div className="bg-white p-4 rounded-2xl border border-slate-100 shadow-2xs">
                 <span className="text-[10px] font-black uppercase text-slate-400 tracking-wider">Avg Response Time</span>
-                <p className="text-xl font-black text-purple-600">{providerDrawer.provider.responseTime || "52 sec"}</p>
+                <p className="text-xl font-black text-purple-600">{providerDrawer.provider.responseTime || '—'}</p>
               </div>
             </div>
 

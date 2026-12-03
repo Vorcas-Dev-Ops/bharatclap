@@ -80,7 +80,7 @@ const SignupRoleSelect = () => {
             <p className="text-xs sm:text-sm text-slate-500 leading-relaxed flex-1">
               Find and book verified home service professionals in minutes. Transparent pricing, guaranteed quality.
             </p>
-            <button
+            <button type="button"
               onClick={() => router.push("/signup/verify?role=customer")}
               className={buttonClasses}
             >
@@ -119,7 +119,7 @@ const SignupRoleSelect = () => {
             <p className="text-xs sm:text-sm text-slate-500 leading-relaxed flex-1">
               Get more customers, manage your service requests, and grow your local service business with BharatClap.
             </p>
-            <button
+            <button type="button"
               onClick={() => router.push("/join-as-provider")}
               className={buttonClasses}
             >

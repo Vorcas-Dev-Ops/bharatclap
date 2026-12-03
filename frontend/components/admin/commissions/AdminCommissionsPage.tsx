@@ -2,8 +2,9 @@
 
 import React, { useState, useEffect } from 'react';
 import { Tag, Save, Layers, ShieldCheck, Percent, RefreshCcw, Layers3, UserCheck, AlertCircle } from 'lucide-react';
-import axios from 'axios';
-import { API_URL } from '@/config/api';
+
+import { API_URL, apiClient } from '@/config/api';
+import { authHeaders } from "@/utils/sessionToken";
 
 export default function AdminCommissionsPage() {
   const [loading, setLoading] = useState(true);
@@ -20,10 +21,10 @@ export default function AdminCommissionsPage() {
   const fetchCommissionRules = async () => {
     try {
       setLoading(true);
-      const token = localStorage.getItem('token') || localStorage.getItem('adminToken') || localStorage.getItem('jwt');
+
       const [commRes, catRes] = await Promise.all([
-        axios.get(`${API_URL}/commissions`, { headers: { Authorization: `Bearer ${token}` } }).catch(() => ({ data: [] })),
-        axios.get(`${API_URL}/categories`).catch(() => ({ data: [] })),
+        apiClient.get(`${API_URL}/commissions`, { headers: { ...authHeaders() } }).catch(() => ({ data: [] })),
+        apiClient.get(`${API_URL}/categories`).catch(() => ({ data: [] })),
       ]);
 
       const catList = Array.isArray(catRes.data) ? catRes.data : [];
@@ -41,11 +42,11 @@ export default function AdminCommissionsPage() {
   const handleBulkUpdate = async () => {
     try {
       setSaving(true);
-      const token = localStorage.getItem('token') || localStorage.getItem('adminToken') || localStorage.getItem('jwt');
-      await axios.put(
+
+      await apiClient.put(
         `${API_URL}/commissions/bulk-update`,
         { rate: bulkRate },
-        { headers: { Authorization: `Bearer ${token}` } }
+        { headers: { ...authHeaders() } }
       );
       setMessage(`Successfully updated global category commission rate to ${bulkRate}%`);
       await fetchCommissionRules();
@@ -69,7 +70,7 @@ export default function AdminCommissionsPage() {
           </p>
         </div>
         <div className="flex items-center gap-3">
-          <button
+          <button type="button"
             onClick={fetchCommissionRules}
             className="p-3 bg-white border border-gray-100 hover:border-gray-200 rounded-2xl text-gray-600 shadow-xs transition-all"
             title="Refresh Rules"
@@ -82,7 +83,7 @@ export default function AdminCommissionsPage() {
       {message && (
         <div className="p-4 bg-green-50 text-green-700 border border-green-200 rounded-2xl text-xs font-bold flex items-center justify-between">
           <span>{message}</span>
-          <button onClick={() => setMessage(null)} className="text-green-800 text-xs">Dismiss</button>
+          <button type="button" onClick={() => setMessage(null)} className="text-green-800 text-xs">Dismiss</button>
         </div>
       )}
 
@@ -100,7 +101,7 @@ export default function AdminCommissionsPage() {
 
         <div className="flex flex-col sm:flex-row items-center gap-4 pt-2">
           <div className="relative flex-1 w-full">
-            <input
+            <input aria-label="e.g. 20"
               type="number"
               min="0"
               max="100"
@@ -111,7 +112,7 @@ export default function AdminCommissionsPage() {
             />
             <span className="absolute right-4 top-1/2 -translate-y-1/2 font-black text-gray-400 text-sm">%</span>
           </div>
-          <button
+          <button type="button"
             onClick={handleBulkUpdate}
             disabled={saving}
             className="w-full sm:w-auto px-6 py-3 bg-blue-600 hover:bg-blue-700 text-white rounded-2xl text-xs font-black uppercase tracking-wider transition-all shadow-sm flex items-center justify-center gap-2"

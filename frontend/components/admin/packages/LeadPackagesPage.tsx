@@ -27,6 +27,15 @@ const LeadPackagesPage: React.FC = () => {
   const [selectedPackage, setSelectedPackage] = useState<any | null>(null);
   const [isModalOpen, setIsModalOpen] = useState(false);
 
+  // A publish / disable / delete that fails must be visible: a silent failure
+  // is what made the screen look like the action "did nothing".
+  const [notice, setNotice] = useState<{ kind: 'success' | 'error'; text: string } | null>(null);
+
+  const showNotice = (kind: 'success' | 'error', text: string) => {
+    setNotice({ kind, text });
+    window.setTimeout(() => setNotice(null), 5000);
+  };
+
   // Adjust Leads Modal state (ponytail: was missing, template already in JSX)
   const [isAdjustModalOpen, setIsAdjustModalOpen] = useState(false);
   const [adjustProviderId, setAdjustProviderId] = useState('');
@@ -41,20 +50,33 @@ const LeadPackagesPage: React.FC = () => {
       const res = await authFetch(`${API_URL}/providers/admin/lead-packages/adjust`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ providerId: adjustProviderId, amount: adjustAmount, reason: adjustReason }),
+        // `credits` is the API contract; `amount` is kept so an older client
+        // that still speaks the screen's wording keeps working.
+        body: JSON.stringify({
+          providerId: adjustProviderId,
+          credits: adjustAmount,
+          amount: adjustAmount,
+          reason: adjustReason,
+        }),
       });
       if (res && res.ok) {
+        const data = await res.json().catch(() => ({}));
         setIsAdjustModalOpen(false);
         setAdjustProviderId('');
         setAdjustAmount(0);
         setAdjustReason('');
+        showNotice('success', data?.message || 'Lead credits adjusted.');
         fetchPackagesAndStats();
       } else {
-        const err = await res.json().catch(() => ({}));
-        alert(err.message || 'Adjustment failed');
+        let message = 'Adjustment failed.';
+        try {
+          const data = await res.json();
+          if (data?.message) message = data.message;
+        } catch (_) { /* keep the default message */ }
+        showNotice('error', message);
       }
     } catch (err: any) {
-      alert(err.message || 'Failed to process adjustment');
+      showNotice('error', err?.message || 'Failed to process adjustment');
     } finally {
       setAdjustLoading(false);
     }
@@ -96,10 +118,19 @@ const LeadPackagesPage: React.FC = () => {
         method: 'DELETE',
       });
       if (res && res.ok) {
+        const data = await res.json().catch(() => ({}));
+        showNotice('success', data?.message || 'Package disabled. It can be published again from this screen.');
         fetchPackagesAndStats();
+      } else {
+        let message = 'Could not disable the package.';
+        try {
+          const data = await res.json();
+          if (data?.message) message = data.message;
+        } catch (_) { /* keep the default message */ }
+        showNotice('error', message);
       }
     } catch (err: any) {
-      console.warn('[LeadPackagesPage] Delete error:', err?.message || err);
+      showNotice('error', err?.message || 'Could not disable the package.');
     }
   };
 
@@ -111,10 +142,18 @@ const LeadPackagesPage: React.FC = () => {
         body: JSON.stringify({ isActive: !pkg.isActive }),
       });
       if (res && res.ok) {
+        showNotice('success', `"${pkg.name}" is now ${pkg.isActive ? 'disabled' : 'published'}.`);
         fetchPackagesAndStats();
+      } else {
+        let message = 'Could not update the package status.';
+        try {
+          const data = await res.json();
+          if (data?.message) message = data.message;
+        } catch (_) { /* keep the default message */ }
+        showNotice('error', message);
       }
     } catch (err: any) {
-      console.warn('[LeadPackagesPage] Toggle status error:', err?.message || err);
+      showNotice('error', err?.message || 'Could not update the package status.');
     }
   };
 
@@ -136,14 +175,38 @@ const LeadPackagesPage: React.FC = () => {
           </div>
         </div>
 
-        <button
-          onClick={() => { setSelectedPackage(null); setIsModalOpen(true); }}
-          className="px-5 py-3 bg-indigo-600 hover:bg-indigo-700 text-white font-black text-xs rounded-2xl shadow-md transition-all flex items-center gap-2 uppercase tracking-wider self-start md:self-auto"
-        >
-          <Plus size={16} />
-          Create Package
-        </button>
+        <div className="flex flex-wrap items-center gap-3 self-start md:self-auto">
+          <button type="button"
+            onClick={() => setIsAdjustModalOpen(true)}
+            className="px-5 py-3 bg-white hover:bg-gray-50 text-gray-700 font-black text-xs rounded-2xl border border-gray-200 shadow-sm transition-all flex items-center gap-2 uppercase tracking-wider"
+          >
+            <Sparkles size={16} />
+            Manual Lead Adjustment
+          </button>
+
+          <button type="button"
+            onClick={() => { setSelectedPackage(null); setIsModalOpen(true); }}
+            className="px-5 py-3 bg-indigo-600 hover:bg-indigo-700 text-white font-black text-xs rounded-2xl shadow-md transition-all flex items-center gap-2 uppercase tracking-wider"
+          >
+            <Plus size={16} />
+            Create Package
+          </button>
+        </div>
       </div>
+
+      {/* Action feedback — a failed publish / disable / delete is never silent */}
+      {notice && (
+        <div className={`p-4 rounded-2xl border text-xs font-bold flex items-center gap-2 shadow-sm ${
+          notice.kind === 'success'
+            ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+            : 'bg-rose-50 text-rose-800 border-rose-200'
+        }`}>
+          {notice.kind === 'success'
+            ? <CheckCircle2 size={16} className="text-emerald-600 shrink-0" />
+            : <AlertTriangle size={16} className="text-rose-600 shrink-0" />}
+          {notice.text}
+        </div>
+      )}
 
       {/* Analytics KPI Metric Cards */}
       <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-4">
@@ -234,14 +297,14 @@ const LeadPackagesPage: React.FC = () => {
                     </div>
 
                     <div className="flex items-center gap-1">
-                      <button
+                      <button type="button"
                         onClick={() => { setSelectedPackage(pkg); setIsModalOpen(true); }}
                         className="p-1.5 text-blue-600 hover:bg-blue-50 rounded-xl transition-all"
                         title="Edit Package"
                       >
                         <Edit2 size={14} />
                       </button>
-                      <button
+                      <button type="button"
                         onClick={() => handleDelete(pkg._id)}
                         className="p-1.5 text-red-500 hover:bg-red-50 rounded-xl transition-all"
                         title="Delete Package"
@@ -285,7 +348,7 @@ const LeadPackagesPage: React.FC = () => {
 
                 <div className="pt-5 mt-4 border-t border-gray-100 flex items-center justify-between">
                   <span className="text-[10px] text-gray-400 font-bold">Status</span>
-                  <button
+                  <button type="button"
                     onClick={() => handleToggleActive(pkg)}
                     className={`px-3 py-1 rounded-xl text-[10px] font-black uppercase tracking-wider transition-all border ${
                       pkg.isActive
@@ -366,16 +429,16 @@ const LeadPackagesPage: React.FC = () => {
               <h3 className="text-lg font-black text-gray-900 flex items-center gap-2">
                 <Sparkles className="text-indigo-600" size={18} /> Manual Lead Adjustment
               </h3>
-              <button onClick={() => setIsAdjustModalOpen(false)} className="text-gray-400 hover:text-gray-600 text-sm font-bold">✕</button>
+              <button type="button" onClick={() => setIsAdjustModalOpen(false)} className="text-gray-400 hover:text-gray-600 text-sm font-bold">✕</button>
             </div>
 
             <form onSubmit={handleAdjustSubmit} className="space-y-4 text-xs">
               <div>
-                <label className="block text-gray-700 font-bold mb-1">Provider ID (MongoDB _id) *</label>
-                <input
+                <label className="block text-gray-700 font-bold mb-1">Provider ID (UUID) *</label>
+                <input aria-label="e.g. 513366c7-8795-45ec-803b-0bdc1f8beead"
                   type="text"
                   required
-                  placeholder="e.g. 64b8f... or provider Object_id"
+                  placeholder="e.g. 513366c7-8795-45ec-803b-0bdc1f8beead"
                   value={adjustProviderId}
                   onChange={(e) => setAdjustProviderId(e.target.value)}
                   className="w-full px-3 py-2.5 rounded-xl border border-gray-200 focus:outline-none focus:ring-2 focus:ring-indigo-500 font-mono text-xs"
@@ -383,14 +446,18 @@ const LeadPackagesPage: React.FC = () => {
               </div>
 
               <div>
-                <label className="block text-gray-700 font-bold mb-1">Adjustment Amount (+ to Credit, - to Debit) *</label>
+                <label className="block text-gray-700 font-bold mb-1">Lead Credits (+ to Grant, − to Revoke) *</label>
                 <input
                   type="number"
+                  step={1}
                   required
                   value={adjustAmount}
                   onChange={(e) => setAdjustAmount(Number(e.target.value))}
                   className="w-full px-3 py-2.5 rounded-xl border border-gray-200 focus:outline-none focus:ring-2 focus:ring-indigo-500 font-bold text-xs"
                 />
+                <p className="mt-1 text-[10px] font-medium text-gray-400">
+                  1 credit waives one ₹100 lead fee. Credits are spent before the wallet is charged.
+                </p>
               </div>
 
               <div>

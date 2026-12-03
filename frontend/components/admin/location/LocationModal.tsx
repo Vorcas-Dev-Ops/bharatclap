@@ -4,8 +4,8 @@ import React, { useState, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import { X, Save, MapPin, Globe2, Activity, Building2, Map as MapIcon } from 'lucide-react';
-import axios from 'axios';
-import { API_URL } from '@/config/api';
+
+import { API_URL, apiClient } from '@/config/api';
 import dynamic from 'next/dynamic';
 
 const InteractiveMapPicker = dynamic(() => import('./InteractiveMapPicker'), {
@@ -42,7 +42,7 @@ const LocationModal: React.FC<LocationModalProps> = ({ isOpen, onClose, location
 
   const fetchCities = async () => {
     try {
-      const resp = await axios.get(`${API_URL}/locations`);
+      const resp = await apiClient.get(`${API_URL}/locations`);
       const data = Array.isArray(resp.data) ? resp.data : (resp.data?.data || []);
       setAllLocations(data);
       setCities(data.filter((l: any) => l.type === 'city'));
@@ -141,7 +141,7 @@ const LocationModal: React.FC<LocationModalProps> = ({ isOpen, onClose, location
               </h2>
               <p className="text-[10px] text-gray-400 font-bold uppercase tracking-widest mt-1">Operational Logistics Interface</p>
             </div>
-            <button onClick={onClose} className="p-2 hover:bg-gray-100 rounded-full transition-colors self-start">
+            <button type="button" onClick={onClose} className="p-2 hover:bg-gray-100 rounded-full transition-colors self-start">
               <X size={20} className="text-gray-400" />
             </button>
           </div>
@@ -255,7 +255,7 @@ const LocationModal: React.FC<LocationModalProps> = ({ isOpen, onClose, location
                     <label className="text-[10px] font-black text-gray-400 tracking-widest ml-1 flex items-center gap-2">
                       <Globe2 size={12} className="text-blue-500" /> Strategic Pincode
                     </label>
-                    <input
+                    <input aria-label="e.g. 560001"
                       type="text"
                       placeholder="e.g. 560001"
                       value={formData.pincode}

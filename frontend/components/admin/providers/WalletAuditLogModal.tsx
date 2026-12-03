@@ -2,9 +2,10 @@
 
 import React, { useState, useEffect } from 'react';
 import { X, FileText, Search, Shield, RefreshCcw } from 'lucide-react';
-import axios from 'axios';
-import { API_URL } from '@/config/api';
+
+import { API_URL, apiClient } from '@/config/api';
 import Table from '../common/Table';
+import { authHeaders } from "@/utils/sessionToken";
 
 interface WalletAuditLogModalProps {
   isOpen: boolean;
@@ -25,14 +26,14 @@ const WalletAuditLogModal: React.FC<WalletAuditLogModalProps> = ({
   const fetchLogs = async () => {
     try {
       setLoading(true);
-      const token = localStorage.getItem('token');
+
       const params: any = {};
       if (providerId) params.providerId = providerId;
       if (search) params.search = search;
       if (sourceFilter && sourceFilter !== 'all') params.source = sourceFilter;
 
-      const res = await axios.get(`${API_URL}/providers/admin/wallet-audit-logs`, {
-        headers: { Authorization: `Bearer ${token}` },
+      const res = await apiClient.get(`${API_URL}/providers/admin/wallet-audit-logs`, {
+        headers: { ...authHeaders() },
         params
       });
       setLogs(Array.isArray(res.data) ? res.data : []);
@@ -72,7 +73,7 @@ const WalletAuditLogModal: React.FC<WalletAuditLogModalProps> = ({
               <p className="text-xs text-gray-300 font-medium">Permanent non-editable audit trail for system events, recharges, lead fees, refunds, and admin adjustments.</p>
             </div>
           </div>
-          <button onClick={onClose} className="p-2 text-gray-400 hover:text-white rounded-full hover:bg-white/10 transition-all">
+          <button type="button" onClick={onClose} className="p-2 text-gray-400 hover:text-white rounded-full hover:bg-white/10 transition-all">
             <X size={18} />
           </button>
         </div>
@@ -81,7 +82,7 @@ const WalletAuditLogModal: React.FC<WalletAuditLogModalProps> = ({
         <div className="p-4 bg-gray-50 border-b border-gray-100 flex flex-wrap items-center justify-between gap-4">
           <div className="relative flex-1 max-w-md">
             <Search className="absolute left-3 top-2.5 text-gray-400" size={16} />
-            <input
+            <input aria-label="Search by Ref ID, Admin Name, Provider, Reason"
               type="text"
               placeholder="Search by Ref ID, Admin Name, Provider, Reason..."
               value={search}
@@ -92,7 +93,7 @@ const WalletAuditLogModal: React.FC<WalletAuditLogModalProps> = ({
 
           <div className="flex items-center gap-1.5 overflow-x-auto bg-gray-200/60 p-1 rounded-xl">
             {['all', 'System', 'Admin', 'Razorpay', 'Booking', 'Refund'].map((src) => (
-              <button
+              <button type="button"
                 key={src}
                 onClick={() => setSourceFilter(src)}
                 className={`px-2.5 py-1 rounded-lg text-[10px] font-black transition-all ${
@@ -106,7 +107,7 @@ const WalletAuditLogModal: React.FC<WalletAuditLogModalProps> = ({
             ))}
           </div>
 
-          <button
+          <button type="button"
             onClick={fetchLogs}
             className="px-3 py-2 bg-white border border-gray-200 text-gray-700 font-bold text-xs rounded-xl hover:bg-gray-100 transition-all flex items-center gap-1.5"
           >

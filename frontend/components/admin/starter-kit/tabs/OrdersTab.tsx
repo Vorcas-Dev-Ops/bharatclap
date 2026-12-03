@@ -74,7 +74,7 @@ export default function OrdersTab() {
       {contextHolder}
       <div className="p-6 border-b border-slate-100 flex items-center justify-between">
         <h2 className="text-lg font-bold text-slate-800">Recent Kit Orders</h2>
-        <input type="text" placeholder="Search orders..." className="px-4 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm outline-none focus:ring-2 focus:ring-blue-500" />
+        <input aria-label="Search orders" type="text" placeholder="Search orders..." className="px-4 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm outline-none focus:ring-2 focus:ring-blue-500" />
       </div>
       
       <div className="overflow-x-auto">
@@ -125,13 +125,13 @@ export default function OrdersTab() {
                 </td>
                 <td className="px-6 py-4 text-right">
                   <div className="flex items-center justify-end gap-2">
-                    <button onClick={() => openModal('view', order)} className="p-2 text-slate-400 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors" title="View Details">
+                    <button type="button" onClick={() => openModal('view', order)} className="p-2 text-slate-400 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors" title="View Details">
                       <Eye size={16} />
                     </button>
-                    <button onClick={() => openModal('delivery', order)} className="p-2 text-slate-400 hover:text-orange-600 hover:bg-orange-50 rounded-lg transition-colors" title="Update Delivery">
+                    <button type="button" onClick={() => openModal('delivery', order)} className="p-2 text-slate-400 hover:text-orange-600 hover:bg-orange-50 rounded-lg transition-colors" title="Update Delivery">
                       <Truck size={16} />
                     </button>
-                    <button onClick={() => openModal('invoice', order)} className="p-2 text-slate-400 hover:text-green-600 hover:bg-green-50 rounded-lg transition-colors" title="Generate Invoice">
+                    <button type="button" onClick={() => openModal('invoice', order)} className="p-2 text-slate-400 hover:text-green-600 hover:bg-green-50 rounded-lg transition-colors" title="Generate Invoice">
                       <FileText size={16} />
                     </button>
                   </div>
@@ -186,7 +186,7 @@ export default function OrdersTab() {
                       <h3 className="text-2xl font-black text-slate-800">Order Details</h3>
                       <p className="text-sm font-bold text-slate-400 mt-1">ID: {selectedOrder.orderId || selectedOrder.id}</p>
                     </div>
-                    <button onClick={closeModal} className="p-2 bg-slate-100 text-slate-500 hover:bg-slate-200 hover:text-slate-800 rounded-full transition-colors">
+                    <button type="button" onClick={closeModal} className="p-2 bg-slate-100 text-slate-500 hover:bg-slate-200 hover:text-slate-800 rounded-full transition-colors">
                       <X size={20} />
                     </button>
                   </div>
@@ -222,7 +222,7 @@ export default function OrdersTab() {
                   </div>
 
                   <div className="flex justify-end">
-                    <button onClick={closeModal} className="px-6 py-2.5 bg-slate-900 text-white text-sm font-bold rounded-xl hover:bg-slate-800 transition-colors">Close</button>
+                    <button type="button" onClick={closeModal} className="px-6 py-2.5 bg-slate-900 text-white text-sm font-bold rounded-xl hover:bg-slate-800 transition-colors">Close</button>
                   </div>
                 </div>
               )}
@@ -235,7 +235,7 @@ export default function OrdersTab() {
                       <h3 className="text-2xl font-black text-slate-800">Update Shipping</h3>
                       <p className="text-sm font-bold text-slate-400 mt-1">Order: {selectedOrder.orderId || selectedOrder.id}</p>
                     </div>
-                    <button onClick={closeModal} className="p-2 bg-slate-100 text-slate-500 hover:bg-slate-200 hover:text-slate-800 rounded-full transition-colors">
+                    <button type="button" onClick={closeModal} className="p-2 bg-slate-100 text-slate-500 hover:bg-slate-200 hover:text-slate-800 rounded-full transition-colors">
                       <X size={20} />
                     </button>
                   </div>
@@ -255,17 +255,17 @@ export default function OrdersTab() {
                     <div className="grid grid-cols-2 gap-4">
                       <div>
                         <label className="block text-xs font-bold text-slate-500 uppercase tracking-widest mb-2">Courier Partner</label>
-                        <input type="text" value={selectedOrder.courier || ''} onChange={(e) => setSelectedOrder({...selectedOrder, courier: e.target.value})} placeholder="e.g. Delhivery" className="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl text-sm font-bold text-slate-800 focus:ring-2 focus:ring-orange-500 outline-none transition-all" />
+                        <input aria-label="e.g. Delhivery" type="text" value={selectedOrder.courier || ''} onChange={(e) => setSelectedOrder({...selectedOrder, courier: e.target.value})} placeholder="e.g. Delhivery" className="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl text-sm font-bold text-slate-800 focus:ring-2 focus:ring-orange-500 outline-none transition-all" />
                       </div>
                       <div>
                         <label className="block text-xs font-bold text-slate-500 uppercase tracking-widest mb-2">Tracking ID</label>
-                        <input type="text" value={selectedOrder.trackingId || ''} onChange={(e) => setSelectedOrder({...selectedOrder, trackingId: e.target.value})} placeholder="Tracking Number" className="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl text-sm font-bold text-slate-800 focus:ring-2 focus:ring-orange-500 outline-none transition-all" />
+                        <input aria-label="Tracking Number" type="text" value={selectedOrder.trackingId || ''} onChange={(e) => setSelectedOrder({...selectedOrder, trackingId: e.target.value})} placeholder="Tracking Number" className="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl text-sm font-bold text-slate-800 focus:ring-2 focus:ring-orange-500 outline-none transition-all" />
                       </div>
                     </div>
 
                     <div className="pt-6 flex justify-end gap-3">
-                      <button onClick={closeModal} className="px-6 py-2.5 bg-white border border-slate-200 text-slate-700 text-sm font-bold rounded-xl hover:bg-slate-50 transition-colors">Cancel</button>
-                      <button onClick={handleUpdateShipping} className="flex items-center gap-2 px-6 py-2.5 bg-orange-500 text-white text-sm font-bold rounded-xl hover:bg-orange-600 transition-colors shadow-lg shadow-orange-500/30">
+                      <button type="button" onClick={closeModal} className="px-6 py-2.5 bg-white border border-slate-200 text-slate-700 text-sm font-bold rounded-xl hover:bg-slate-50 transition-colors">Cancel</button>
+                      <button type="button" onClick={handleUpdateShipping} className="flex items-center gap-2 px-6 py-2.5 bg-orange-500 text-white text-sm font-bold rounded-xl hover:bg-orange-600 transition-colors shadow-lg shadow-orange-500/30">
                         <Save size={16} /> Save Updates
                       </button>
                     </div>
@@ -278,7 +278,7 @@ export default function OrdersTab() {
                 <div className="p-8 pb-12">
                   <div className="flex items-center justify-between mb-8">
                     <h3 className="text-2xl font-black text-slate-800">Invoice Preview</h3>
-                    <button onClick={closeModal} className="p-2 bg-slate-100 text-slate-500 hover:bg-slate-200 hover:text-slate-800 rounded-full transition-colors">
+                    <button type="button" onClick={closeModal} className="p-2 bg-slate-100 text-slate-500 hover:bg-slate-200 hover:text-slate-800 rounded-full transition-colors">
                       <X size={20} />
                     </button>
                   </div>
@@ -340,7 +340,7 @@ export default function OrdersTab() {
                   </div>
 
                   <div className="flex justify-end gap-3">
-                    <button onClick={closeModal} className="px-6 py-2.5 bg-slate-100 text-slate-700 text-sm font-bold rounded-xl hover:bg-slate-200 transition-colors">Close</button>
+                    <button type="button" onClick={closeModal} className="px-6 py-2.5 bg-slate-100 text-slate-700 text-sm font-bold rounded-xl hover:bg-slate-200 transition-colors">Close</button>
                     <button className="flex items-center gap-2 px-6 py-2.5 bg-blue-600 text-white text-sm font-bold rounded-xl hover:bg-blue-700 transition-colors shadow-lg shadow-blue-600/30">
                       <Download size={16} /> Download PDF
                     </button>

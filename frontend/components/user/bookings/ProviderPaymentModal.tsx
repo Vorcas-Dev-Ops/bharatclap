@@ -3,13 +3,14 @@
 import React, { useState, useEffect } from "react";
 import { QrCode, Clock, CheckCircle2, ShieldCheck, AlertCircle, RefreshCw, X, Copy } from "lucide-react";
 import QRCodeDisplay from "../../common/QRCodeDisplay";
-import axios from "axios";
+import { apiClient } from "@/config/api";
+import { API_BASE } from "@/utils/apiBase";
+import { authHeaders } from "@/utils/sessionToken";
 
 interface ProviderPaymentModalProps {
   isOpen: boolean;
   onClose: () => void;
   collection: any;
-  token?: string;
   onConfirmed: (res: any) => void;
 }
 
@@ -17,7 +18,6 @@ export default function ProviderPaymentModal({
   isOpen,
   onClose,
   collection,
-  token,
   onConfirmed,
 }: ProviderPaymentModalProps) {
   const [utr, setUtr] = useState("");
@@ -26,7 +26,6 @@ export default function ProviderPaymentModal({
   const [successMsg, setSuccessMsg] = useState("");
   const [timeLeft, setTimeLeft] = useState<number>(15 * 60);
 
-  const PAYMENT_API = process.env.NEXT_PUBLIC_PAYMENT_SERVICE_URL || "http://localhost:5005";
 
   useEffect(() => {
     if (!collection?.expiresAt) return;
@@ -46,13 +45,13 @@ export default function ProviderPaymentModal({
 
     try {
       setLoading(true);
-      const res = await axios.post(
-        `${PAYMENT_API}/api/payments/provider-collection/customer-confirm`,
+      const res = await apiClient.post(
+        `${API_BASE}/payments/provider-collection/customer-confirm`,
         {
           collectionId: collection.collectionId || collection._id,
           transactionReference: utr.trim(),
         },
-        { headers: token ? { Authorization: `Bearer ${token}` } : {} }
+        { headers: authHeaders(), withCredentials: true }
       );
 
       if (res.data?.data) {
@@ -90,7 +89,7 @@ export default function ProviderPaymentModal({
               </p>
             </div>
           </div>
-          <button onClick={onClose} className="p-2 rounded-full hover:bg-white/10 text-white/80">
+          <button type="button" onClick={onClose} className="p-2 rounded-full hover:bg-white/10 text-white/80">
             <X className="w-5 h-5" />
           </button>
         </div>
@@ -143,7 +142,7 @@ export default function ProviderPaymentModal({
               <label className="text-[11px] font-black text-slate-500 uppercase tracking-wider block">
                 Enter UPI Transaction Reference / UTR (Optional)
               </label>
-              <input
+              <input aria-label="12-digit UTR from GPay / PhonePe / Paytm"
                 type="text"
                 value={utr}
                 onChange={(e) => setUtr(e.target.value)}

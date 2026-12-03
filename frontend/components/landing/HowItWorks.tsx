@@ -1,176 +1,163 @@
 "use client";
 
 import React from "react";
+import Image from "next/image";
 import Link from "next/link";
+import { motion } from "framer-motion";
 import {
-  Search,
-  Calendar,
-  ShieldCheck,
-  CheckCircle2,
   ArrowRight,
+  Search,
+  CalendarClock,
+  UserCheck,
+  Wallet,
+  ShieldCheck,
   Lock,
-  DollarSign,
-  Award,
+  IndianRupee,
+  RotateCcw,
 } from "lucide-react";
 
-interface StepItem {
-  step: string;
-  title: string;
-  description: string;
-  icon: React.ComponentType<{ size?: number; className?: string; strokeWidth?: number }>;
-  color: string;
-  perks: string[];
-}
-
-const customerSteps: StepItem[] = [
+const steps = [
   {
     step: "01",
-    title: "Choose a Service",
-    description: "Browse the services you need and select the right option.",
     icon: Search,
-    color: "bg-blue-50 text-blue-700 border-blue-100",
-    perks: ["Zero hidden charges", "Verified rating scores"],
+    title: "Choose a service",
+    body: "Pick the service you need from the list.",
+    note: "Verified ratings · No hidden charges",
   },
   {
     step: "02",
-    title: "Pick a Time Slot",
-    description: "Choose a convenient date and time for your service.",
-    icon: Calendar,
-    color: "bg-indigo-50 text-indigo-700 border-indigo-100",
-    perks: ["Flexible scheduling", "Instant confirmation"],
+    icon: CalendarClock,
+    title: "Pick a time slot",
+    body: "Choose a date and time that suits you.",
+    note: "Instant confirmation",
   },
   {
     step: "03",
-    title: "Verified Professional Arrives",
-    description: "Your verified BharatClap professional arrives at the scheduled time.",
-    icon: ShieldCheck,
-    color: "bg-purple-50 text-purple-700 border-purple-100",
-    perks: ["Aadhaar verified", "4-digit Start OTP safe"],
+    icon: UserCheck,
+    title: "A pro arrives",
+    body: "Your verified professional shows up on time and the job starts on your 6-digit OTP.",
+    note: "Aadhaar verified · OTP held by you",
   },
   {
     step: "04",
-    title: "Complete the Service & Pay",
-    description: "Review the completed work and make your payment securely.",
-    icon: CheckCircle2,
-    color: "bg-emerald-50 text-emerald-700 border-emerald-100",
-    perks: ["30-day rework warranty", "UPI / Card / Cash"],
+    icon: Wallet,
+    title: "Approve and pay",
+    body: "Check the finished work, then pay securely.",
+    note: "30-day warranty · UPI, card or cash",
   },
 ];
 
+const included = [
+  { icon: ShieldCheck, title: "Verified pros", detail: "Aadhaar and police screened" },
+  { icon: Lock, title: "6-digit OTP", detail: "The job starts only when you confirm" },
+  { icon: IndianRupee, title: "Fixed rates", detail: "No hidden charges or haggling" },
+  { icon: RotateCcw, title: "30-day warranty", detail: "A free revisit if it is not right" },
+];
+
+/**
+ * The booking flow. The four steps sit beside the photograph as a ruled list,
+ * so the column that carries the heading also carries the substance instead of
+ * floating a few lines of copy against a tall image. The photo takes the height
+ * the text column asks for rather than dictating its own aspect ratio.
+ */
 const HowItWorks: React.FC = () => {
   return (
-    <section id="how-it-works" className="scroll-mt-24 bg-white py-16 sm:py-24 border-y border-slate-100 relative overflow-hidden">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        
-        {/* Section Header */}
-        <div className="text-center max-w-2xl mx-auto mb-10 sm:mb-14">
-          <span className="text-[11px] font-black uppercase tracking-wider text-[#1D2B83] bg-blue-50 px-3.5 py-1.5 rounded-full border border-blue-100">
-            Simple 4-Step Process
-          </span>
-          <h2 className="text-2xl sm:text-4xl font-black text-slate-900 tracking-tight mt-3">
-            How BharatClap Works
-          </h2>
-          <p className="text-sm sm:text-base text-slate-500 mt-2 font-normal">
-            Book a trusted professional in just a few simple steps.
-          </p>
-        </div>
+    <section
+      id="how-it-works"
+      className="scroll-mt-24 border-y border-[var(--home-line)] bg-[var(--home-raised)] py-14 sm:py-20"
+    >
+      <div className="mx-auto max-w-7xl px-5 sm:px-8">
+        {/* Heading + steps on the left, photo stretched to the same height */}
+        <div className="grid items-center gap-10 lg:grid-cols-2 lg:items-stretch lg:gap-14">
+          <motion.div
+            initial={{ opacity: 0, y: 12 }}
+            whileInView={{ opacity: 1, y: 0 }}
+            viewport={{ once: true }}
+            transition={{ duration: 0.4 }}
+            className="max-w-[44rem]"
+          >
+            <p className="home-kicker">How it works</p>
+            <h2 className="home-display home-title mt-3">
+              Four steps from search to a finished job
+            </h2>
+            <p className="mt-4 max-w-[46ch] text-[15px] leading-relaxed text-[var(--home-ink-2)]">
+              You pay once the work is done. Nothing is taken when you book.
+            </p>
+            <Link
+              href="/services"
+              className="home-button mt-8 inline-flex h-11 items-center gap-2 rounded-lg px-5 text-[14px] font-medium"
+            >
+              Book a service
+              <ArrowRight size={16} strokeWidth={1.5} />
+            </Link>
 
-        {/* 4 Steps Progression Grid */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6 relative">
-          {customerSteps.map((item, index) => {
-            const Icon = item.icon;
-            return (
-              <div
-                key={item.step}
-                className="relative bg-slate-50/70 hover:bg-slate-50 rounded-2xl p-6 sm:p-7 border border-slate-200/80 hover:border-blue-200 transition-all duration-300 flex flex-col justify-between group shadow-sm hover:shadow-md"
-              >
-                <div>
-                  {/* Step Number & Icon */}
-                  <div className="flex items-center justify-between mb-4">
-                    <span className="text-2xl font-black text-slate-300 font-mono group-hover:text-blue-600 transition-colors">
-                      {item.step}
-                    </span>
-                    <div className={`w-11 h-11 rounded-xl flex items-center justify-center border ${item.color} shadow-sm transition-transform duration-300 group-hover:scale-110`}>
-                      <Icon size={20} strokeWidth={2.2} />
+            <ol className="mt-9">
+              {steps.map((item) => {
+                const Icon = item.icon;
+                return (
+                  <li key={item.step} className="border-t border-[var(--home-line)] py-4">
+                    <div className="flex items-center gap-3">
+                      <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[var(--home-plinth)] text-[var(--home-accent)]">
+                        <Icon size={16} strokeWidth={1.5} aria-hidden />
+                      </span>
+                      <span className="home-tnum text-[11px] leading-none text-[var(--home-ink-3)]">
+                        {item.step}
+                      </span>
+                      <h3 className="text-[14.5px] font-medium text-[var(--home-ink)]">
+                        {item.title}
+                      </h3>
                     </div>
-                  </div>
+                    <p className="mt-2 pl-11 text-[13.5px] leading-relaxed text-[var(--home-ink-2)]">
+                      {item.body}
+                    </p>
+                    <p className="mt-1 pl-11 text-[12.5px] text-[var(--home-ink-3)]">{item.note}</p>
+                  </li>
+                );
+              })}
+            </ol>
+          </motion.div>
 
-                  {/* Step Title & Description */}
-                  <h3 className="text-base font-extrabold text-slate-900 tracking-tight mb-2">
-                    {item.title}
-                  </h3>
-                  <p className="text-xs sm:text-sm text-slate-500 leading-relaxed font-normal mb-4">
-                    {item.description}
-                  </p>
-
-                  {/* Mini Perks */}
-                  <div className="space-y-1.5 pt-3 border-t border-slate-200/60">
-                    {item.perks.map((perk, pIdx) => (
-                      <div key={pIdx} className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-600">
-                        <CheckCircle2 size={13} className="text-emerald-600 flex-shrink-0" />
-                        <span>{perk}</span>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-
-                {/* Step Footer Indicator */}
-                <div className="mt-5 pt-3 border-t border-slate-200/50 flex items-center justify-between text-[11px] font-bold text-slate-400">
-                  <span>Step {index + 1} of 4</span>
-                  <span className="w-1.5 h-1.5 rounded-full bg-blue-600 opacity-0 group-hover:opacity-100 transition-opacity" />
-                </div>
-              </div>
-            );
-          })}
+          <motion.div
+            initial={{ opacity: 0, y: 12 }}
+            whileInView={{ opacity: 1, y: 0 }}
+            viewport={{ once: true }}
+            transition={{ duration: 0.4, delay: 0.08 }}
+            className="relative aspect-[4/5] w-full overflow-hidden rounded-2xl border border-[var(--home-line)] sm:aspect-[5/4] lg:aspect-auto lg:min-h-[28rem]"
+          >
+            <Image
+              src="/images/landing/how-it-works.png"
+              alt="A verified BharatClap technician completing an air-conditioner service in a customer's living room"
+              fill
+              sizes="(min-width: 1024px) 50vw, 100vw"
+              className="object-cover object-center"
+            />
+          </motion.div>
         </div>
 
-        {/* Safety & Trust Pillars Banner */}
-        <div className="mt-12 p-5 sm:p-6 rounded-2xl bg-gradient-to-r from-blue-50/70 via-indigo-50/40 to-slate-50 border border-blue-100/80">
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-4 sm:gap-6 text-center">
-            <div className="flex flex-col items-center">
-              <div className="w-9 h-9 rounded-xl bg-white text-blue-600 shadow-sm border border-blue-100 flex items-center justify-center mb-2">
-                <ShieldCheck size={18} />
-              </div>
-              <h4 className="text-xs sm:text-sm font-extrabold text-slate-900">Verified Pros</h4>
-              <p className="text-[11px] text-slate-500 mt-0.5">Aadhaar & Police screened</p>
-            </div>
-
-            <div className="flex flex-col items-center">
-              <div className="w-9 h-9 rounded-xl bg-white text-indigo-600 shadow-sm border border-indigo-100 flex items-center justify-center mb-2">
-                <Lock size={18} />
-              </div>
-              <h4 className="text-xs sm:text-sm font-extrabold text-slate-900">4-Digit OTP</h4>
-              <p className="text-[11px] text-slate-500 mt-0.5">Start job only when you confirm</p>
-            </div>
-
-            <div className="flex flex-col items-center">
-              <div className="w-9 h-9 rounded-xl bg-white text-violet-600 shadow-sm border border-violet-100 flex items-center justify-center mb-2">
-                <DollarSign size={18} />
-              </div>
-              <h4 className="text-xs sm:text-sm font-extrabold text-slate-900">Fixed Upfront Rates</h4>
-              <p className="text-[11px] text-slate-500 mt-0.5">No hidden charges or haggling</p>
-            </div>
-
-            <div className="flex flex-col items-center">
-              <div className="w-9 h-9 rounded-xl bg-white text-emerald-600 shadow-sm border border-emerald-100 flex items-center justify-center mb-2">
-                <Award size={18} />
-              </div>
-              <h4 className="text-xs sm:text-sm font-extrabold text-slate-900">30-Day Warranty</h4>
-              <p className="text-[11px] text-slate-500 mt-0.5">Free revisit if not satisfied</p>
-            </div>
+        {/* Perks, as a quiet icon row */}
+        <div className="mt-10 border-t border-[var(--home-line)] pt-7">
+          <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-4">
+            {included.map((item) => {
+              const Icon = item.icon;
+              return (
+                <div key={item.title} className="flex items-start gap-3">
+                  <Icon
+                    size={18}
+                    strokeWidth={1.5}
+                    className="mt-0.5 shrink-0 text-[var(--home-accent)]"
+                    aria-hidden
+                  />
+                  <div>
+                    <p className="text-[13px] font-medium text-[var(--home-ink)]">{item.title}</p>
+                    <p className="mt-1 text-[12.5px] leading-relaxed text-[var(--home-ink-3)]">
+                      {item.detail}
+                    </p>
+                  </div>
+                </div>
+              );
+            })}
           </div>
         </div>
-
-        {/* Primary Action Button */}
-        <div className="mt-10 sm:mt-12 flex justify-center">
-          <Link href="/services">
-            <button className="px-8 py-3.5 rounded-xl bg-[#1D2B83] text-white font-extrabold text-xs sm:text-sm hover:bg-blue-900 shadow-lg shadow-blue-900/15 transition-all flex items-center justify-center gap-2 group">
-              <span>Book a Service</span>
-              <ArrowRight size={16} className="group-hover:translate-x-1 transition-transform" />
-            </button>
-          </Link>
-        </div>
-
       </div>
     </section>
   );

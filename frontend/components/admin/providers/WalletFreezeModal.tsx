@@ -2,8 +2,9 @@
 
 import React, { useState } from 'react';
 import { X, Lock, Unlock, ShieldAlert, CheckCircle2 } from 'lucide-react';
-import axios from 'axios';
-import { API_URL } from '@/config/api';
+
+import { API_URL, apiClient } from '@/config/api';
+import { authHeaders } from "@/utils/sessionToken";
 
 interface WalletFreezeModalProps {
   isOpen: boolean;
@@ -37,16 +38,16 @@ const WalletFreezeModal: React.FC<WalletFreezeModalProps> = ({
     setMessage({ type: '', text: '' });
 
     try {
-      const token = localStorage.getItem('token');
+
       const endpoint = isFrozen ? '/providers/admin/unfreeze-wallet' : '/providers/admin/freeze-wallet';
-      const res = await axios.post(
+      const res = await apiClient.post(
         `${API_URL}${endpoint}`,
         {
           providerId: provider._id,
           reason,
           remarks
         },
-        { headers: { Authorization: `Bearer ${token}` } }
+        { headers: { ...authHeaders() } }
       );
 
       setMessage({ type: 'success', text: res.data.message || `Wallet ${isFrozen ? 'unfrozen' : 'frozen'} successfully!` });
@@ -76,7 +77,7 @@ const WalletFreezeModal: React.FC<WalletFreezeModalProps> = ({
               <p className="text-xs text-gray-300 font-medium">Expert: {provider.user_id?.name || 'Service Expert'} (Super Admin Only)</p>
             </div>
           </div>
-          <button onClick={onClose} className="p-2 text-gray-400 hover:text-white rounded-full hover:bg-white/10 transition-all">
+          <button type="button" onClick={onClose} className="p-2 text-gray-400 hover:text-white rounded-full hover:bg-white/10 transition-all">
             <X size={18} />
           </button>
         </div>

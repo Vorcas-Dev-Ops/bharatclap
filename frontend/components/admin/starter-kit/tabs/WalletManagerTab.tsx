@@ -149,7 +149,7 @@ export default function WalletManagerTab() {
       <div className="bg-white p-4 rounded-2xl border border-slate-100 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div className="relative flex-1 max-w-md">
           <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" size={18} />
-          <input
+          <input aria-label="Search provider name or phone"
             type="text"
             placeholder="Search provider name or phone..."
             value={search}
@@ -160,7 +160,7 @@ export default function WalletManagerTab() {
 
         <div className="flex gap-2">
           {['all', 'active', 'low', 'blocked'].map((filter) => (
-            <button
+            <button type="button"
               key={filter}
               onClick={() => setStatusFilter(filter)}
               className={`px-4 py-2 rounded-xl text-xs font-bold uppercase tracking-wider transition-all ${
@@ -233,7 +233,7 @@ export default function WalletManagerTab() {
                       </td>
                       <td className="px-6 py-4 text-right">
                         {w.status !== 'Active' ? (
-                          <button
+                          <button type="button"
                             onClick={() => handleNotify(email || phone)}
                             className="px-3.5 py-1.5 bg-blue-50 text-blue-600 border border-blue-100 text-xs font-black uppercase tracking-wider rounded-lg hover:bg-blue-100 transition-colors"
                           >

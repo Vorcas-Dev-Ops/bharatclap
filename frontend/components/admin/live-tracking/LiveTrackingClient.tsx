@@ -21,10 +21,13 @@ import { Spin, Input, Radio, Card, Statistic, Badge } from 'antd';
 interface LiveProvider {
   _id: string;
   provider_id: string;
-  coordinates: [number, number]; // [lng, lat]
-  heading?: number;
-  speed?: number;
-  accuracy?: number;
+  /** The REAL position, or null when the partner has no GPS fix. */
+  coordinates: [number, number] | null; // [lng, lat]
+  /** False when the partner has no GPS fix (no marker is drawn). */
+  hasLocation?: boolean;
+  heading?: number | null;
+  speed?: number | null;
+  accuracy?: number | null;
   isOnline: boolean;
   currentStatus: 'idle' | 'on_job' | 'offline';
   lastUpdatedAt: string;
@@ -103,6 +106,7 @@ export default function LiveTrackingClient() {
           updated[index] = {
             ...updated[index],
             coordinates: data.coordinates,
+            hasLocation: true,
             heading: data.heading,
             speed: data.speed,
             accuracy: data.accuracy,
@@ -118,6 +122,7 @@ export default function LiveTrackingClient() {
               _id: data.provider_id,
               provider_id: data.provider_id,
               coordinates: data.coordinates,
+              hasLocation: true,
               heading: data.heading,
               speed: data.speed,
               accuracy: data.accuracy,
@@ -161,7 +166,8 @@ export default function LiveTrackingClient() {
 
   const handleProviderSelect = (provider: LiveProvider) => {
     setSelectedProvider(provider);
-    if (mapRef.current) {
+    // A partner without a GPS fix has no position to pan to.
+    if (mapRef.current && provider.coordinates) {
       mapRef.current.panTo({
         lat: provider.coordinates[1],
         lng: provider.coordinates[0],
@@ -296,7 +302,7 @@ export default function LiveTrackingClient() {
               ) : (
                 <div className="space-y-2 max-h-[350px] overflow-y-auto pr-1">
                   {filteredProviders.map(p => (
-                    <button
+                    <button type="button"
                       key={p.provider_id}
                       onClick={() => handleProviderSelect(p)}
                       className={`w-full p-4 rounded-2xl border text-left transition-all flex items-center justify-between ${
@@ -338,6 +344,9 @@ export default function LiveTrackingClient() {
               options={mapOptions}
             >
               {filteredProviders.map(p => {
+                // A partner with no GPS fix has no position — no marker is
+                // drawn for them. A position is NEVER invented.
+                if (!p.coordinates) return null;
                 const markerPosition = { lat: p.coordinates[1], lng: p.coordinates[0] };
                 
                 // Color markers based on status
@@ -357,7 +366,7 @@ export default function LiveTrackingClient() {
                 );
               })}
 
-              {selectedProvider && (
+              {selectedProvider && selectedProvider.coordinates && (
                 <InfoWindow
                   position={{ 
                     lat: selectedProvider.coordinates[1], 
@@ -382,14 +391,14 @@ export default function LiveTrackingClient() {
                         </span>
                       </div>
 
-                      {selectedProvider.speed !== undefined && (
+                      {selectedProvider.speed != null && (
                         <div className="flex justify-between items-center">
                           <span className="text-slate-400">⚡ Speed:</span>
                           <span>{Math.round(selectedProvider.speed * 3.6)} km/h</span>
                         </div>
                       )}
 
-                      {selectedProvider.accuracy !== undefined && (
+                      {selectedProvider.accuracy != null && (
                         <div className="flex justify-between items-center">
                           <span className="text-slate-400">🎯 GPS Accuracy:</span>
                           <span>±{Math.round(selectedProvider.accuracy)}m</span>

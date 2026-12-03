@@ -10,8 +10,10 @@ import Button from '../common/Button';
 import AccessoryModal from './AccessoryModal';
 import ConfirmationModal from '../common/ConfirmationModal';
 import { motion, AnimatePresence } from 'framer-motion';
-import axios from 'axios';
-import { API_URL } from '@/config/api';
+
+import { API_URL, apiClient } from '@/config/api';
+import { entityId, categoryName, accessoryName } from '@/utils/entity';
+import { authHeaders, hasStoredSession } from "@/utils/sessionToken";
 
 const AccessoriesContent: React.FC = () => {
   const [accessories, setAccessories] = useState<any[]>([]);
@@ -50,12 +52,12 @@ const AccessoriesContent: React.FC = () => {
   const loadInitialData = async () => {
     try {
       setLoading(true);
-      const token = localStorage.getItem('token');
-      const config = token ? { headers: { Authorization: `Bearer ${token}` } } : {};
+
+      const config = hasStoredSession() ? { headers: { ...authHeaders() } } : {};
 
       const [catRes, accRes] = await Promise.all([
-        axios.get(`${API_URL}/categories`),
-        axios.get(`${API_URL}/accessories?includeAll=true`, config)
+        apiClient.get(`${API_URL}/categories`),
+        apiClient.get(`${API_URL}/accessories?includeAll=true`, config)
       ]);
 
       const catData = Array.isArray(catRes.data) ? catRes.data : (catRes.data?.data || []);
@@ -72,9 +74,8 @@ const AccessoriesContent: React.FC = () => {
 
   const fetchAccessories = async () => {
     try {
-      const token = localStorage.getItem('token');
-      const config = token ? { headers: { Authorization: `Bearer ${token}` } } : {};
-      const response = await axios.get(`${API_URL}/accessories?includeAll=true`, config);
+      const config = hasStoredSession() ? { headers: { ...authHeaders() } } : {};
+      const response = await apiClient.get(`${API_URL}/accessories?includeAll=true`, config);
       const data = Array.isArray(response.data) ? response.data : (response.data?.data || []);
       setAccessories(data);
     } catch (error) {
@@ -92,8 +93,8 @@ const AccessoriesContent: React.FC = () => {
     // Live search: name, category name, description
     if (searchTerm.trim()) {
       const q = searchTerm.toLowerCase();
-      const inTitle    = (acc.title || '').toLowerCase().includes(q);
-      const inCat      = (acc.category?.category_name || '').toLowerCase().includes(q);
+      const inTitle    = accessoryName(acc).toLowerCase().includes(q);
+      const inCat      = categoryName(acc.category).toLowerCase().includes(q);
       const inDesc     = (acc.description || '').toLowerCase().includes(q);
       if (!inTitle && !inCat && !inDesc) return false;
     }
@@ -103,7 +104,7 @@ const AccessoriesContent: React.FC = () => {
   // how many accessories in each category (for badge counts)
   const countByCategory = (catId: string) =>
     accessories.filter(acc => {
-      const id = acc.category?._id || acc.category;
+      const id = entityId(acc.category);
       return id === catId;
     }).length;
 
@@ -127,9 +128,9 @@ const AccessoriesContent: React.FC = () => {
     pendingSaves.current += 1;
     try {
       if (selectedAccessory) {
-        await axios.put(`${API_URL}/accessories/${selectedAccessory._id}`, accessoryData);
+        await apiClient.put(`${API_URL}/accessories/${entityId(selectedAccessory)}`, accessoryData);
       } else {
-        await axios.post(`${API_URL}/accessories`, accessoryData);
+        await apiClient.post(`${API_URL}/accessories`, accessoryData);
       }
     } catch (error) {
       console.error('Error saving accessory:', error);
@@ -144,7 +145,7 @@ const AccessoriesContent: React.FC = () => {
     if (!accessoryChangingStatus) return;
     try {
       const newStatus = accessoryChangingStatus.status === 'active' ? 'inactive' : 'active';
-      await axios.put(`${API_URL}/accessories/${accessoryChangingStatus._id}`, {
+      await apiClient.put(`${API_URL}/accessories/${entityId(accessoryChangingStatus)}`, {
         ...accessoryChangingStatus,
         status: newStatus,
       });
@@ -159,7 +160,7 @@ const AccessoriesContent: React.FC = () => {
   const handleDelete = async () => {
     if (!accessoryToDelete) return;
     try {
-      await axios.delete(`${API_URL}/accessories/${accessoryToDelete._id}`);
+      await apiClient.delete(`${API_URL}/accessories/${entityId(accessoryToDelete)}`);
       fetchAccessories();
     } catch (error) {
       console.error('Error deleting accessory:', error);
@@ -193,7 +194,7 @@ const AccessoriesContent: React.FC = () => {
               className="absolute left-4 top-1/2 -translate-y-1/2 text-gray-400 group-focus-within:text-blue-600 transition-colors"
               size={16}
             />
-            <input
+            <input aria-label="Search by name, category, description"
               type="text"
               placeholder="Search by name, category, description…"
               value={searchTerm}
@@ -201,7 +202,7 @@ const AccessoriesContent: React.FC = () => {
               className="w-full pl-11 pr-10 py-3 bg-white/70 border border-gray-100 rounded-2xl text-[11px] font-bold text-gray-700 focus:outline-none focus:ring-4 focus:ring-blue-500/10 focus:border-blue-200 transition-all shadow-sm placeholder:font-normal"
             />
             {searchTerm && (
-              <button
+              <button type="button"
                 onClick={() => setSearchTerm('')}
                 className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-300 hover:text-gray-500 transition-colors"
               >
@@ -213,7 +214,7 @@ const AccessoriesContent: React.FC = () => {
           <div className="flex items-center gap-2">
             {/* Filter button */}
             <div className="relative" ref={filterRef}>
-              <button
+              <button type="button"
                 onClick={() => setFilterPanelOpen(prev => !prev)}
                 className={`flex items-center gap-2 px-4 py-3 rounded-2xl border text-[11px] font-black tracking-wider transition-all shadow-sm ${
                   hasActiveFilter
@@ -245,7 +246,7 @@ const AccessoriesContent: React.FC = () => {
                         <Tag size={11} className="text-blue-500" /> Category
                       </span>
                       {hasActiveFilter && (
-                        <button
+                        <button type="button"
                           onClick={() => { setActiveCategoryId('all'); setFilterPanelOpen(false); }}
                           className="text-[10px] font-black text-red-400 hover:text-red-600 transition-colors"
                         >
@@ -265,11 +266,11 @@ const AccessoriesContent: React.FC = () => {
                       {/* Per category */}
                       {categories.map(cat => (
                         <CategoryFilterItem
-                          key={cat._id}
-                          label={cat.category_name}
-                          count={countByCategory(cat._id)}
-                          active={activeCategoryId === cat._id}
-                          onClick={() => { setActiveCategoryId(cat._id); setFilterPanelOpen(false); }}
+                          key={entityId(cat)}
+                          label={categoryName(cat)}
+                          count={countByCategory(entityId(cat))}
+                          active={activeCategoryId === entityId(cat)}
+                          onClick={() => { setActiveCategoryId(entityId(cat)); setFilterPanelOpen(false); }}
                         />
                       ))}
                     </div>
@@ -328,14 +329,14 @@ const AccessoriesContent: React.FC = () => {
                         initial={{ opacity: 0 }}
                         animate={{ opacity: 1 }}
                         exit={{ opacity: 0 }}
-                        key={acc._id || `acc-${i}`}
+                        key={entityId(acc) || `acc-${i}`}
                         className="hover:bg-blue-50/20 transition-all group/row border-b border-gray-50 last:border-0 text-[11px]"
                       >
                         <td className="px-6 py-4">
                           <div className="flex items-center gap-3">
                             <div className="w-10 h-10 rounded-xl bg-gray-100 flex items-center justify-center text-gray-500 shadow-sm overflow-hidden flex-shrink-0">
                               {acc.image ? (
-                                <img src={acc.image} alt={acc.title} className="w-full h-full object-cover" />
+                                <img src={acc.image} alt={accessoryName(acc)} className="w-full h-full object-cover" />
                               ) : (
                                 <Wrench size={16} />
                               )}
@@ -343,7 +344,7 @@ const AccessoriesContent: React.FC = () => {
                             <div>
                               <p className="font-black text-gray-900 capitalize tracking-tight text-[11px]">
                                 {/* Highlight search match */}
-                                <HighlightText text={acc.title} query={searchTerm} />
+                                <HighlightText text={accessoryName(acc)} query={searchTerm} />
                               </p>
                               <p className="text-[10px] text-gray-500 line-clamp-1 max-w-[150px]">{acc.description}</p>
                             </div>
@@ -352,7 +353,7 @@ const AccessoriesContent: React.FC = () => {
                         <td className="px-6 py-4">
                           <span className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-blue-50 border border-blue-100 rounded-lg font-bold text-blue-600 text-[10px] uppercase tracking-tight">
                             <Tag size={9} />
-                            <HighlightText text={acc.category?.category_name || '—'} query={searchTerm} />
+                            <HighlightText text={categoryName(acc.category) || '—'} query={searchTerm} />
                           </span>
                         </td>
                         <td className="px-6 py-4">
@@ -360,7 +361,7 @@ const AccessoriesContent: React.FC = () => {
                         </td>
                         <td className="px-6 py-4">
                           <div className="flex items-center">
-                            <button
+                            <button type="button"
                               onClick={() => setAccessoryChangingStatus(acc)}
                               className={`relative w-12 h-6 flex items-center p-0.5 rounded-full transition-all duration-300 shadow-inner ${
                                 acc.status === 'inactive' ? 'bg-red-500' : 'bg-green-500'
@@ -381,13 +382,13 @@ const AccessoriesContent: React.FC = () => {
                         </td>
                         <td className="px-6 py-4">
                           <div className="flex justify-center gap-1.5">
-                            <button
+                            <button type="button"
                               onClick={() => handleOpenEdit(acc)}
                               className="p-1 px-3 text-blue-600 hover:bg-blue-50 rounded-lg transition-all border border-transparent hover:border-blue-100 active:scale-95"
                             >
                               <Pencil size={12} />
                             </button>
-                            <button
+                            <button type="button"
                               onClick={() => setAccessoryToDelete(acc)}
                               className="p-1 px-3 text-red-600 hover:bg-red-50 rounded-lg transition-all border border-transparent hover:border-red-100 active:scale-95"
                             >
@@ -406,7 +407,7 @@ const AccessoriesContent: React.FC = () => {
                             No accessories found
                           </p>
                           {(searchTerm || hasActiveFilter) && (
-                            <button
+                            <button type="button"
                               onClick={() => { setSearchTerm(''); setActiveCategoryId('all'); }}
                               className="text-[10px] font-black text-blue-500 hover:text-blue-700 underline underline-offset-2 transition-colors"
                             >
@@ -424,7 +425,7 @@ const AccessoriesContent: React.FC = () => {
             {/* ── Pagination ── */}
             <div className="p-5 border-t border-white/20 flex flex-col items-center gap-6 bg-white/10">
               <div className="flex items-center gap-2">
-                <button
+                <button type="button"
                   onClick={handlePrev}
                   disabled={currentPage === 1}
                   className="p-2 rounded-lg bg-white border border-gray-100 text-gray-400 hover:text-blue-600 hover:bg-blue-50 disabled:opacity-30 disabled:cursor-not-allowed transition-all shadow-sm"
@@ -433,7 +434,7 @@ const AccessoriesContent: React.FC = () => {
                 </button>
                 <div className="flex items-center gap-1.5">
                   {Array.from({ length: totalPages }, (_, i) => i + 1).map(page => (
-                    <button
+                    <button type="button"
                       key={page}
                       onClick={() => setCurrentPage(page)}
                       className={`min-w-[32px] h-8 px-2 rounded-lg text-[10px] font-black uppercase tracking-widest transition-all duration-300 shadow-sm border ${
@@ -446,7 +447,7 @@ const AccessoriesContent: React.FC = () => {
                     </button>
                   ))}
                 </div>
-                <button
+                <button type="button"
                   onClick={handleNext}
                   disabled={currentPage === totalPages || totalPages === 0}
                   className="p-2 rounded-lg bg-white border border-gray-100 text-gray-400 hover:text-blue-600 hover:bg-blue-50 disabled:opacity-30 disabled:cursor-not-allowed transition-all shadow-sm"
@@ -516,7 +517,7 @@ const CategoryChip: React.FC<{
 const CategoryFilterItem: React.FC<{
   label: string; count: number; active: boolean; onClick: () => void;
 }> = ({ label, count, active, onClick }) => (
-  <button
+  <button type="button"
     onClick={onClick}
     className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-[11px] font-bold transition-all ${
       active

@@ -25,14 +25,13 @@ import {
   Activity,
   CreditCard,
   Gift,
-  FileText,
-  Bell
+  ShieldCheck
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import Cookies from 'js-cookie';
 import { useSettings } from '@/context/SettingsContext';
-import axios from 'axios';
-import { API_URL } from '@/config/api';
+
+import { API_URL, apiClient } from '@/config/api';
 
 type SubMenuItem = {
   name: string;
@@ -49,14 +48,22 @@ type SidebarItem = {
 const sidebarLinks: SidebarItem[] = [
   { name: 'Dashboard', href: '/admin/dashboard', icon: LayoutDashboard },
   {
-    name: 'Operations',
+    name: 'Orders',
     icon: CalendarCheck,
     subItems: [
       { name: 'Bookings', href: '/admin/bookings' },
-      { name: 'Providers', href: '/admin/providers' },
-      { name: 'Users', href: '/admin/users' },
+      { name: 'Recurring & Amendments', href: '/admin/recurring' },
+      { name: 'Slot Holds', href: '/admin/slot-holds' },
       { name: 'Live Tracking', href: '/admin/live-tracking' },
       { name: 'Live Support & Chat', href: '/admin/chat' },
+    ]
+  },
+  {
+    name: 'People',
+    icon: Users,
+    subItems: [
+      { name: 'Providers', href: '/admin/providers' },
+      { name: 'Users', href: '/admin/users' },
     ]
   },
   {
@@ -74,66 +81,59 @@ const sidebarLinks: SidebarItem[] = [
     icon: CreditCard,
     subItems: [
       { name: 'Finance Dashboard', href: '/admin/finance' },
+      { name: 'Payments', href: '/admin/payments' },
+      { name: 'Booking Payments', href: '/admin/booking-payments' },
+      { name: 'Refunds', href: '/admin/refunds' },
+      { name: 'Payouts', href: '/admin/payouts' },
       { name: 'Settlements', href: '/admin/settlements' },
       { name: 'COD Collections', href: '/admin/cod-collections' },
-      { name: 'Payments', href: '/admin/payments' },
-      { name: 'Payouts', href: '/admin/payouts' },
       { name: 'Fee & Commission Engine', href: '/admin/fee-rules' },
-      { name: 'Refunds', href: '/admin/refunds' },
     ]
   },
   {
-    name: 'Wallet & Packages',
+    name: 'Plans & Wallet',
     icon: Gift,
     subItems: [
-      { name: 'Lead Packages', href: '/admin/packages' },
       { name: 'Wallet & Subscription Center', href: '/admin/wallet-center' },
+      { name: 'Lead Packages', href: '/admin/packages' },
       { name: 'Provider Subscriptions', href: '/admin/providers/subscriptions' },
       { name: 'Subscription Policies', href: '/admin/settings/policies' },
       { name: 'Provider Starter Kit', href: '/admin/starter-kit' },
     ]
   },
   {
-    name: 'Marketing',
+    name: 'Growth',
     icon: Ticket,
     subItems: [
       { name: 'Offers & Coupons', href: '/admin/offers' },
       { name: 'Banners', href: '/admin/banners' },
-      { name: 'Provider Referrals Audit', href: '/admin/referrals' },
+      { name: 'Notifications', href: '/admin/notifications' },
       { name: 'Referral Campaigns', href: '/admin/referrals/campaigns' },
+      { name: 'Provider Referrals Audit', href: '/admin/referrals' },
     ]
   },
   {
-    name: 'Notifications',
-    icon: Bell,
-    subItems: [
-      { name: 'Send Notification', href: '/admin/notifications' },
-      { name: 'Scheduled', href: '/admin/notifications?tab=scheduled' },
-      { name: 'Sent History', href: '/admin/notifications?tab=sent' },
-      { name: 'Drafts', href: '/admin/notifications?tab=drafts' },
-      { name: 'Templates', href: '/admin/notifications?tab=templates' },
-    ]
-  },
-  {
-    name: 'Analytics',
+    name: 'Insights',
     icon: BarChart2,
     subItems: [
       { name: 'Reports', href: '/admin/reports' },
       { name: 'Revenue Analytics', href: '/admin/analytics/revenue' },
       { name: 'Provider Analytics', href: '/admin/analytics/provider' },
-      { name: 'Provider Performance', href: '/admin/analytics/provider-performance' },
-      { name: 'Provider Response Analytics', href: '/admin/provider-response-analytics' },
       { name: 'Dispatch & Load Balancing', href: '/admin/settings/dispatch' },
       { name: 'Category Capacity Rules', href: '/admin/settings/categories' },
     ]
   },
   {
-    name: 'Logs',
-    icon: FileText,
+    name: 'System',
+    icon: ShieldCheck,
     subItems: [
+      // Only super_admin carries `admins: 'edit'`, so this entry disappears for
+      // finance, operations and support accounts.
+      { name: 'Administrators', href: '/admin/admins' },
+      { name: 'OTP Audit Log', href: '/admin/otp-log' },
       { name: 'System Logs', href: '/admin/logs/system' },
-      { name: 'Provider Error Logs', href: '/admin/logs/provider-errors' },
       { name: 'User Error Logs', href: '/admin/logs/user-errors' },
+      { name: 'Provider Error Logs', href: '/admin/logs/provider-errors' },
     ]
   }
 ];
@@ -142,6 +142,7 @@ const PERMISSIONS = {
   super_admin: {
     dashboard: 'edit',
     users: 'edit',
+    admins: 'edit',
     providers: 'edit',
     bookings: 'edit',
     services: 'edit',
@@ -162,6 +163,7 @@ const PERMISSIONS = {
   operations_admin: {
     dashboard: 'edit',
     users: 'none',
+    admins: 'none',
     providers: 'edit',
     bookings: 'edit',
     services: 'edit',
@@ -182,6 +184,7 @@ const PERMISSIONS = {
   finance_admin: {
     dashboard: 'view',
     users: 'none',
+    admins: 'none',
     providers: 'none',
     bookings: 'view',
     services: 'none',
@@ -202,6 +205,7 @@ const PERMISSIONS = {
   support_admin: {
     dashboard: 'view',
     users: 'view',
+    admins: 'none',
     providers: 'view',
     bookings: 'view',
     services: 'view',
@@ -225,9 +229,15 @@ const getPermissionKey = (name: string): string => {
   switch (name) {
     case 'Dashboard': return 'dashboard';
     case 'Users': return 'users';
+    case 'Administrators': return 'admins';
+    // OTP audit log is gated by the same users:view RBAC as the backend route,
+    // so its visibility tracks the 'users' permission key exactly.
+    case 'OTP Audit Log': return 'users';
     case 'Providers': return 'providers';
     case 'Live Tracking': return 'providers';
     case 'Bookings': return 'bookings';
+    case 'Recurring & Amendments': return 'bookings';
+    case 'Slot Holds': return 'bookings';
     case 'Services': return 'services';
     case 'Locations': return 'locations';
     case 'Accessories': return 'accessories';
@@ -242,10 +252,12 @@ const getPermissionKey = (name: string): string => {
     case 'Banners': return 'banners';
     case 'Memberships': return 'memberships';
     case 'Wallet Center': return 'payments';
+    case 'Finance Dashboard': return 'payments';
     case 'Payments': return 'payments';
     case 'Refunds': return 'refunds';
     case 'Refund Policy': return 'refunds';
     case 'Payouts': return 'payouts';
+    case 'Settlements': return 'payouts';
     case 'Commissions': return 'commissions';
     case 'Commission Rules': return 'commissions';
     case 'Fee & Commission Engine': return 'commissions';
@@ -254,10 +266,11 @@ const getPermissionKey = (name: string): string => {
     case 'Reports': return 'reports';
     case 'Revenue Analytics': return 'reports';
     case 'Provider Analytics': return 'reports';
-    case 'Provider Performance': return 'reports';
-    case 'Provider Response Analytics': return 'reports';
     case 'Provider Referrals Audit': return 'providers';
     case 'Referral Campaigns': return 'providers';
+    case 'System Logs': return 'settings';
+    case 'User Error Logs': return 'settings';
+    case 'Provider Error Logs': return 'settings';
     case 'Notifications': return 'notifications';
     case 'Send Notification': return 'notifications';
     case 'Scheduled': return 'notifications';
@@ -366,7 +379,7 @@ const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose }) => {
             <span className="text-base font-bold text-white tracking-tight leading-none">{platformName}</span>
           </div>
         </Link>
-        <button
+        <button type="button"
           className="lg:hidden text-gray-400 hover:text-white transition-colors"
           onClick={onClose}
         >
@@ -413,7 +426,7 @@ const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose }) => {
             return (
               <div key={link.name} className="flex flex-col">
                 {hasSubItems ? (
-                  <button
+                  <button type="button"
                     onClick={() => toggleMenu(link.name)}
                     className={`flex items-center justify-between gap-3 px-3 py-3 rounded-xl transition-all duration-300 group relative overflow-hidden ${
                       isActive && !isOpenMenu
@@ -492,27 +505,13 @@ const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose }) => {
                 >
                   Platform Settings
                 </Link>
-                <Link 
-                  href="/admin/refunds" 
-                  onClick={() => setIsSettingsMenuOpen(false)}
-                  className="px-4 py-2.5 text-xs font-bold text-gray-300 hover:text-white hover:bg-white/5 transition-colors"
-                >
-                  Refunds
-                </Link>
-                <Link 
-                  href="/admin/timeslot" 
-                  onClick={() => setIsSettingsMenuOpen(false)}
-                  className="px-4 py-2.5 text-xs font-bold text-gray-300 hover:text-white hover:bg-white/5 transition-colors"
-                >
-                  Timeslot
-                </Link>
               </div>
             </motion.div>
           )}
         </AnimatePresence>
 
         {hasSettingsAccess ? (
-          <button 
+          <button type="button" 
             onClick={() => setIsSettingsMenuOpen(!isSettingsMenuOpen)}
             className={`w-full flex items-center justify-between gap-3 p-2.5 rounded-xl border transition-all cursor-pointer group mb-3 ${isSettingsMenuOpen ? 'bg-white/10 border-white/20' : 'bg-white/5 border-white/5 hover:border-white/10'}`}
           >
@@ -547,7 +546,7 @@ const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose }) => {
           </div>
         )}
 
-        <button
+        <button type="button"
           onClick={handleSignOut}
           className="w-full flex items-center gap-3 px-3 py-2 text-red-400 hover:text-red-300 hover:bg-red-400/10 rounded-lg transition-all text-[10px] font-bold uppercase tracking-widest"
         >

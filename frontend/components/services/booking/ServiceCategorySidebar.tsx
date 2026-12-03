@@ -49,7 +49,7 @@ export const ServiceCategorySidebar: React.FC<ServiceCategorySidebarProps> = ({
         ) : (
           <div className="flex lg:flex-col gap-2 overflow-x-auto lg:overflow-visible no-scrollbar pb-2 lg:pb-0 px-1 lg:px-0">
             {/* All Services Button */}
-            <button
+            <button type="button"
               onClick={() => onSelectService('all')}
               className={`flex lg:w-full items-center gap-2 lg:gap-3 p-2 lg:p-3 rounded-xl lg:rounded-2xl transition-all border text-left group shrink-0 lg:shrink-1 ${
                 selectedServiceId === 'all'
@@ -84,7 +84,7 @@ export const ServiceCategorySidebar: React.FC<ServiceCategorySidebarProps> = ({
             </button>
             
             {services.map((service) => (
-              <button
+              <button type="button"
                 key={service.id}
                 onClick={() => onSelectService(service.id)}
                 className={`flex lg:w-full items-center gap-2 lg:gap-3 p-2 lg:p-3 rounded-xl lg:rounded-2xl transition-all border text-left group shrink-0 lg:shrink-1 ${

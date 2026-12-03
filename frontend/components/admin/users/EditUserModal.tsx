@@ -125,7 +125,7 @@ const EditUserModal: React.FC<EditUserModalProps> = ({ isOpen, onClose, onUpdate
             >
                <div className="px-8 pt-6 pb-2 flex justify-between items-center bg-white sticky top-0 z-20">
                   <h2 className="text-xl font-black text-gray-900 tracking-tight uppercase tracking-[0.1em]">Refine User Portfolio</h2>
-                  <button onClick={onClose} className="p-2 hover:bg-gray-100 rounded-full transition-colors">
+                  <button type="button" onClick={onClose} className="p-2 hover:bg-gray-100 rounded-full transition-colors">
                      <X size={20} className="text-gray-400" />
                   </button>
                </div>
@@ -206,7 +206,7 @@ const EditUserModal: React.FC<EditUserModalProps> = ({ isOpen, onClose, onUpdate
                               <label className="text-[10px] font-black text-gray-400 tracking-widest ml-1 flex items-center gap-2">
                                  <Shield size={12} className="text-amber-500" /> Reset Password
                               </label>
-                              <input
+                              <input aria-label="•••••••• (Security Strength Check)"
                                  type="password"
                                  placeholder="•••••••• (Security Strength Check)"
                                  value={formData.password}

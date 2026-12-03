@@ -14,6 +14,7 @@ import AddressDropdown from "../../common/AddressDropdown";
 import ProfileModal from "../profile/ProfileModal";
 import { useCart } from "@/context/CartContext";
 import { API_URL, apiClient } from "@/config/api";
+import { hasStoredSession } from "@/utils/sessionToken";
 
 interface CustomerHeaderProps {
   onMenuClick: () => void;
@@ -31,8 +32,7 @@ const CustomerHeader: React.FC<CustomerHeaderProps> = ({ onMenuClick }) => {
   const { itemCount } = useCart();
 
   const syncDefaultAddress = async () => {
-    const token = localStorage.getItem("token");
-    if (!token) return;
+    if (!hasStoredSession()) return;
     try {
       const res = await apiClient.get('/addresses');
       const addresses = res.data;
@@ -93,7 +93,7 @@ const CustomerHeader: React.FC<CustomerHeaderProps> = ({ onMenuClick }) => {
     loadUser();
 
     // On every mount: if token exists, sync the default address immediately
-    if (localStorage.getItem("token")) {
+    if (hasStoredSession()) {
       syncDefaultAddress();
     }
 
@@ -146,7 +146,7 @@ const CustomerHeader: React.FC<CustomerHeaderProps> = ({ onMenuClick }) => {
     <>
       <header className="h-16 bg-white/80 backdrop-blur-md sticky top-0 z-40 flex items-center justify-between px-4 sm:px-8 border-b border-gray-100">
         <div className="flex items-center gap-4 flex-1">
-          <button
+          <button type="button"
             className="p-1.5 text-slate-500 hover:text-[#1D2B83] hover:bg-slate-100 rounded-lg transition-all lg:hidden"
             onClick={onMenuClick}
           >
@@ -154,7 +154,7 @@ const CustomerHeader: React.FC<CustomerHeaderProps> = ({ onMenuClick }) => {
           </button>
 
           {/* Address button — opens dropdown, NOT the modal */}
-          <button
+          <button type="button"
             ref={locationBtnRef}
             onClick={() => setIsAddressDropdownOpen((prev) => !prev)}
             className="hidden md:flex items-center gap-2 group px-3 py-1.5 hover:bg-slate-50 rounded-xl transition-all text-left"
@@ -202,7 +202,7 @@ const CustomerHeader: React.FC<CustomerHeaderProps> = ({ onMenuClick }) => {
                 </div>
               </Link>
 
-              <button
+              <button type="button"
                 onClick={() => setIsProfileModalOpen(true)}
                 className="w-10 h-10 rounded-xl bg-blue-50 border border-blue-100 shadow-sm flex items-center justify-center hover:scale-105 transition-transform cursor-pointer group overflow-hidden"
               >

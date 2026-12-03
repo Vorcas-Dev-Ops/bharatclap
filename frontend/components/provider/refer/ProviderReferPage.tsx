@@ -18,6 +18,7 @@ import {
 import { App } from "antd";
 import { authFetch } from "@/utils/authFetch";
 import { API_URL } from "@/config/api";
+import { providerRegisterUrl } from "@/utils/site";
 
 interface ReferralItem {
   id: string;
@@ -51,8 +52,9 @@ export default function ProviderReferPage() {
       const res = await authFetch(`${API_URL}/providers/referral/dashboard`);
       if (res.ok) {
         const data = await res.json();
-        setReferralCode(data.referralCode || "BCP-AB12CD");
-        setReferralLink(data.referralLink || `https://bharatclap.com/provider/register?ref=${data.referralCode || "BCP-AB12CD"}`);
+        const code = data.referralCode || "";
+        setReferralCode(code);
+        setReferralLink(data.referralLink || (code ? providerRegisterUrl(code) : ""));
         setStats(data.stats || {
           totalRewardsEarned: 0,
           successfulReferralsCount: 0,
@@ -149,7 +151,7 @@ export default function ProviderReferPage() {
                 <span className="font-mono text-base font-black text-amber-400 tracking-wider flex-1">
                   {loading ? "LOADING..." : referralCode}
                 </span>
-                <button
+                <button type="button"
                   onClick={() => handleCopyCode(referralCode, "Referral Code")}
                   className="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-lg transition flex items-center gap-1.5"
                 >
@@ -159,7 +161,7 @@ export default function ProviderReferPage() {
 
               <div className="flex items-center gap-2 bg-slate-900/40 p-2 rounded-lg border border-white/5 mb-3">
                 <span className="text-[10px] text-slate-400 truncate flex-1 font-mono">{referralLink}</span>
-                <button
+                <button type="button"
                   onClick={() => handleCopyCode(referralLink, "Referral Link")}
                   className="p-1 text-slate-300 hover:text-white transition"
                   title="Copy Link"
@@ -168,7 +170,7 @@ export default function ProviderReferPage() {
                 </button>
               </div>
 
-              <button
+              <button type="button"
                 onClick={handleShareWhatsapp}
                 className="w-full py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-xl transition flex items-center justify-center gap-2 shadow-lg shadow-emerald-900/30"
               >

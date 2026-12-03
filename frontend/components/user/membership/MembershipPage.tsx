@@ -14,6 +14,7 @@ import { API_URL, apiClient } from "@/config/api";
 import { Skeleton } from "antd";
 import MembershipPaymentModal from "./MembershipPaymentModal";
 import { useSettings } from "@/context/SettingsContext";
+import { authHeaders, hasStoredSession } from "@/utils/sessionToken";
 
 const benefits = [
   { icon: Wallet, label: "Save More", desc: "Up to 15% flat off on every service booking." },
@@ -54,9 +55,9 @@ const MembershipPage = () => {
 
   const fetchMemberships = async () => {
     try {
-      const token = typeof window !== 'undefined' ? localStorage.getItem('token') : null;
+
       const res = await apiClient.get(`${API_URL}/memberships`, {
-        headers: token ? { Authorization: `Bearer ${token}` } : {}
+        headers: hasStoredSession() ? { ...authHeaders() } : {}
       });
       // Filter only active user memberships
       const activePlans = res.data.filter((p: any) => p.status === 'active' && p.role === 'user');
@@ -212,7 +213,7 @@ const MembershipPage = () => {
                     </div>
 
                     {/* Action Button */}
-                    <button 
+                    <button type="button" 
                       onClick={() => {
                         setTargetPlan(plan);
                         setIsPaymentOpen(true);
@@ -358,7 +359,7 @@ const MembershipPage = () => {
           <div className="space-y-4">
             {getFaqs(platformName).map((faq, i) => (
               <div key={i} className="rounded-2xl border border-slate-100 bg-white overflow-hidden shadow-sm hover:shadow-md transition-shadow">
-                <button
+                <button type="button"
                   onClick={() => setExpandedFaq(expandedFaq === i ? null : i)}
                   className="w-full p-5 text-left flex items-center justify-between group"
                 >

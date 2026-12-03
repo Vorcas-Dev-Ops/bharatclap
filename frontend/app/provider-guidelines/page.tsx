@@ -62,8 +62,8 @@ export default function ProviderGuidelinesPage() {
                 <p className="text-slate-600">Arrive at customer location within the designated 30-minute slot window. Notify customer in app if unexpected traffic causes a delay.</p>
               </div>
               <div className="p-4 bg-slate-50 rounded-2xl border border-slate-100 space-y-1">
-                <h3 className="font-bold text-[#1D2B83] uppercase tracking-wider">Compulsory 4-Digit OTP</h3>
-                <p className="text-slate-600">Always request the 4-digit OTP from customer upon job completion. Never press completed without valid customer OTP input.</p>
+                <h3 className="font-bold text-[#1D2B83] uppercase tracking-wider">Compulsory 6-Digit OTP</h3>
+                <p className="text-slate-600">Always request the 6-digit OTP from customer upon job completion. Never press completed without valid customer OTP input.</p>
               </div>
               <div className="p-4 bg-slate-50 rounded-2xl border border-slate-100 space-y-1">
                 <h3 className="font-bold text-[#1D2B83] uppercase tracking-wider">Service Quality &amp; Cleanliness</h3>
@@ -82,7 +82,7 @@ export default function ProviderGuidelinesPage() {
               3. Safety Protocols &amp; Helpline
             </h2>
             <p className="text-xs text-slate-600">
-              Partners must follow strict safety standards. In case of emergency or safety disputes during a job, call Partner Support helpline immediately at <code>{supportPhone}</code> referencing <code>{docId}</code>.
+              Partners must follow strict safety standards. In case of emergency or safety disputes during a job, call Partner Support helpline immediately at <code>{supportPhone || 'the helpline shown on your Support screen'}</code> referencing <code>{docId}</code>.
             </p>
           </section>
         </div>

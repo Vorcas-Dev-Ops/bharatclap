@@ -3,8 +3,8 @@
 import React, { useState, useEffect } from 'react';
 import { motion } from 'framer-motion';
 import { authFetch } from '@/utils/authFetch';
+import { API_BASE } from '@/utils/apiBase';
 
-const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000/api';
 
 const ServicePieChart: React.FC = () => {
   const [services, setServices] = useState<{ name: string; value: number; color: string }[]>([]);

@@ -20,6 +20,7 @@ import { message } from "antd";
 import { reverseGeocode } from "@/utils/geocode";
 import { isCityServiceable } from "@/config/cities";
 import AddressFormModal from "../user/profile/AddressFormModal";
+import { authHeaders, hasStoredSession } from "@/utils/sessionToken";
 
 interface LocationObject {
   _id: string;
@@ -61,12 +62,11 @@ const LocationModal: React.FC<LocationModalProps> = ({ isOpen, onClose, onSelect
   const [editingAddress, setEditingAddress] = useState<any | null>(null);
 
   useEffect(() => {
-    const token = localStorage.getItem("token");
-    const validToken = token && token !== "null" && token !== "undefined" && token.trim() !== "";
-    setIsLoggedIn(!!validToken);
-
-    if (validToken) {
-      fetchAddresses(token.trim());
+    const loggedIn = hasStoredSession();
+    setIsLoggedIn(loggedIn);
+    
+    if (loggedIn) {
+      fetchAddresses();
     }
   }, [isOpen]);
 
@@ -101,12 +101,12 @@ const LocationModal: React.FC<LocationModalProps> = ({ isOpen, onClose, onSelect
     }
   };
 
-  const fetchAddresses = async (token: string, retryCount = 0) => {
+  const fetchAddresses = async (retryCount = 0) => {
     try {
       setLoadingAddresses(true);
       const response = await apiClient.get(`${API_URL}/addresses`, {
         headers: {
-          'Authorization': `Bearer ${token}`
+          ...authHeaders()
         }
       });
       const data = response.data;
@@ -126,7 +126,7 @@ const LocationModal: React.FC<LocationModalProps> = ({ isOpen, onClose, onSelect
         if (retryCount < 1) {
           console.log("Retrying fetchAddresses...");
           await new Promise(r => setTimeout(r, 1000));
-          return fetchAddresses(token, retryCount + 1);
+          return fetchAddresses(retryCount + 1);
         }
       }
     } finally {
@@ -137,14 +137,13 @@ const LocationModal: React.FC<LocationModalProps> = ({ isOpen, onClose, onSelect
   const [messageApi, contextHolder] = message.useMessage();
 
   const handleDeleteClick = async (addressId: string) => {
-    const token = localStorage.getItem("token");
-    if (!token) return;
+    if (!hasStoredSession()) return;
     try {
       await apiClient.delete(`${API_URL}/addresses/${addressId}`, {
-        headers: { 'Authorization': `Bearer ${token}` }
+        headers: { ...authHeaders() }
       });
       messageApi.success("Address removed successfully");
-      fetchAddresses(token);
+      fetchAddresses();
     } catch (err: any) {
       messageApi.error(err.response?.data?.message || "Failed to remove address");
     }
@@ -182,8 +181,7 @@ const LocationModal: React.FC<LocationModalProps> = ({ isOpen, onClose, onSelect
         // Save to user profile if logged in
         if (isLoggedIn) {
           try {
-            const token = localStorage.getItem("token");
-            if (token) {
+            if (hasStoredSession()) {
               await apiClient.post(
                 `${API_URL}/addresses`,
                 {
@@ -203,11 +201,11 @@ const LocationModal: React.FC<LocationModalProps> = ({ isOpen, onClose, onSelect
                 {
                   headers: {
                     "Content-Type": "application/json",
-                    Authorization: `Bearer ${token}`,
+                    ...authHeaders(),
                   },
                 }
               );
-              fetchAddresses(token);
+              fetchAddresses();
             }
           } catch (saveErr) {
             console.error("Failed to save detected address to profile:", saveErr);
@@ -314,7 +312,7 @@ const LocationModal: React.FC<LocationModalProps> = ({ isOpen, onClose, onSelect
                       Find services available in your area
                     </p>
                   </div>
-                  <button
+                  <button type="button"
                     onClick={onClose}
                     className="p-2 hover:bg-slate-50 transition-colors rounded-full"
                   >
@@ -329,7 +327,7 @@ const LocationModal: React.FC<LocationModalProps> = ({ isOpen, onClose, onSelect
 
                 <div className={activeTab === "addresses" ? "block space-y-6" : "hidden"}>
                   <div className="grid grid-cols-1 gap-3">
-                    <button
+                    <button type="button"
                       onClick={handleGetCurrentLocation}
                       disabled={isLocating}
                       className="w-full flex items-center gap-4 p-4 rounded-2xl bg-[#1D2B83] text-white hover:bg-[#1D2B83]/90 shadow-lg shadow-blue-900/20 transition-all group"
@@ -344,7 +342,7 @@ const LocationModal: React.FC<LocationModalProps> = ({ isOpen, onClose, onSelect
                       <ChevronRight className="w-4 h-4 opacity-50" />
                     </button>
 
-                    <button
+                    <button type="button"
                       onClick={() => { setEditingAddress(null); setAddressFormOpen(true); }}
                       className="w-full flex items-center justify-center gap-2 p-4 rounded-2xl border-2 border-dashed border-slate-200 hover:border-[#1D2B83]/30 hover:bg-slate-50 transition-all text-[#1D2B83] font-bold text-sm"
                     >
@@ -384,14 +382,14 @@ const LocationModal: React.FC<LocationModalProps> = ({ isOpen, onClose, onSelect
                               </div>
                             </div>
                             <div className="flex items-center gap-1 ml-2 flex-shrink-0">
-                              <button
+                              <button type="button"
                                 onClick={(e) => { e.stopPropagation(); setEditingAddress(addr); setAddressFormOpen(true); }}
                                 className="p-2 text-slate-400 hover:text-blue-600 hover:bg-blue-50 rounded-xl transition-all"
                                 title="Edit Address"
                               >
                                 <Pencil className="w-4 h-4" />
                               </button>
-                              <button
+                              <button type="button"
                                 onClick={(e) => { e.stopPropagation(); handleDeleteClick(addr._id); }}
                                 className="p-2 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-xl transition-all"
                                 title="Delete Address"
@@ -429,8 +427,7 @@ const LocationModal: React.FC<LocationModalProps> = ({ isOpen, onClose, onSelect
       onClose={() => { setAddressFormOpen(false); setEditingAddress(null); }}
       editAddress={editingAddress}
       onSaved={() => {
-        const token = localStorage.getItem("token");
-        if (token) fetchAddresses(token);
+        if (hasStoredSession()) fetchAddresses();
       }}
     />
     </>

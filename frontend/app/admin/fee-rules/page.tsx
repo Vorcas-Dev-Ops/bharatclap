@@ -7,9 +7,10 @@ import {
   Sliders, Calendar, UserCheck, ShieldAlert, FileText, Check, HelpCircle,
   Building2, Percent, Calculator, Eye, UserX, AlertCircle
 } from 'lucide-react';
-import axios from 'axios';
-import { API_URL } from '@/config/api';
+
+import { API_URL, apiClient } from '@/config/api';
 import { useAuth } from '@/context/AuthContext';
+import { authHeaders as sessionAuthHeaders } from '@/utils/sessionToken';
 
 interface FeeRule {
   id: string;
@@ -65,6 +66,52 @@ interface City {
   name: string;
 }
 
+// The catalog-service /fee-rules/matrix endpoint returns each rule with a
+// Postgres tstzrange rendered as `{ start, end }` and the numeric rate under
+// `percent_value` / `flat_amount_paise`. The table below expects a display
+// string and a `rate_value`, so normalize once at fetch time. Rendering the
+// raw range object directly crashes React ("Objects are not valid as a
+// React child (found: object with keys {start, end})").
+function formatEffectiveRange(er: any): string {
+  if (!er) return '—';
+  if (typeof er === 'string') return er;
+  const opts: Intl.DateTimeFormatOptions = { day: '2-digit', month: 'short', year: 'numeric' };
+  const start = er.start ? new Date(er.start).toLocaleDateString('en-IN', opts) : '—';
+  const end = er.end ? new Date(er.end).toLocaleDateString('en-IN', opts) : 'open';
+  return `${start} → ${end}`;
+}
+
+function normalizeFeeRule(raw: any): FeeRule {
+  return {
+    id: raw.id,
+    rule_key: raw.rule_key,
+    fee_type: raw.fee_type,
+    ladder_level: Number(raw.ladder_level),
+    rate_type: raw.calc_method || raw.rate_type || 'PERCENT',
+    rate_value: raw.percent_value != null
+      ? String(raw.percent_value)
+      : raw.flat_amount_paise != null
+        ? String(Number(raw.flat_amount_paise) / 100)
+        : (raw.rate_value ?? '0'),
+    currency: raw.currency || 'INR',
+    scope_hash: raw.scope_hash,
+    category_id: raw.category_id,
+    category_name: raw.category_name,
+    subservice_id: raw.subservice_id,
+    subservice_name: raw.subservice_name,
+    city_id: raw.city_id,
+    city_name: raw.city_name,
+    city_code: raw.city_code,
+    provider_tier: raw.provider_tier,
+    provider_id: raw.provider_id,
+    effective_range: formatEffectiveRange(raw.effective_range),
+    is_active: raw.is_active ?? true,
+    version: Number(raw.version),
+    approved_by: raw.approved_by,
+    created_at: raw.created_at ?? raw.effective_range?.start ?? '',
+  };
+}
+
 export default function FeeRulesAdminPage() {
   const { user } = useAuth();
   const [activeTab, setActiveTab] = useState<'matrix' | 'inbox' | 'simulator' | 'audit'>('matrix');
@@ -113,21 +160,17 @@ export default function FeeRulesAdminPage() {
   const [auditLogs, setAuditLogs] = useState<any[]>([]);
   const [loadingAudit, setLoadingAudit] = useState(false);
 
-  const token = typeof window !== 'undefined'
-    ? localStorage.getItem('token') || localStorage.getItem('adminToken') || localStorage.getItem('jwt')
-    : null;
-
-  const authHeaders = useMemo(() => ({
-    headers: { Authorization: `Bearer ${token}` }
-  }), [token]);
+  const authHeaders = {
+    headers: { ...sessionAuthHeaders() }
+  };
 
   // Fetch Cities & Rules
   const fetchMatrix = async () => {
     try {
       setLoadingRules(true);
       const [citiesRes, matrixRes] = await Promise.all([
-        axios.get(`${API_URL}/fee-rules/cities`, authHeaders).catch(() => ({ data: { cities: [] } })),
-        axios.get(`${API_URL}/fee-rules/matrix`, {
+        apiClient.get(`${API_URL}/fee-rules/cities`, authHeaders).catch(() => ({ data: { cities: [] } })),
+        apiClient.get(`${API_URL}/fee-rules/matrix`, {
           ...authHeaders,
           params: {
             feeType: selectedFeeType,
@@ -137,7 +180,7 @@ export default function FeeRulesAdminPage() {
       ]);
 
       if (citiesRes.data?.cities) setCities(citiesRes.data.cities);
-      if (matrixRes.data?.rules) setRules(matrixRes.data.rules);
+      if (matrixRes.data?.rules) setRules((matrixRes.data.rules as any[]).map(normalizeFeeRule));
     } catch (err) {
       console.error('Failed to load fee rules matrix:', err);
     } finally {
@@ -149,7 +192,7 @@ export default function FeeRulesAdminPage() {
   const fetchProposals = async () => {
     try {
       setLoadingProposals(true);
-      const res = await axios.get(`${API_URL}/fee-rules/proposals`, {
+      const res = await apiClient.get(`${API_URL}/fee-rules/proposals`, {
         ...authHeaders,
         params: { status: 'PENDING' }
       });
@@ -167,7 +210,7 @@ export default function FeeRulesAdminPage() {
   const fetchAudit = async () => {
     try {
       setLoadingAudit(true);
-      const res = await axios.get(`${API_URL}/fee-rules/audit`, authHeaders);
+      const res = await apiClient.get(`${API_URL}/fee-rules/audit`, authHeaders);
       if (res.data?.audit) {
         setAuditLogs(res.data.audit);
       }
@@ -203,7 +246,7 @@ export default function FeeRulesAdminPage() {
 
     try {
       setSubmittingProposal(true);
-      await axios.post(`${API_URL}/fee-rules/proposals`, {
+      await apiClient.post(`${API_URL}/fee-rules/proposals`, {
         feeType: proposalFeeType,
         targetScopeLevel: proposalScopeLevel,
         proposedRateValue: proposalRate,
@@ -236,7 +279,7 @@ export default function FeeRulesAdminPage() {
 
     try {
       setActionLoadingId(prop.id);
-      const res = await axios.post(`${API_URL}/fee-rules/proposals/${prop.id}/approve`, {}, authHeaders);
+      const res = await apiClient.post(`${API_URL}/fee-rules/proposals/${prop.id}/approve`, {}, authHeaders);
       alert(res.data?.message || 'Proposal approved successfully!');
       await fetchProposals();
       if (activeTab === 'matrix') await fetchMatrix();
@@ -256,7 +299,7 @@ export default function FeeRulesAdminPage() {
 
     try {
       setActionLoadingId(rejectingProposal.id);
-      await axios.post(`${API_URL}/fee-rules/proposals/${rejectingProposal.id}/reject`, {
+      await apiClient.post(`${API_URL}/fee-rules/proposals/${rejectingProposal.id}/reject`, {
         reason: rejectionReasonText
       }, authHeaders);
 
@@ -275,7 +318,7 @@ export default function FeeRulesAdminPage() {
     if (!confirm('Are you sure you want to withdraw this proposal?')) return;
     try {
       setActionLoadingId(propId);
-      await axios.post(`${API_URL}/fee-rules/proposals/${propId}/withdraw`, {}, authHeaders);
+      await apiClient.post(`${API_URL}/fee-rules/proposals/${propId}/withdraw`, {}, authHeaders);
       alert('Proposal withdrawn.');
       await fetchProposals();
     } catch (err: any) {
@@ -285,9 +328,10 @@ export default function FeeRulesAdminPage() {
     }
   };
 
-  // Export CSV
+  // Export CSV. The gateway turns the httpOnly session cookie into the
+  // bearer header for every /api path, so no token is put in the URL.
   const handleExportAuditCSV = () => {
-    window.open(`${API_URL}/fee-rules/audit/export?token=${token || ''}`, '_blank');
+    window.open(`${API_URL}/fee-rules/audit/export`, '_blank');
   };
 
   // Helper labels
@@ -377,7 +421,7 @@ export default function FeeRulesAdminPage() {
         </div>
 
         <div className="flex items-center gap-2">
-          <button
+          <button type="button"
             onClick={() => setShowProposeModal(true)}
             className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-xs font-black uppercase tracking-wider rounded-xl transition flex items-center gap-1.5 shadow-md shadow-blue-600/20"
           >
@@ -388,7 +432,7 @@ export default function FeeRulesAdminPage() {
 
       {/* ── Tabs Navigation ── */}
       <div className="flex border-b border-slate-200 gap-4 text-xs font-bold text-slate-500">
-        <button
+        <button type="button"
           onClick={() => setActiveTab('matrix')}
           className={`pb-3 px-2 flex items-center gap-2 border-b-2 transition-all ${
             activeTab === 'matrix' ? 'border-blue-600 text-blue-600 font-black' : 'border-transparent hover:text-slate-900'
@@ -396,7 +440,7 @@ export default function FeeRulesAdminPage() {
         >
           <Layers size={16} /> 9-Level Rules Matrix ({rules.length})
         </button>
-        <button
+        <button type="button"
           onClick={() => setActiveTab('inbox')}
           className={`pb-3 px-2 flex items-center gap-2 border-b-2 transition-all ${
             activeTab === 'inbox' ? 'border-blue-600 text-blue-600 font-black' : 'border-transparent hover:text-slate-900'
@@ -404,7 +448,7 @@ export default function FeeRulesAdminPage() {
         >
           <ShieldCheck size={16} /> Maker-Checker Inbox ({proposals.length})
         </button>
-        <button
+        <button type="button"
           onClick={() => setActiveTab('simulator')}
           className={`pb-3 px-2 flex items-center gap-2 border-b-2 transition-all ${
             activeTab === 'simulator' ? 'border-blue-600 text-blue-600 font-black' : 'border-transparent hover:text-slate-900'
@@ -412,7 +456,7 @@ export default function FeeRulesAdminPage() {
         >
           <Calculator size={16} /> Ladder Simulator & Tax Audit
         </button>
-        <button
+        <button type="button"
           onClick={() => setActiveTab('audit')}
           className={`pb-3 px-2 flex items-center gap-2 border-b-2 transition-all ${
             activeTab === 'audit' ? 'border-blue-600 text-blue-600 font-black' : 'border-transparent hover:text-slate-900'
@@ -429,7 +473,7 @@ export default function FeeRulesAdminPage() {
             <div className="flex items-center gap-3">
               <div className="flex items-center gap-2 bg-slate-100 p-1 rounded-xl text-xs font-bold">
                 {['COMMISSION:PROVIDER', 'CUSTOMER_FEE', 'SURGE', 'CANCELLATION'].map(type => (
-                  <button
+                  <button type="button"
                     key={type}
                     onClick={() => setSelectedFeeType(type)}
                     className={`px-3 py-1.5 rounded-lg transition-all uppercase text-[10px] tracking-wider ${
@@ -453,7 +497,7 @@ export default function FeeRulesAdminPage() {
               </select>
             </div>
 
-            <button
+            <button type="button"
               onClick={fetchMatrix}
               className="p-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl transition"
               title="Refresh Matrix"
@@ -535,7 +579,7 @@ export default function FeeRulesAdminPage() {
                 <strong>Maker-Checker Policy Enforcement:</strong> Proposers cannot approve their own changes. Bulk category updates require two distinct super-admin approvers.
               </span>
             </div>
-            <button
+            <button type="button"
               onClick={fetchProposals}
               className="p-1.5 bg-amber-100 hover:bg-amber-200 text-amber-900 rounded-lg transition"
             >
@@ -614,7 +658,7 @@ export default function FeeRulesAdminPage() {
                                 >
                                   Self-Approval Blocked
                                 </button>
-                                <button
+                                <button type="button"
                                   onClick={() => handleWithdraw(p.id)}
                                   disabled={actionLoadingId === p.id}
                                   className="px-2.5 py-1 bg-rose-50 text-rose-600 hover:bg-rose-100 rounded-lg text-[10px] font-black uppercase tracking-wider transition"
@@ -624,14 +668,14 @@ export default function FeeRulesAdminPage() {
                               </>
                             ) : (
                               <>
-                                <button
+                                <button type="button"
                                   onClick={() => handleApprove(p)}
                                   disabled={actionLoadingId === p.id}
                                   className="px-3 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-[10px] font-black uppercase tracking-wider shadow-xs transition"
                                 >
                                   {isBulk && !p.first_approver_id ? 'Approve (1/2)' : 'Approve'}
                                 </button>
-                                <button
+                                <button type="button"
                                   onClick={() => {
                                     setRejectingProposal(p);
                                     setRejectionReasonText('');
@@ -793,7 +837,7 @@ export default function FeeRulesAdminPage() {
               <h3 className="text-sm font-black text-slate-900">Compliance Audit Ledger</h3>
               <p className="text-xs text-slate-500 font-semibold">Every proposed, approved, and retired version is preserved permanently.</p>
             </div>
-            <button
+            <button type="button"
               onClick={handleExportAuditCSV}
               className="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-black uppercase tracking-wider transition flex items-center gap-1.5"
             >
@@ -859,7 +903,7 @@ export default function FeeRulesAdminPage() {
                 <h3 className="text-base font-black text-slate-900">Propose Fee Rate Change</h3>
                 <p className="text-xs text-slate-500 font-semibold">Maker-Checker Approval Required · Minimum 24h Advance Lead Time</p>
               </div>
-              <button onClick={() => setShowProposeModal(false)} className="p-1.5 text-slate-400 hover:text-slate-600 rounded-lg">
+              <button type="button" onClick={() => setShowProposeModal(false)} className="p-1.5 text-slate-400 hover:text-slate-600 rounded-lg">
                 <XCircle size={18} />
               </button>
             </div>
@@ -991,13 +1035,13 @@ export default function FeeRulesAdminPage() {
               className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium"
             />
             <div className="flex gap-2">
-              <button
+              <button type="button"
                 onClick={() => setRejectingProposal(null)}
                 className="flex-1 py-2 bg-slate-100 text-slate-700 rounded-xl text-xs font-bold"
               >
                 Cancel
               </button>
-              <button
+              <button type="button"
                 onClick={handleRejectConfirm}
                 disabled={actionLoadingId === rejectingProposal.id}
                 className="flex-1 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-black uppercase tracking-wider shadow-xs transition"

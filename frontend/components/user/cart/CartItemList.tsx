@@ -3,7 +3,7 @@
 import React, { useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { Plus, Minus, Trash2, Clock, Calendar, Pencil, AlertCircle } from "lucide-react";
-import { BACKEND_URL } from "@/config/api";
+import { catalogImageUrl } from "@/utils/catalogImage";
 import { useCart } from "@/context/CartContext";
 import TimeSlotModal from "@/components/services/booking/TimeSlotModal";
 
@@ -76,7 +76,7 @@ export default function CartItemList({ items, removeFromCart, updateQuantity }: 
                   <div className="w-24 h-24 md:w-28 md:h-28 rounded-3xl bg-slate-50 overflow-hidden flex-shrink-0 border border-slate-100">
                     {image ? (
                       <img
-                        src={image.startsWith("http") ? image : `${BACKEND_URL}${image}`}
+                        src={catalogImageUrl(image) || image}
                         alt={subserviceName}
                         className="w-full h-full object-cover transition-transform duration-700 group-hover:scale-110"
                       />
@@ -91,7 +91,7 @@ export default function CartItemList({ items, removeFromCart, updateQuantity }: 
                   <div className="flex-1 flex flex-col min-w-0">
                     <div className="flex justify-between items-start mb-1">
                       <span className="text-[10px] font-black uppercase tracking-widest text-slate-400">{categoryName}</span>
-                      <button
+                      <button type="button"
                         onClick={() => removeFromCart(itemId)}
                         className="p-1.5 text-slate-300 hover:text-red-500 transition-colors rounded-lg hover:bg-red-50"
                       >
@@ -112,7 +112,7 @@ export default function CartItemList({ items, removeFromCart, updateQuantity }: 
                     {/* Controls & Price */}
                     <div className="flex items-center justify-between mt-auto">
                       <div className="flex items-center bg-slate-100 p-1 rounded-xl">
-                        <button
+                        <button type="button"
                           onClick={() => updateQuantity(itemId, Math.max(1, quantity - 1))}
                           className="w-8 h-8 flex items-center justify-center hover:bg-white rounded-lg transition-all text-slate-600 disabled:opacity-30"
                           disabled={quantity <= 1}
@@ -120,7 +120,7 @@ export default function CartItemList({ items, removeFromCart, updateQuantity }: 
                           <Minus className="w-4 h-4" />
                         </button>
                         <span className="w-10 text-center font-black text-slate-800 text-sm">{quantity}</span>
-                        <button
+                        <button type="button"
                           onClick={() => updateQuantity(itemId, quantity + 1)}
                           className="w-8 h-8 flex items-center justify-center hover:bg-white rounded-lg transition-all text-slate-600"
                         >
@@ -151,7 +151,7 @@ export default function CartItemList({ items, removeFromCart, updateQuantity }: 
                           <p className="text-xs font-bold text-slate-500">{selectedSlot}</p>
                         </div>
                       </div>
-                      <button
+                      <button type="button"
                         onClick={() =>
                           setEditSlot({
                             open: true,
@@ -173,7 +173,7 @@ export default function CartItemList({ items, removeFromCart, updateQuantity }: 
                         <AlertCircle className="w-4 h-4 flex-shrink-0" />
                         <p className="text-xs font-bold">No schedule set — please pick a time slot before checkout.</p>
                       </div>
-                      <button
+                      <button type="button"
                         onClick={() =>
                           setEditSlot({
                             open: true,

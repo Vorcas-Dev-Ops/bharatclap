@@ -22,9 +22,10 @@ import BannerCard, { Banner } from "./BannerCard";
 import BannerForm, { PLACEMENT_OPTIONS } from "./BannerForm";
 import Modal from "../common/Modal";
 import ConfirmationModal from "../common/ConfirmationModal";
-import axios from "axios";
-import { API_URL } from "@/config/api";
+
+import { API_URL, apiClient } from "@/config/api";
 import { handleAuthenticationFailure } from "@/utils/auth";
+import { authHeaders } from "@/utils/sessionToken";
 
 export default function BannersOverview() {
   const [banners, setBanners] = useState<Banner[]>([]);
@@ -46,9 +47,9 @@ export default function BannersOverview() {
   const fetchBanners = async () => {
     try {
       setLoading(true);
-      const token = localStorage.getItem("token");
-      const res = await axios.get(`${API_URL}/banners/admin`, {
-        headers: { Authorization: `Bearer ${token}` },
+
+      const res = await apiClient.get(`${API_URL}/banners/admin`, {
+        headers: { ...authHeaders() },
       });
       setBanners(res.data || []);
     } catch (err: any) {
@@ -67,15 +68,15 @@ export default function BannersOverview() {
 
   const handleFormSubmit = async (data: any) => {
     try {
-      const token = localStorage.getItem("token");
+
       const bannerId = editingBanner?._id || editingBanner?.id;
       if (editingBanner && bannerId) {
-        await axios.put(`${API_URL}/banners/${bannerId}`, data, {
-          headers: { Authorization: `Bearer ${token}` },
+        await apiClient.put(`${API_URL}/banners/${bannerId}`, data, {
+          headers: { ...authHeaders() },
         });
       } else {
-        await axios.post(`${API_URL}/banners`, data, {
-          headers: { Authorization: `Bearer ${token}` },
+        await apiClient.post(`${API_URL}/banners`, data, {
+          headers: { ...authHeaders() },
         });
       }
       setIsFormOpen(false);
@@ -91,10 +92,10 @@ export default function BannersOverview() {
   const handleDelete = async () => {
     if (!bannerToDelete) return;
     try {
-      const token = localStorage.getItem("token");
+
       const id = bannerToDelete._id || bannerToDelete.id;
-      await axios.delete(`${API_URL}/banners/${id}?permanent=true`, {
-        headers: { Authorization: `Bearer ${token}` },
+      await apiClient.delete(`${API_URL}/banners/${id}?permanent=true`, {
+        headers: { ...authHeaders() },
       });
       setBannerToDelete(null);
       fetchBanners();
@@ -105,13 +106,13 @@ export default function BannersOverview() {
 
   const handleToggle = async (banner: Banner) => {
     try {
-      const token = localStorage.getItem("token");
+
       const id = banner._id || banner.id;
       const newStatus = banner.status === "active" ? "inactive" : "active";
-      await axios.put(
+      await apiClient.put(
         `${API_URL}/banners/${id}`,
         { status: newStatus },
-        { headers: { Authorization: `Bearer ${token}` } }
+        { headers: { ...authHeaders() } }
       );
       fetchBanners();
     } catch (err) {
@@ -136,8 +137,8 @@ export default function BannersOverview() {
     const newNeighborPos = currentPos;
 
     try {
-      const token = localStorage.getItem("token");
-      await axios.put(
+
+      await apiClient.put(
         `${API_URL}/banners/reorder`,
         {
           items: [
@@ -145,7 +146,7 @@ export default function BannersOverview() {
             { id: neighbor._id || neighbor.id, position: newNeighborPos },
           ],
         },
-        { headers: { Authorization: `Bearer ${token}` } }
+        { headers: { ...authHeaders() } }
       );
       fetchBanners();
     } catch (err) {
@@ -393,7 +394,7 @@ export default function BannersOverview() {
         {/* Search */}
         <div className="relative flex-1 min-w-[240px]">
           <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-400" />
-          <input
+          <input aria-label="Search by title, subtitle, or link"
             type="text"
             placeholder="Search by title, subtitle, or link..."
             value={searchQuery}

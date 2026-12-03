@@ -34,8 +34,8 @@ export default function TermsPageClient() {
   const {
     companyName = 'BharatClap Technologies Private Limited',
     platformName = 'BharatClap',
-    supportEmail = 'support@bharatclap.com',
-    supportPhone = '+91 80 4567 8900',
+    supportEmail = 'support@bharatclap.in',
+    supportPhone = '',
     policiesVersion = '2026.3',
     lastUpdated = 'October 2026',
     companyAddress = 'Bengaluru, Karnataka, India'
@@ -266,10 +266,10 @@ export default function TermsPageClient() {
         'Company: ' + companyName,
         'Platform: ' + platformName,
         'Support Email: ' + supportEmail,
-        'Support Helpline: ' + supportPhone,
+        supportPhone ? 'Support Helpline: ' + supportPhone : '',
         'Grievance Officer: Legal & Grievance Department',
-        'Registered Office: ' + companyAddress
-      ],
+        companyAddress ? 'Registered Office: ' + companyAddress : ''
+      ].filter(Boolean),
       note: 'All formal consumer complaints and statutory notices are acknowledged within 48 hours and resolved in accordance with applicable statutory timelines.'
     }
   ];
@@ -328,7 +328,7 @@ export default function TermsPageClient() {
               className="w-full pl-12 pr-4 py-3 bg-white rounded-2xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-[#1D2B83] shadow-sm text-slate-800 placeholder:text-slate-400"
             />
             {searchQuery && (
-              <button
+              <button type="button"
                 onClick={() => setSearchQuery('')}
                 className="absolute right-4 top-1/2 -translate-y-1/2 text-xs text-slate-400 hover:text-slate-600 bg-slate-100 px-2 py-1 rounded-md"
               >

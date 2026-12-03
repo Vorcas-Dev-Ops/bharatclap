@@ -1,10 +1,25 @@
 "use client";
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Wallet, IndianRupee, FileText, Download, Clock, ArrowUpRight, ArrowDownRight, CheckCircle2 } from 'lucide-react';
+import { apiClient } from '@/config/api';
+import CustomerCollectionsSection from '@/components/provider/finance/CustomerCollectionsSection';
 
 export default function ProviderFinancePage() {
   const [activeTab, setActiveTab] = useState<'timeline' | 'wallet' | 'cod' | 'tax'>('timeline');
+  const [providerId, setProviderId] = useState('');
+
+  useEffect(() => {
+    // The collections section is scoped to the signed-in partner; it resolves
+    // its own credentials from the browser session.
+    apiClient
+      .get('/providers/me')
+      .then((res) => {
+        const id = res.data?._id || res.data?.id;
+        if (id) setProviderId(String(id));
+      })
+      .catch(() => {});
+  }, []);
 
   return (
     <div className="space-y-6 pb-12">
@@ -58,6 +73,9 @@ export default function ProviderFinancePage() {
           <span className="text-2xl font-black text-emerald-600 block">₹0.00</span>
         </div>
       </div>
+
+      {/* Customer collections, platform COD dues and remittance submission */}
+      {providerId && <CustomerCollectionsSection providerId={providerId} />}
     </div>
   );
 }

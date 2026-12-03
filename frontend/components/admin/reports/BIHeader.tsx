@@ -43,7 +43,7 @@ const BIHeader: React.FC = () => {
          <div className="flex items-center gap-3">
             {/* Date Filter Dropdown */}
             <div className="relative">
-               <button 
+               <button type="button" 
                   onClick={() => setIsDateMenuOpen(!isDateMenuOpen)}
                   className="flex items-center gap-2 bg-white border border-gray-200 text-gray-700 text-sm font-bold shadow-sm rounded-xl px-4 py-2.5 hover:bg-gray-50 transition-colors"
                >
@@ -65,7 +65,7 @@ const BIHeader: React.FC = () => {
                            className="absolute right-0 mt-2 w-48 bg-white rounded-xl shadow-xl border border-gray-100 py-2 z-50"
                         >
                            {['Last 7 Days', 'Last 30 Days', 'Last 90 Days', 'This Month', 'Previous Month'].map((range) => (
-                              <button
+                              <button type="button"
                                  key={range}
                                  onClick={() => handlePredefinedFilter(range)}
                                  className="w-full text-left px-4 py-2 text-sm font-medium text-gray-700 hover:bg-blue-50 hover:text-blue-600 transition-colors"
@@ -74,7 +74,7 @@ const BIHeader: React.FC = () => {
                               </button>
                            ))}
                            <div className="h-px bg-gray-100 my-1" />
-                           <button
+                           <button type="button"
                               onClick={() => {
                                  setIsCustomModalOpen(true);
                                  setIsDateMenuOpen(false);
@@ -91,7 +91,7 @@ const BIHeader: React.FC = () => {
 
             {/* Export Dropdown */}
             <div className="relative">
-               <button 
+               <button type="button" 
                   onClick={() => setIsExportMenuOpen(!isExportMenuOpen)}
                   className="flex items-center gap-2 bg-white border border-gray-200 text-gray-700 text-sm font-bold shadow-sm rounded-xl px-4 py-2.5 hover:bg-gray-50 transition-colors"
                >
@@ -110,7 +110,7 @@ const BIHeader: React.FC = () => {
                            exit={{ opacity: 0, y: 10 }}
                            className="absolute right-0 mt-2 w-48 bg-white rounded-xl shadow-xl border border-gray-100 py-2 z-50"
                         >
-                           <button
+                           <button type="button"
                               onClick={() => {
                                  exportReport('pdf');
                                  setIsExportMenuOpen(false);
@@ -120,7 +120,7 @@ const BIHeader: React.FC = () => {
                               <FileText size={16} className="text-red-500" />
                               Download as PDF
                            </button>
-                           <button
+                           <button type="button"
                               onClick={() => {
                                  exportReport('csv');
                                  setIsExportMenuOpen(false);
@@ -149,7 +149,7 @@ const BIHeader: React.FC = () => {
                   >
                      <div className="flex items-center justify-between p-4 border-b border-gray-100">
                         <h3 className="text-lg font-bold text-gray-900">Select Date Range</h3>
-                        <button onClick={() => setIsCustomModalOpen(false)} className="text-gray-400 hover:text-gray-600">
+                        <button type="button" onClick={() => setIsCustomModalOpen(false)} className="text-gray-400 hover:text-gray-600">
                            <X size={20} />
                         </button>
                      </div>
@@ -177,13 +177,13 @@ const BIHeader: React.FC = () => {
                         </div>
                      </div>
                      <div className="p-4 border-t border-gray-100 bg-gray-50 flex justify-end gap-3">
-                        <button 
+                        <button type="button" 
                            onClick={() => setIsCustomModalOpen(false)}
                            className="px-4 py-2 text-sm font-bold text-gray-600 hover:text-gray-900"
                         >
                            Cancel
                         </button>
-                        <button 
+                        <button type="button" 
                            onClick={applyCustomFilter}
                            disabled={!customStart || !customEnd}
                            className="px-6 py-2 bg-blue-600 text-white text-sm font-bold rounded-lg hover:bg-blue-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed shadow-md shadow-blue-600/20"

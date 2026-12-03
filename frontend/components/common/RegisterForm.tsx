@@ -9,6 +9,7 @@ import PhoneInput, { isValidPhoneNumber } from 'react-phone-number-input';
 import 'react-phone-number-input/style.css';
 import Cookies from 'js-cookie';
 import { validateEmail, validatePhone } from "@/utils/validation";
+import { otpDeliveryFailure } from "@/utils/otpDelivery";
 import { setAuthState } from "@/utils/auth";
 
 export default function RegisterForm() {
@@ -75,6 +76,11 @@ export default function RegisterForm() {
         const errMsg = data.errors?.[0]?.message || data.message || "Failed to send OTP";
         throw new Error(errMsg);
       }
+
+      // Only move to the code entry once the provider has taken the send;
+      // MSG91 can refuse it and the 200 still arrives.
+      const deliveryFailure = otpDeliveryFailure(data);
+      if (deliveryFailure) throw new Error(deliveryFailure);
 
       // The OTP is logged to backend console, but in dev we can also peek at response data
       console.log('OTP sent successfully. Development mode code:', data.otpCode);
@@ -161,7 +167,7 @@ export default function RegisterForm() {
     <div className="min-h-screen bg-[#F3F4F8] flex items-center justify-center p-4 py-12" suppressHydrationWarning>
       <div className="w-full max-w-[480px] bg-white rounded-[2rem] shadow-xl p-8 relative" suppressHydrationWarning>
         {/* Back Button */}
-        <button
+        <button type="button"
           onClick={() => router.back()}
           className="absolute top-8 left-8 text-[#1D2B83] hover:opacity-70 transition-opacity"
         >
@@ -231,7 +237,7 @@ export default function RegisterForm() {
                   `}</style>
                 </div>
               ) : (
-                <input
+                <input aria-label="you@example.com"
                   type="email"
                   value={identifier}
                   onChange={(e) => {
@@ -257,7 +263,7 @@ export default function RegisterForm() {
           {/* Toggle Email/Phone */}
           {!otpSent && (
             <div>
-              <button
+              <button type="button"
                 onClick={() => {
                   setUseEmail(!useEmail);
                   setIdentifier("");
@@ -303,7 +309,7 @@ export default function RegisterForm() {
           )}
 
           {/* Send OTP Button */}
-          <button
+          <button type="button"
             onClick={handleSendOtp}
             disabled={otpSent || !identifier || !termsConsent || loading}
             className={`w-full py-4 rounded-2xl font-bold tracking-wide transition-all shadow-md mt-2 ${otpSent || !identifier || !termsConsent || loading
@@ -345,19 +351,19 @@ export default function RegisterForm() {
                 </div>
 
                 <div className="flex items-center justify-center gap-6 mb-8 text-sm font-bold opacity-100">
-                  <button 
+                  <button type="button" 
                     onClick={handleSendOtp}
                     disabled={loading}
                     className="text-[#8B93D6] hover:text-[#1D2B83] disabled:opacity-50"
                   >
                     Resend OTP
                   </button>
-                  <button onClick={handleEditIdentifier} className="text-[#8B93D6] hover:text-[#1D2B83]">
+                  <button type="button" onClick={handleEditIdentifier} className="text-[#8B93D6] hover:text-[#1D2B83]">
                     Edit phone/email
                   </button>
                 </div>
 
-                <button
+                <button type="button"
                   onClick={handleVerifyOtp}
                   disabled={otp.some(d => !d) || loading}
                   className={`w-full py-4 rounded-2xl font-bold tracking-wide transition-all shadow-md mt-4 ${otp.some(d => !d) || loading

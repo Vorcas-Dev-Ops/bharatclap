@@ -5,39 +5,9 @@ import Navbar from "@/components/common/Navbar";
 import Footer from "@/components/common/Footer";
 import { Search, ChevronDown, ChevronUp, User, Briefcase, HelpCircle, PhoneCall, Clock, Eye, Flame, History } from "lucide-react";
 import { useSettings } from "@/context/SettingsContext";
+import { HELP_FAQS } from "@/data/helpFaqs";
 
-interface FAQ {
-  id: string;
-  category: "customer" | "provider" | "general";
-  q: string;
-  a: string;
-  popular?: boolean;
-}
-
-const faqs: FAQ[] = [
-  // Customer FAQs
-  { id: "faq-c1", category: "customer", popular: true, q: "How to book a service on BharatClap?", a: "Browse categories or search for a service, select your required package, pick a convenient date & time slot, enter your delivery address, and proceed with payment or choose Cash on Delivery." },
-  { id: "faq-c2", category: "customer", popular: true, q: "How to cancel a booking?", a: "Go to My Bookings, select the active booking, and tap 'Cancel Booking'. Free cancellation is allowed up to 1 hour before slot time. Late cancellations incur a ₹99 fee." },
-  { id: "faq-c3", category: "customer", q: "What should I do if my payment failed?", a: "If money was debited during a failed transaction, Razorpay automatically refunds it to your source account within 24 hours. You can also re-try paying via UPI or choose COD." },
-  { id: "faq-c4", category: "customer", popular: true, q: "How to check my refund status?", a: "Open 'Refund Policy' or navigate to your wallet under Profile. Refunds processed to BharatClap Wallet reflect instantly; UPI/bank refunds take 1–3 business days." },
-  { id: "faq-c5", category: "customer", q: "How does the BharatClap Wallet work?", a: "Your wallet holds refund credits, cashbacks, and referral bonuses. You can use your wallet balance during checkout for instant discounts or request a withdrawal." },
-  { id: "faq-c6", category: "customer", q: "What benefits come with BharatClap Plus Membership?", a: "Plus members get 0 convenience fees on all bookings, free instant rescheduling, priority provider dispatch, and exclusive 10% discounts on premium services." },
-  { id: "faq-c7", category: "customer", q: "How does the Referral Program work?", a: "Share your referral code with friends. When they complete their first booking, both you and your friend receive ₹100 wallet credits!" },
-  { id: "faq-c8", category: "customer", popular: true, q: "What are OTP issues and why is 4-digit OTP required?", a: "To guarantee job security and quality, you receive a 4-digit OTP on your mobile. Only share this OTP with your provider once the service is completely finished." },
-
-  // Provider FAQs
-  { id: "faq-p1", category: "provider", popular: true, q: "How do I complete KYC verification as a Provider?", a: "Upload your Aadhaar, PAN card, address proof, and bank account details via the Partner App under Profile -> KYC Documents. Verification is completed within 24-48 hours." },
-  { id: "faq-p2", category: "provider", q: "How does the Provider Wallet work?", a: "Your wallet credits reflect completed service earnings minus platform commissions. Maintain a minimum balance of ₹500 to keep receiving new lead dispatches." },
-  { id: "faq-p3", category: "provider", q: "How is Cash on Delivery (COD) handled?", a: "When you collect cash directly from a customer, the platform commission for that job is automatically deducted from your Provider Wallet balance." },
-  { id: "faq-p4", category: "provider", q: "What are Lead Packages?", a: "Lead packages allow service partners to purchase credit packs for high-value booking alerts and guaranteed job dispatch priority." },
-  { id: "faq-p5", category: "provider", popular: true, q: "When are Settlements and Payouts processed?", a: "Settlements are transferred directly to your verified bank account twice weekly (Tuesdays & Fridays) or instantly on demand via Instant Payouts." },
-  { id: "faq-p6", category: "provider", q: "How to manage my Availability?", a: "Toggle your online/offline status in the Partner App top bar, or set custom working hours under Schedule Settings." },
-
-  // General FAQs
-  { id: "faq-g1", category: "general", q: "How to manage my Account settings?", a: "Tap on Profile -> Settings to update your name, email, saved addresses, phone number, and notification preferences." },
-  { id: "faq-g2", category: "general", q: "Is my personal data secure with BharatClap?", a: "Yes. All data is encrypted in transit and at rest. We never sell your personal information to third-party advertisers." },
-  { id: "faq-g3", category: "general", popular: true, q: "What payment methods are supported?", a: "We support Razorpay payments including UPI (GPay, PhonePe, Paytm), Credit Cards, Debit Cards, Netbanking, BharatClap Wallet, and Cash on Delivery (COD)." },
-];
+const faqs = HELP_FAQS;
 
 export default function HelpCenterPage() {
   const { platformName, supportPhone, workingHours, policiesVersion, lastUpdated } = useSettings();
@@ -106,7 +76,7 @@ export default function HelpCenterPage() {
           </h2>
           <div className="flex gap-3 overflow-x-auto pb-2 scrollbar-none">
             {popularArticles.map((art) => (
-              <button
+              <button type="button"
                 key={art.id}
                 onClick={() => {
                   setActiveTab("all");
@@ -139,7 +109,7 @@ export default function HelpCenterPage() {
 
         {/* Category Tabs */}
         <div className="flex flex-wrap justify-center gap-3">
-          <button
+          <button type="button"
             onClick={() => setActiveTab("all")}
             className={`px-5 py-2.5 rounded-2xl text-xs font-black transition-all flex items-center gap-2 ${
               activeTab === "all" ? "bg-[#1D2B83] text-white shadow-md" : "bg-white text-slate-600 border border-slate-200 hover:border-slate-300"
@@ -147,7 +117,7 @@ export default function HelpCenterPage() {
           >
             <HelpCircle className="w-4 h-4" /> All FAQs ({faqs.length})
           </button>
-          <button
+          <button type="button"
             onClick={() => setActiveTab("customer")}
             className={`px-5 py-2.5 rounded-2xl text-xs font-black transition-all flex items-center gap-2 ${
               activeTab === "customer" ? "bg-[#1D2B83] text-white shadow-md" : "bg-white text-slate-600 border border-slate-200 hover:border-slate-300"
@@ -155,7 +125,7 @@ export default function HelpCenterPage() {
           >
             <User className="w-4 h-4" /> Customer Help
           </button>
-          <button
+          <button type="button"
             onClick={() => setActiveTab("provider")}
             className={`px-5 py-2.5 rounded-2xl text-xs font-black transition-all flex items-center gap-2 ${
               activeTab === "provider" ? "bg-[#1D2B83] text-white shadow-md" : "bg-white text-slate-600 border border-slate-200 hover:border-slate-300"
@@ -163,7 +133,7 @@ export default function HelpCenterPage() {
           >
             <Briefcase className="w-4 h-4" /> Provider Help
           </button>
-          <button
+          <button type="button"
             onClick={() => setActiveTab("general")}
             className={`px-5 py-2.5 rounded-2xl text-xs font-black transition-all flex items-center gap-2 ${
               activeTab === "general" ? "bg-[#1D2B83] text-white shadow-md" : "bg-white text-slate-600 border border-slate-200 hover:border-slate-300"
@@ -184,7 +154,7 @@ export default function HelpCenterPage() {
               const isOpen = openId === faq.id;
               return (
                 <div key={faq.id} className="group">
-                  <button
+                  <button type="button"
                     onClick={() => handleToggleFaq(faq.id, faq.q)}
                     className="w-full px-6 py-5 flex items-center justify-between text-left hover:bg-slate-50 transition-colors"
                   >
@@ -213,12 +183,21 @@ export default function HelpCenterPage() {
             <h3 className="text-xl font-black">Still need immediate help?</h3>
             <p className="text-xs text-blue-200">Our official helpline is available {workingHours}.</p>
           </div>
-          <a
-            href={`tel:${supportPhone.replace(/[^0-9+]/g, '')}`}
-            className="px-6 py-3.5 bg-emerald-500 hover:bg-emerald-600 text-white rounded-2xl font-black text-xs uppercase tracking-wider flex items-center gap-2 shadow-lg transition-transform active:scale-95 flex-shrink-0"
-          >
-            <PhoneCall className="w-4 h-4" /> Call {supportPhone}
-          </a>
+          {supportPhone ? (
+            <a
+              href={`tel:${supportPhone.replace(/[^0-9+]/g, '')}`}
+              className="px-6 py-3.5 bg-emerald-500 hover:bg-emerald-600 text-white rounded-2xl font-black text-xs uppercase tracking-wider flex items-center gap-2 shadow-lg transition-transform active:scale-95 flex-shrink-0"
+            >
+              <PhoneCall className="w-4 h-4" /> Call {supportPhone}
+            </a>
+          ) : (
+            <a
+              href="/support"
+              className="px-6 py-3.5 bg-emerald-500 hover:bg-emerald-600 text-white rounded-2xl font-black text-xs uppercase tracking-wider flex items-center gap-2 shadow-lg transition-transform active:scale-95 flex-shrink-0"
+            >
+              <PhoneCall className="w-4 h-4" /> Contact Support
+            </a>
+          )}
         </div>
       </div>
 

@@ -2,8 +2,11 @@
 
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
 import { apiClient } from '@/config/api';
+import { normalizeApiError } from '@/utils/errorNormalizer';
 import { getSocket } from '@/services/socket';
 import { useAuth } from '@/context/AuthContext';
+import { hasStoredSession } from '@/utils/sessionToken';
+import { downloadCsv, downloadTextFile } from '@/lib/csv';
 
 export type MediaAttachment = {
   type: 'image' | 'pdf' | 'voice' | 'location' | 'booking_photo' | 'completion_photo';
@@ -105,6 +108,8 @@ interface ChatContextType {
   activeThreadId: string | null;
   setActiveThreadId: (id: string | null) => void;
   isLoading: boolean;
+  /** Sanitized, user-safe message when the conversations fetch failed (service down / network). Null when healthy. */
+  threadsError: string | null;
   fetchThreads: () => Promise<void>;
   sendMessage: (
     threadId: string,
@@ -119,7 +124,7 @@ interface ChatContextType {
   deleteMessage: (threadId: string, messageId: string) => Promise<void>;
   resolveThread: (threadId: string) => Promise<void>;
   flagThread: (threadId: string) => Promise<void>;
-  exportChat: (threadId: string, format: 'pdf' | 'csv' | 'txt') => void;
+  exportChat: (threadId: string, format: 'csv' | 'txt') => void;
   isWidgetOpen: boolean;
   setIsWidgetOpen: (open: boolean) => void;
   widgetRole: 'customer' | 'provider' | 'admin';
@@ -184,26 +189,28 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [threads, setThreads] = useState<ChatThread[]>([]);
   const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(false);
+  const [threadsError, setThreadsError] = useState<string | null>(null);
   const [isWidgetOpen, setIsWidgetOpen] = useState(false);
   const [widgetRole, setWidgetRole] = useState<'customer' | 'provider' | 'admin'>('customer');
 
   const fetchThreads = useCallback(async () => {
     // ponytail: avoid unauthenticated API calls on public landing/marketing pages
-    const token = typeof window !== 'undefined' ? localStorage.getItem('token') : null;
-    if (!isAuthenticated || !token || token === 'null' || token === 'undefined') {
+    if (!isAuthenticated || !hasStoredSession()) {
       setThreads([]);
       return;
     }
 
     setIsLoading(true);
+    setThreadsError(null);
     try {
       // Only try admin endpoint if user has admin privileges
       let res = null;
+      let lastError: any = null;
       if (user?.role === 'admin' || user?.admin_role) {
-        res = await apiClient.get('/v1/admin/chat/conversations', { silent: true }).catch(() => null);
+        res = await apiClient.get('/v1/admin/chat/conversations', { silent: true }).catch((err) => { lastError = err; return null; });
       }
       if (!res?.data?.data?.conversations) {
-        res = await apiClient.get('/chat/conversations', { silent: true }).catch(() => null);
+        res = await apiClient.get('/chat/conversations', { silent: true }).catch((err) => { lastError = err; return null; });
       }
 
       const list = res?.data?.data?.conversations || res?.data?.data || [];
@@ -213,11 +220,17 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
         if (!activeThreadId) {
           setActiveThreadId(transformed[0].id);
         }
+      } else if (!res && lastError) {
+        // The request itself failed (service down / network), not an empty
+        // inbox. Surface a sanitized message instead of silently showing zero.
+        setThreads([]);
+        setThreadsError(normalizeApiError(lastError).userMessage);
       } else {
         setThreads([]);
       }
     } catch (err) {
       console.warn('[ChatContext] Failed to load threads:', err);
+      setThreadsError(normalizeApiError(err).userMessage);
     } finally {
       setIsLoading(false);
     }
@@ -225,8 +238,7 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   // Load message history for active thread
   const fetchMessagesForThread = useCallback(async (threadId: string) => {
-    const token = typeof window !== 'undefined' ? localStorage.getItem('token') : null;
-    if (!isAuthenticated || !token || token === 'null' || token === 'undefined') return;
+    if (!isAuthenticated || !hasStoredSession()) return;
 
     try {
       const res = await apiClient.get(`/chat/conversations/${threadId}/messages`, { silent: true });
@@ -272,8 +284,7 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   // Connect Socket.io real-time listener only for authenticated users
   useEffect(() => {
-    const token = typeof window !== 'undefined' ? localStorage.getItem('token') : null;
-    if (!isAuthenticated || !token || token === 'null' || token === 'undefined') return;
+    if (!isAuthenticated || !hasStoredSession()) return;
 
     const socket = getSocket();
     socket.connect();
@@ -395,28 +406,32 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   };
 
-  const exportChat = (threadId: string, format: 'pdf' | 'csv' | 'txt') => {
+  const exportChat = (threadId: string, format: 'csv' | 'txt') => {
     const thread = threads.find((t) => t.id === threadId);
     if (!thread) return;
+
+    if (format === 'csv') {
+      downloadCsv(
+        `${thread.id}_transcript.csv`,
+        ['Timestamp', 'Sender', 'Role', 'Message', 'Attachment'],
+        thread.messages.map((m) => [
+          m.timestamp, m.senderName, m.senderRole, m.text,
+          m.media ? `${m.media.type}: ${m.media.url || m.media.name || ''}` : '',
+        ])
+      );
+      return;
+    }
 
     let content = `BHARATCLAP ENTERPRISE CHAT EXPORT\n`;
     content += `Thread ID: ${thread.id} | Booking ID: ${thread.bookingId || 'N/A'}\n`;
     content += `Customer: ${thread.customer.name} | Provider: ${thread.provider?.name || 'N/A'}\n`;
     content += `Export Date: ${new Date().toLocaleString()}\n`;
     content += `--------------------------------------------------\n\n`;
-
     thread.messages.forEach((m) => {
       content += `[${m.timestamp}] ${m.senderName} (${m.senderRole.toUpperCase()}): ${m.text}\n`;
       if (m.media) content += `   [Attachment: ${m.media.type} - ${m.media.url || m.media.name}]\n`;
     });
-
-    const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${thread.id}_transcript.${format}`;
-    a.click();
-    URL.revokeObjectURL(url);
+    downloadTextFile(`${thread.id}_transcript.txt`, content);
   };
 
   const openChatWith = (bookingId?: string, customerId?: string, providerId?: string, role: 'customer' | 'provider' | 'admin' = 'customer') => {
@@ -437,6 +452,7 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
         activeThreadId,
         setActiveThreadId,
         isLoading,
+        threadsError,
         fetchThreads,
         sendMessage,
         retryMessage,

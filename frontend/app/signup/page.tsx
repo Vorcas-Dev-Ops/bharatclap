@@ -1,10 +1,13 @@
 import React from "react";
 import SignupRoleSelect from "@/components/common/SignupRoleSelect";
+import { createMetadata } from "@/utils/seo";
 
-export const metadata = {
-  title: 'Sign Up — BharatClap | Create Your Account',
-  description: 'Join BharatClap as a customer or service provider. Book trusted professionals or grow your business with India\u0027s home services platform.',
-};
+export const metadata = createMetadata({
+  title: 'Create Your Account — BharatClap',
+  description: 'Create a BharatClap customer or service partner account.',
+  path: '/signup',
+  noIndex: true,
+});
 
 export default function SignupPage() {
   return <SignupRoleSelect />;

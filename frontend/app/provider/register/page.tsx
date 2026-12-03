@@ -23,6 +23,8 @@ import { API_URL } from "@/config/api";
 import { useAuth } from "@/context/AuthContext";
 import { setAuthState } from "@/utils/auth";
 import { validatePhone, validateEmail, validatePassword, validateName } from "@/utils/validation";
+import { otpDeliveryFailure } from "@/utils/otpDelivery";
+import { authHeaders, hasStoredSession } from "@/utils/sessionToken";
 
 export default function ProviderRegisterPage() {
   const router = useRouter();
@@ -53,9 +55,8 @@ export default function ProviderRegisterPage() {
 
   // Check if provider is already logged in
   useEffect(() => {
-    const token = localStorage.getItem("token");
     const userStr = localStorage.getItem("user");
-    if (token && userStr) {
+    if (hasStoredSession() && userStr) {
       try {
         const u = JSON.parse(userStr);
         if (u.role === "provider") {
@@ -117,6 +118,9 @@ export default function ProviderRegisterPage() {
       if (!res.ok) {
         throw new Error(data.message || data.errors?.[0]?.message || "Failed to send OTP.");
       }
+
+      const deliveryFailure = otpDeliveryFailure(data);
+      if (deliveryFailure) throw new Error(deliveryFailure);
 
       setStep(2);
       setResendTimer(45);
@@ -268,7 +272,7 @@ export default function ProviderRegisterPage() {
             method: "PUT",
             headers: {
               "Content-Type": "application/json",
-              Authorization: `Bearer ${data.token}`,
+              ...authHeaders(),
             },
             body: JSON.stringify({
               onboarding_draft: {
@@ -332,7 +336,7 @@ export default function ProviderRegisterPage() {
                   <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-400 font-bold text-xs">
                     +91
                   </div>
-                  <input
+                  <input aria-label="9876543210"
                     type="tel"
                     maxLength={10}
                     placeholder="9876543210"
@@ -456,7 +460,7 @@ export default function ProviderRegisterPage() {
                 </label>
                 <div className="relative">
                   <User size={16} className="absolute left-3.5 top-3.5 text-slate-400" />
-                  <input
+                  <input aria-label="e.g. Ramesh Kumar"
                     type="text"
                     required
                     placeholder="e.g. Ramesh Kumar"
@@ -473,7 +477,7 @@ export default function ProviderRegisterPage() {
                 </label>
                 <div className="relative">
                   <Building size={16} className="absolute left-3.5 top-3.5 text-slate-400" />
-                  <input
+                  <input aria-label="e.g. Ramesh Electrical Services (or Individual)"
                     type="text"
                     placeholder="e.g. Ramesh Electrical Services (or Individual)"
                     value={businessName}
@@ -492,7 +496,7 @@ export default function ProviderRegisterPage() {
                 </label>
                 <div className="relative">
                   <Mail size={16} className="absolute left-3.5 top-3.5 text-slate-400" />
-                  <input
+                  <input aria-label="ramesh@example.com"
                     type="email"
                     placeholder="ramesh@example.com"
                     value={email}
@@ -508,7 +512,7 @@ export default function ProviderRegisterPage() {
                 </label>
                 <div className="relative">
                   <Lock size={16} className="absolute left-3.5 top-3.5 text-slate-400" />
-                  <input
+                  <input aria-label="Minimum 6 characters"
                     type={showPassword ? "text" : "password"}
                     required
                     placeholder="Minimum 6 characters"
@@ -532,7 +536,7 @@ export default function ProviderRegisterPage() {
                 </label>
                 <div className="relative">
                   <Lock size={16} className="absolute left-3.5 top-3.5 text-slate-400" />
-                  <input
+                  <input aria-label="Re-enter password"
                     type={showConfirmPassword ? "text" : "password"}
                     required
                     placeholder="Re-enter password"

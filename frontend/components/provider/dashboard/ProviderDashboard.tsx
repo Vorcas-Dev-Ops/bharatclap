@@ -20,6 +20,7 @@ import { message } from "antd";
 import { connectSocket, disconnectSocket } from "@/services/socket";
 import { startJobRing, stopJobRing } from "@/services/jobRingtone";
 import Link from "next/link";
+import { hasStoredSession } from "@/utils/sessionToken";
 
 
 export default function ProviderDashboard() {
@@ -239,7 +240,11 @@ export default function ProviderDashboard() {
         if ("Notification" in window && Notification.permission === "granted") {
           new Notification("New Job Request!", {
             body: `${request.service_name} at ${request.location?.city || ''}`,
-            icon: '/favicon.ico'
+            // 192px PNG instead of the 240KB jpg: notification icons are downscaled
+            // by the OS and jpgs are not accepted everywhere.
+            icon: '/icons/icon-192.png',
+            badge: '/icons/icon-192.png',
+            tag: `job-${request.request_id}`,
           });
         }
         // Play call-like ringtone
@@ -256,43 +261,25 @@ export default function ProviderDashboard() {
         Notification.requestPermission();
       }
 
-      // Sync Location
-      const syncLocation = () => {
-        if ("geolocation" in navigator) {
-          navigator.geolocation.getCurrentPosition((position) => {
-            const { latitude, longitude } = position.coords;
-
-            socket.emit('location_update', {
-              providerId: providerData?._id,
-              lat: latitude,
-              lng: longitude
-            });
-
-            // Also update via API for persistence only when available and kit purchased
-            const token = localStorage.getItem("token");
-            if (token && providerData?.availability_status === 'available' && providerData?.kitPurchased !== false) {
-              apiClient.patch(`/providers/live-location`, {
-                latitude,
-                longitude
-              }).catch(e => {
-                if (e.response?.status !== 403) {
-                  console.error("Location sync failed", e);
-                }
-              });
-            }
-          });
-        }
-      };
-
-      syncLocation();
-      const locInterval = setInterval(syncLocation, 60000); // 1 min for live tracking
+      // ── Live location ─────────────────────────────────────────────────────
+      //
+      // The GPS heartbeat lives in components/provider/ProviderLayout.tsx,
+      // which wraps every partner route and already syncs the position every
+      // 20 seconds. This screen used to run a SECOND, 60-second heartbeat that
+      // patched the same endpoint, so every open dashboard sent the location
+      // three times per minute instead of once.
+      //
+      // It also emitted a `location_update` socket event that no server ever
+      // handled — the socket service only knows `join_room`, `leave_room` and
+      // `disconnect`. The REST PATCH below is the authoritative channel, and
+      // the dispatch query reads `live_location_updated_at` straight from the
+      // database.
 
       // Poll for new job requests every 30s as a socket fallback
       const pollInterval = setInterval(fetchJobRequests, 30000);
 
       return () => {
         socket.off('booking_assigned', handleBookingAssigned);
-        clearInterval(locInterval);
         clearInterval(pollInterval);
         // disconnectSocket(); // Keep connected while on dashboard
       };
@@ -301,8 +288,7 @@ export default function ProviderDashboard() {
 
   const fetchProviderProfile = async () => {
     try {
-      const token = localStorage.getItem("token");
-      if (!token) return;
+      if (!hasStoredSession()) return;
 
       const response = await apiClient.get(`/providers/me`);
       if (response.status === 200) {
@@ -317,8 +303,7 @@ export default function ProviderDashboard() {
 
   const fetchJobRequests = async () => {
     try {
-      const token = localStorage.getItem("token");
-      if (!token) return;
+      if (!hasStoredSession()) return;
       const response = await apiClient.get(`/providers/job-requests`);
       setJobRequests(response.data);
     } catch (e: any) {
@@ -330,8 +315,7 @@ export default function ProviderDashboard() {
 
   const fetchRecentBookings = async () => {
     try {
-      const token = localStorage.getItem("token");
-      if (!token) return;
+      if (!hasStoredSession()) return;
       const response = await apiClient.get(`/bookings/my?role=provider&as=provider`);
       const bookingsData = Array.isArray(response.data)
         ? response.data
@@ -370,8 +354,7 @@ export default function ProviderDashboard() {
   const handleAcceptJob = async (requestId: string) => {
     setActionLoading(requestId);
     try {
-      const token = localStorage.getItem("token");
-      if (!token) return;
+      if (!hasStoredSession()) return;
       await apiClient.post(`/providers/job-requests/${requestId}/accept`, {});
       stopJobRing();
       setJobRequests(prev => prev.filter(r => r._id !== requestId));
@@ -387,8 +370,7 @@ export default function ProviderDashboard() {
 
   const handleRejectJob = async (requestId: string) => {
     try {
-      const token = localStorage.getItem("token");
-      if (!token) return;
+      if (!hasStoredSession()) return;
       await apiClient.post(`/providers/job-requests/${requestId}/reject`, {});
       stopJobRing();
       setJobRequests(prev => prev.filter(r => r._id !== requestId));
@@ -413,8 +395,7 @@ export default function ProviderDashboard() {
 
     const newStatus = providerData.availability_status === 'available' ? 'offline' : 'available';
     try {
-      const token = localStorage.getItem("token");
-      if (!token) return;
+      if (!hasStoredSession()) return;
       const response = await apiClient.put(`/providers/availability`,
         { status: newStatus }
       );
@@ -629,7 +610,7 @@ export default function ProviderDashboard() {
           <div className="flex flex-col items-center justify-center h-40 bg-white rounded-3xl border border-rose-100 p-4 text-center">
             <p className="text-rose-500 font-bold text-xs mb-2">Error loading promotions</p>
             <p className="text-slate-400 text-[10px] font-medium mb-3">{bannersError}</p>
-            <button 
+            <button type="button" 
               onClick={fetchBanners}
               className="px-4 py-1.5 bg-[#1D2B83] text-white text-[10px] font-bold uppercase rounded-lg hover:bg-[#162268] transition-colors"
             >
@@ -737,14 +718,14 @@ export default function ProviderDashboard() {
                 </div>
 
                 <div className="flex gap-2">
-                  <button
+                  <button type="button"
                     onClick={() => handleAcceptJob(req._id || req.request_id)}
                     disabled={actionLoading === (req._id || req.request_id)}
                     className="flex-1 py-2.5 bg-primary text-white rounded-xl text-xs font-black uppercase tracking-widest hover:bg-primary-dark transition-all shadow-lg shadow-primary/20 disabled:opacity-50"
                   >
                     {actionLoading === (req._id || req.request_id) ? "Accepting..." : "Accept"}
                   </button>
-                  <button
+                  <button type="button"
                     onClick={() => handleRejectJob(req._id || req.request_id)}
                     className="px-4 py-2.5 bg-slate-100 text-slate-600 rounded-xl text-xs font-black uppercase tracking-widest hover:bg-rose-50 hover:text-rose-600 transition-all"
                   >
@@ -904,7 +885,7 @@ export default function ProviderDashboard() {
                         <span>{pkg.leads + (pkg.bonusLeads || 0)} Leads</span>
                         <span>{pkg.validityDays} Days</span>
                       </div>
-                      <button
+                      <button type="button"
                         onClick={() => handlePurchasePackage(pkg)}
                         disabled={purchasingPkgId === pkg._id}
                         className="w-full py-2 bg-[#1D2B83] text-white rounded-xl text-xs font-black uppercase tracking-wider hover:bg-opacity-95 transition-all disabled:opacity-50"

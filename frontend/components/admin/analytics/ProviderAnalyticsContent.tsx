@@ -2,9 +2,10 @@
 
 import React, { useState, useEffect } from 'react';
 import { Activity, Users, Star, TrendingUp } from 'lucide-react';
-import axios from 'axios';
-import { API_URL } from '@/config/api';
+
+import { API_URL, apiClient } from '@/config/api';
 import { message } from 'antd';
+import { authHeaders } from "@/utils/sessionToken";
 
 export default function ProviderAnalyticsContent() {
   const [stats, setStats] = useState({
@@ -13,6 +14,8 @@ export default function ProviderAnalyticsContent() {
     topPerformers: 0,
     overallActivity: 'Moderate',
   });
+  const [ratingBuckets, setRatingBuckets] = useState({ excellent: 0, good: 0, average: 0, low: 0, unrated: 0 });
+  const [totalProviders, setTotalProviders] = useState(0);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
@@ -21,9 +24,9 @@ export default function ProviderAnalyticsContent() {
 
   const fetchProviderStats = async () => {
     try {
-      const token = localStorage.getItem('token');
-      const response = await axios.get(`${API_URL}/providers`, {
-        headers: { Authorization: `Bearer ${token}` }
+
+      const response = await apiClient.get(`${API_URL}/providers`, {
+        headers: { ...authHeaders() }
       });
       const data = response.data.data || response.data;
       const providers = Array.isArray(data) ? data : [];
@@ -32,6 +35,7 @@ export default function ProviderAnalyticsContent() {
       let totalRating = 0;
       let ratedProviders = 0;
       let topPerformers = 0;
+      const buckets = { excellent: 0, good: 0, average: 0, low: 0, unrated: 0 };
 
       providers.forEach((provider: any) => {
         if (provider.verificationStatus === 'approved' || provider.status === 'active') {
@@ -44,7 +48,16 @@ export default function ProviderAnalyticsContent() {
           ratedProviders++;
           if (rating >= 4.5) {
             topPerformers++;
+            buckets.excellent++;
+          } else if (rating >= 4) {
+            buckets.good++;
+          } else if (rating >= 3) {
+            buckets.average++;
+          } else {
+            buckets.low++;
           }
+        } else {
+          buckets.unrated++;
         }
       });
 
@@ -61,6 +74,8 @@ export default function ProviderAnalyticsContent() {
         topPerformers,
         overallActivity,
       });
+      setRatingBuckets(buckets);
+      setTotalProviders(providers.length);
 
     } catch (error) {
       console.error('Error fetching provider stats:', error);
@@ -100,11 +115,38 @@ export default function ProviderAnalyticsContent() {
         ))}
       </div>
 
-      {/* Placeholder for Charts */}
-      <div className="bg-white rounded-2xl border border-slate-100 shadow-sm p-8 flex flex-col items-center justify-center min-h-[400px] text-slate-400">
-        <Activity className="w-16 h-16 mb-4 text-slate-200" />
-        <p className="text-lg font-bold text-slate-600">Provider Analytics Coming Soon</p>
-        <p className="text-sm font-medium">Detailed visualizations are being prepared.</p>
+      {/* Rating Distribution */}
+      <div className="bg-white rounded-2xl border border-slate-100 shadow-sm p-6 space-y-5">
+        <div className="flex items-center justify-between">
+          <h2 className="text-sm font-bold text-slate-900 uppercase tracking-wider">Provider Rating Distribution</h2>
+          <span className="text-[11px] font-bold text-slate-400">{totalProviders} providers</span>
+        </div>
+        {totalProviders === 0 ? (
+          <p className="text-xs text-slate-400 py-8 text-center">No provider data available to analyze</p>
+        ) : (
+          <div className="space-y-4">
+            {[
+              { label: 'Excellent (4.5\u20135.0)', value: ratingBuckets.excellent, color: 'bg-emerald-500' },
+              { label: 'Good (4.0\u20134.4)', value: ratingBuckets.good, color: 'bg-blue-500' },
+              { label: 'Average (3.0\u20133.9)', value: ratingBuckets.average, color: 'bg-amber-500' },
+              { label: 'Below Average (<3.0)', value: ratingBuckets.low, color: 'bg-rose-500' },
+              { label: 'Unrated', value: ratingBuckets.unrated, color: 'bg-slate-300' },
+            ].map((bucket) => {
+              const pct = totalProviders > 0 ? Math.round((bucket.value / totalProviders) * 100) : 0;
+              return (
+                <div key={bucket.label}>
+                  <div className="flex justify-between items-end mb-1.5">
+                    <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wide">{bucket.label}</span>
+                    <span className="text-xs font-black text-slate-900">{bucket.value} <span className="text-slate-400 font-bold">({pct}%)</span></span>
+                  </div>
+                  <div className="h-2 w-full bg-slate-100 rounded-full overflow-hidden">
+                    <div className={`h-full ${bucket.color} rounded-full transition-all duration-700`} style={{ width: `${pct}%` }} />
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
       </div>
     </div>
   );

@@ -4,8 +4,8 @@ import React, { useState, useEffect } from 'react';
 import { motion } from 'framer-motion';
 import { Star } from 'lucide-react';
 import { authFetch } from '@/utils/authFetch';
+import { API_BASE } from '@/utils/apiBase';
 
-const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000/api';
 
 const ProviderPerformanceChart: React.FC = () => {
   const [providers, setProviders] = useState<{ name: string; jobs: number; rating: number }[]>([]);

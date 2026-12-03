@@ -23,13 +23,13 @@ export default function RootError({
         An unexpected application error occurred. No data was lost. Please try reloading the page.
       </p>
       <div className="flex items-center gap-3">
-        <button
+        <button type="button"
           onClick={() => reset()}
           className="px-6 py-2.5 bg-indigo-600 hover:bg-indigo-700 active:bg-indigo-800 text-white font-semibold text-sm rounded-xl transition shadow hover:shadow-md"
         >
           Try Again
         </button>
-        <button
+        <button type="button"
           onClick={() => (window.location.href = '/')}
           className="px-6 py-2.5 bg-white border border-slate-200 hover:bg-slate-100 text-slate-700 font-semibold text-sm rounded-xl transition"
         >

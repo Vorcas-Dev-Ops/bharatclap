@@ -1,10 +1,13 @@
 import React from 'react';
 import Link from 'next/link';
+import { createMetadata } from '@/utils/seo';
 
-export const metadata = {
-  title: 'Under Maintenance — BharatClap',
-  description: 'BharatClap is undergoing scheduled system upgrades. We will be back online shortly.',
-};
+export const metadata = createMetadata({
+  title: 'Scheduled Maintenance — BharatClap',
+  description: 'BharatClap is undergoing scheduled system upgrades and will be back online shortly.',
+  path: '/maintenance',
+  noIndex: true,
+});
 
 export default function MaintenancePage() {
   return (

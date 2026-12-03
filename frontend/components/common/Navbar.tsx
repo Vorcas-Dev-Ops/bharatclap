@@ -1,7 +1,6 @@
 "use client";
 
 import React, { useState, useEffect, useRef } from "react";
-import { Button } from "antd";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
@@ -42,6 +41,7 @@ import { useSettings } from '@/context/SettingsContext';
 import { useAuth } from '@/context/AuthContext';
 import { apiClient } from "@/config/api";
 import { connectSocket } from "@/services/socket";
+import { hasStoredSession } from "@/utils/sessionToken";
 
 const Navbar = () => {
   const [isLocationModalOpen, setIsLocationModalOpen] = useState(false);
@@ -61,8 +61,8 @@ const Navbar = () => {
   const [unreadNotificationCount, setUnreadNotificationCount] = useState(0);
 
   const fetchUnreadCount = async () => {
-    const token = typeof window !== 'undefined' ? localStorage.getItem('token') : null;
-    if (!token) return;
+
+    if (!hasStoredSession()) return;
     try {
       const res = await apiClient.get('/notifications', { silent: true });
       const data = Array.isArray(res.data) ? res.data : (res.data?.data ?? []);
@@ -96,8 +96,7 @@ const Navbar = () => {
   }, [isLoggedIn, user]);
 
   const syncDefaultAddress = async () => {
-    const token = localStorage.getItem("token");
-    if (!token) return;
+    if (!hasStoredSession()) return;
     try {
       const { apiClient } = await import("@/config/api");
       const res = await apiClient.get('/addresses');
@@ -307,23 +306,23 @@ const Navbar = () => {
     const Icon = item.icon;
     const inner = (
       <span
-        className={`flex items-center gap-3 px-4 py-3 rounded-xl transition-all duration-200 group relative cursor-pointer
+        className={`flex items-center gap-3 px-4 py-3 rounded-xl transition-colors duration-200 group relative cursor-pointer
           ${isActive
-            ? "bg-blue-600/20 text-blue-400 border border-blue-500/30"
-            : "text-gray-400 hover:bg-white/5 hover:text-white"
+            ? "bg-[var(--home-dark-raised)] text-[var(--home-dark-text)] border border-[var(--home-dark-line)]"
+            : "text-[var(--home-dark-mute)] hover:bg-[var(--home-dark-raised)] hover:text-[var(--home-dark-text)]"
           }`}
       >
         {isActive && (
-          <span className="absolute left-0 top-1/4 bottom-1/4 w-[3px] bg-blue-400 rounded-r-full" />
+          <span className="absolute left-0 top-1/4 bottom-1/4 w-[3px] bg-[var(--home-dark-text)] rounded-r-full" />
         )}
-        <span className={`transition-all duration-200 ${isActive ? "text-blue-400" : "group-hover:text-blue-400 group-hover:scale-110"}`}>
-          <Icon size={18} strokeWidth={isActive ? 2.5 : 2} />
+        <span className={isActive ? "text-[var(--home-dark-text)]" : "group-hover:text-[var(--home-dark-text)] transition-colors"}>
+          <Icon size={18} strokeWidth={1.5} />
         </span>
-        <span className={`text-[13px] font-bold tracking-tight flex-1 ${isActive ? "text-blue-300" : ""}`}>
+        <span className={`text-[13px] font-medium flex-1 ${isActive ? "text-[var(--home-dark-text)]" : ""}`}>
           {item.label}
         </span>
         {item.badge !== undefined && (
-          <span className="min-w-[20px] h-5 px-1.5 bg-red-500 text-white text-[10px] font-black rounded-full flex items-center justify-center">
+          <span className="min-w-[20px] h-5 px-1.5 bg-[var(--home-dark-text)] text-[var(--home-dark)] text-[10px] font-medium rounded-full flex items-center justify-center">
             {item.badge}
           </span>
         )}
@@ -333,7 +332,7 @@ const Navbar = () => {
 
     if (item.action) {
       return (
-        <button className="w-full text-left" onClick={() => { item.action(); setIsDrawerOpen(false); }}>
+        <button type="button" className="w-full text-left" onClick={() => { item.action(); setIsDrawerOpen(false); }}>
           {inner}
         </button>
       );
@@ -346,65 +345,64 @@ const Navbar = () => {
   };
 
   const SectionLabel = ({ label }: { label: string }) => (
-    <p className="text-[9px] font-black uppercase tracking-[0.2em] text-gray-600 px-4 pt-5 pb-1">{label}</p>
+    <p className="text-[10px] font-medium tracking-[0.08em] text-[var(--home-dark-mute)] px-4 pt-5 pb-1">{label}</p>
   );
 
   return (
     <>
-      <nav className="fixed top-0 z-50 w-full border-b border-slate-200 bg-white/80 backdrop-blur-md transition-all duration-500">
+      <nav className="fixed top-0 z-50 w-full border-b border-[var(--home-line)] bg-[var(--home-chrome)] backdrop-blur-md transition-colors duration-300">
         <div className="mx-auto flex h-16 max-w-[1600px] items-center justify-between px-6">
 
           {/* Left Side: Hamburger & Brand */}
           <div className="flex items-center gap-4 sm:gap-6 flex-1">
             {/* ponytail: show hamburger for all users on mobile, always for logged-in */}
-            <button
+            <button type="button"
               onClick={() => setIsDrawerOpen(true)}
-              className={`p-2 hover:bg-slate-100 rounded-xl transition-colors ${isLoggedIn ? '' : 'md:hidden'}`}
+              className={`p-2 hover:bg-[var(--home-plinth)] rounded-xl transition-colors ${isLoggedIn ? '' : 'md:hidden'}`}
               aria-label="Open menu"
             >
-              <Menu className="w-6 h-6 text-slate-700" />
+              <Menu className="w-6 h-6 text-[var(--home-ink-2)]" />
             </button>
 
             <Link href="/" className="flex items-center gap-2">
               {platformLogo ? (
-                <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-blue-500 to-blue-700 flex items-center justify-center shadow-lg shadow-blue-500/20 overflow-hidden">
+                <div className="w-10 h-10 rounded-[10px] flex items-center justify-center overflow-hidden">
                   <img src={platformLogo} alt={platformName} className="w-full h-full object-contain" />
                 </div>
               ) : (
-                <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-blue-500 to-blue-700 flex items-center justify-center shadow-lg shadow-blue-500/20 overflow-hidden">
-                  <span className="text-sm font-black text-white">{platformName.substring(0, 2).toUpperCase()}</span>
+                <div className="w-10 h-10 rounded-[10px] bg-[var(--home-accent)] flex items-center justify-center overflow-hidden">
+                  <span className="text-sm font-semibold text-white">{platformName.substring(0, 2).toUpperCase()}</span>
                 </div>
               )}
-              <span className="text-xl font-black text-[#1D2B83] tracking-tighter">{platformName}</span>
+              <span className="text-[19px] font-semibold tracking-[-0.02em] text-[var(--home-ink)]">{platformName}</span>
             </Link>
 
             {/* Location Selector (Active: Bengaluru) */}
-            <div className="h-6 w-px bg-slate-200 hidden md:block" />
-            <button
+            <div className="h-6 w-px bg-[var(--home-line)] hidden md:block" />
+            <button type="button"
               ref={locationBtnRef}
               onClick={() => setIsAddressDropdownOpen((prev) => !prev)}
-              className="hidden md:flex items-center gap-2 group px-3 py-1.5 hover:bg-slate-50 rounded-xl transition-all text-left border border-slate-200/60 bg-white/60"
+              className="hidden md:flex items-center gap-2 group px-3 py-1.5 hover:bg-[var(--home-plinth)] rounded-xl transition-colors text-left border border-[var(--home-line)] bg-transparent"
               title="Current service area: Bengaluru (Active)"
             >
               <div className="flex items-start gap-2">
                 <div className="relative mt-0.5">
-                  <MapPin className="w-4 h-4 text-[#1D2B83]" />
-                  <span className="absolute -top-0.5 -right-0.5 w-2 h-2 bg-emerald-500 rounded-full border border-white" />
+                  <MapPin className="w-4 h-4 text-[var(--home-accent)]" />
                 </div>
                 <div className="flex flex-col max-w-[170px]">
                   <div className="flex items-center gap-1.5">
-                    <span className="text-xs font-bold text-slate-800 leading-tight truncate">
+                    <span className="text-xs font-medium text-[var(--home-ink)] leading-tight truncate">
                       {locationObj ? locationObj.title : "Bengaluru"}
                     </span>
-                    <span className="text-[9px] font-extrabold text-emerald-700 bg-emerald-50 border border-emerald-200/80 px-1.5 py-0.2 rounded uppercase tracking-wider">
+                    <span className="text-[10px] font-medium text-[var(--home-accent)] bg-[var(--home-plinth)] border border-[var(--home-line)] px-1.5 py-0.5 rounded">
                       Active
                     </span>
                   </div>
-                  <span className="text-[10px] font-medium text-slate-500 leading-tight truncate">
+                  <span className="text-[10px] font-medium text-[var(--home-ink-3)] leading-tight truncate">
                     {locationObj?.subtitle || "Serving Bengaluru"}
                   </span>
                 </div>
-                <ChevronDown className={`w-3.5 h-3.5 text-slate-400 mt-1 transition-transform ${isAddressDropdownOpen ? 'rotate-180' : 'group-hover:translate-y-0.5'}`} />
+                <ChevronDown className={`w-3.5 h-3.5 text-[var(--home-ink-3)] mt-1 transition-transform ${isAddressDropdownOpen ? 'rotate-180' : 'group-hover:translate-y-0.5'}`} />
               </div>
             </button>
           </div>
@@ -414,18 +412,18 @@ const Navbar = () => {
             {[
               { href: '/', label: 'Home' },
               { href: '/services', label: 'Services' },
-              { href: '/#how-it-works', label: 'How It Works' },
-              { href: '/about', label: 'About Us' },
+              { href: '/#how-it-works', label: 'How it works' },
+              { href: '/about', label: 'About us' },
               { href: '/contact', label: 'Contact' },
             ].map((item) => {
               const isActive = pathname === item.href;
               return (
                 <Link key={item.href} href={item.href}>
                   <span
-                    className={`text-xs font-bold px-3 py-2 rounded-xl transition-all ${
+                    className={`text-[13px] font-medium px-3 py-2 rounded-lg transition-colors ${
                       isActive
-                        ? 'text-[#1D2B83] bg-blue-50 font-black shadow-sm'
-                        : 'text-slate-600 hover:text-[#1D2B83] hover:bg-slate-50'
+                        ? 'text-[var(--home-accent)] bg-[var(--home-plinth)]'
+                        : 'text-[var(--home-ink-2)] hover:text-[var(--home-accent)] hover:bg-[var(--home-plinth)]'
                     }`}
                   >
                     {item.label}
@@ -438,15 +436,15 @@ const Navbar = () => {
           {/* Right Side: User Actions */}
           <div className="flex items-center justify-end gap-3 sm:gap-4 flex-1">
             {!mounted ? (
-              <div className="w-20 h-8 bg-slate-100 animate-pulse rounded-lg" />
+              <div className="w-20 h-8 bg-[var(--home-plinth)] animate-pulse rounded-lg" />
             ) : isLoggedIn ? (
               <div className="flex items-center gap-2 sm:gap-4">
                 {/* Cart Icon */}
                 <Link href="/user/cart">
-                  <div className="p-2.5 hover:bg-slate-100 rounded-xl transition-all group relative">
-                    <ShoppingCart className="w-5 h-5 text-slate-600 group-hover:text-[#1D2B83]" />
+                  <div className="p-2.5 hover:bg-[var(--home-plinth)] rounded-xl transition-colors group relative">
+                    <ShoppingCart className="w-5 h-5 text-[var(--home-ink-2)] group-hover:text-[var(--home-accent)]" />
                     {itemCount > 0 && (
-                      <span className="absolute top-1 right-1 w-4 h-4 bg-red-500 text-white text-[10px] font-bold rounded-full flex items-center justify-center border-2 border-white animate-in zoom-in duration-300">
+                      <span className="absolute top-1 right-1 w-4 h-4 bg-[var(--home-ink)] text-[var(--home-paper)] text-[10px] font-medium rounded-full flex items-center justify-center border-2 border-[var(--home-paper)] animate-in zoom-in duration-300">
                         {itemCount}
                       </span>
                     )}
@@ -455,10 +453,10 @@ const Navbar = () => {
 
                 {/* Notification Bell Icon */}
                 <Link href="/user/notifications">
-                  <div className="p-2.5 hover:bg-slate-100 rounded-xl transition-all group relative">
-                    <Bell className="w-5 h-5 text-slate-600 group-hover:text-[#1D2B83]" />
+                  <div className="p-2.5 hover:bg-[var(--home-plinth)] rounded-xl transition-colors group relative">
+                    <Bell className="w-5 h-5 text-[var(--home-ink-2)] group-hover:text-[var(--home-accent)]" />
                     {unreadNotificationCount > 0 && (
-                      <span className="absolute top-1 right-1 w-4 h-4 bg-red-500 text-white text-[10px] font-bold rounded-full flex items-center justify-center border-2 border-white animate-in zoom-in duration-300">
+                      <span className="absolute top-1 right-1 w-4 h-4 bg-[var(--home-ink)] text-[var(--home-paper)] text-[10px] font-medium rounded-full flex items-center justify-center border-2 border-[var(--home-paper)] animate-in zoom-in duration-300">
                         {unreadNotificationCount}
                       </span>
                     )}
@@ -466,18 +464,18 @@ const Navbar = () => {
                 </Link>
 
                 <div className="relative">
-                  <button
+                  <button type="button"
                     onClick={() => setIsProfileOpen(!isProfileOpen)}
-                    className={`w-10 h-10 rounded-xl bg-blue-50 border border-blue-100 shadow-sm flex items-center justify-center hover:scale-105 transition-transform cursor-pointer group overflow-hidden ${isProfileOpen ? 'ring-2 ring-blue-100' : ''}`}
+                    className={`w-10 h-10 rounded-xl bg-[var(--home-plinth)] border border-[var(--home-line)] flex items-center justify-center hover:border-[var(--home-ink-3)] transition-colors cursor-pointer group overflow-hidden ${isProfileOpen ? 'ring-2 ring-[var(--home-line)]' : ''}`}
                   >
                     {user?.profile_image && user.profile_image !== "" ? (
                       <img src={user.profile_image} alt={user.name || "Profile"} className="w-full h-full object-cover" />
                     ) : user?.name || user?.email ? (
-                      <span className="text-xs font-black text-[#1D2B83]">
+                      <span className="text-xs font-semibold text-[var(--home-accent)]">
                         {(user.name || user.email || "U").split(" ").map((n: any) => n[0]).join("").toUpperCase().slice(0, 2)}
                       </span>
                     ) : (
-                      <User className="w-5 h-5 text-[#1D2B83]" />
+                      <User className="w-5 h-5 text-[var(--home-accent)]" />
                     )}
                   </button>
 
@@ -490,10 +488,10 @@ const Navbar = () => {
                           animate={{ opacity: 1, y: 0, scale: 1 }}
                           exit={{ opacity: 0, y: 10, scale: 0.95 }}
                           onClick={() => setIsProfileOpen(false)}
-                          className="absolute right-0 mt-2 w-64 bg-white rounded-2xl shadow-2xl border border-slate-100 overflow-hidden z-50 p-2"
+                          className="absolute right-0 mt-2 w-64 bg-[var(--home-raised)] rounded-2xl shadow-lg border border-[var(--home-line)] overflow-hidden z-50 p-2"
                         >
-                          <div className="p-3 mb-2 border-b border-slate-50 flex items-center gap-3">
-                            <div className="w-10 h-10 rounded-lg bg-blue-600 overflow-hidden flex items-center justify-center font-bold text-white text-xs uppercase shadow-inner">
+                          <div className="p-3 mb-2 border-b border-[var(--home-line)] flex items-center gap-3">
+                            <div className="w-10 h-10 rounded-lg bg-[var(--home-accent)] overflow-hidden flex items-center justify-center font-medium text-white text-xs uppercase">
                               {user?.profile_image && user.profile_image !== "" ? (
                                 <img src={user.profile_image} alt="" className="w-full h-full object-cover" />
                               ) : (
@@ -501,32 +499,32 @@ const Navbar = () => {
                               )}
                             </div>
                             <div className="overflow-hidden">
-                              <p className="text-xs font-bold text-slate-800 truncate">{user?.name || "User"}</p>
-                              <p className="text-[10px] text-slate-400 font-bold truncate">{user?.email || "Account details"}</p>
+                              <p className="text-xs font-semibold text-[var(--home-ink)] truncate">{user?.name || "User"}</p>
+                              <p className="text-[10px] text-[var(--home-ink-3)] font-medium truncate">{user?.email || "Account details"}</p>
                             </div>
                           </div>
 
                           <div className="space-y-1">
                             {profileMenuItems.map((item, i) => (
-                              <button
+                              <button type="button"
                                 key={i}
                                 onClick={() => {
                                   setIsProfileOpen(false);
                                   if (item.action) item.action();
                                   else if ((item as any).href) window.location.href = (item as any).href;
                                 }}
-                                className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-slate-600 hover:bg-slate-50 hover:text-[#1D2B83] transition-all group"
+                                className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-[var(--home-ink-2)] hover:bg-[var(--home-plinth)] hover:text-[var(--home-accent)] transition-all group"
                               >
-                                <item.icon className="w-4 h-4 text-slate-400 group-hover:text-[#1D2B83]" />
-                                <span className="text-[13px] font-bold tracking-tight">{item.label}</span>
+                                <item.icon className="w-4 h-4 text-[var(--home-ink-3)] group-hover:text-[var(--home-accent)]" />
+                                <span className="text-[13px] font-medium tracking-tight">{item.label}</span>
                               </button>
                             ))}
                           </div>
 
-                          <div className="mt-2 pt-2 border-t border-slate-50">
-                            <button
+                          <div className="mt-2 pt-2 border-t border-[var(--home-line)]">
+                            <button type="button"
                               onClick={() => { handleLogout(); setIsProfileOpen(false); }}
-                              className="w-full flex items-center gap-3 px-3 py-2.5 text-red-500 hover:bg-red-50 rounded-xl transition-all text-[11px] font-bold uppercase tracking-widest"
+                              className="w-full flex items-center gap-3 px-3 py-2.5 text-[var(--home-alert)] hover:bg-[var(--home-plinth)] rounded-xl transition-colors text-[12.5px] font-medium"
                             >
                               <LogOut size={16} />
                               Sign Out
@@ -539,19 +537,22 @@ const Navbar = () => {
                 </div>
               </div>
             ) : (
-              <div className="hidden md:flex items-center gap-2">
+              <div className="hidden md:flex items-center gap-1">
                 <Link href="/join-as-provider">
-                  <span className="text-xs font-bold text-slate-700 hover:text-blue-600 transition-colors px-3 py-2 cursor-pointer">
-                    Join as a Service Provider
+                  <span className="text-[13px] font-medium text-[var(--home-ink-2)] hover:text-[var(--home-accent)] transition-colors px-3 py-2 cursor-pointer">
+                    Join as a service provider
                   </span>
                 </Link>
                 <Link href="/login">
-                  <Button type="text" className="font-bold text-slate-600 h-10 px-4">LOGIN</Button>
+                  <span className="text-[13px] font-medium text-[var(--home-ink-2)] hover:text-[var(--home-accent)] transition-colors px-3 py-2 cursor-pointer">
+                    Log in
+                  </span>
                 </Link>
-                <Link href="/services">
-                  <Button type="primary" className="bg-[#1D2B83] font-bold h-10 px-6 rounded-xl border-none shadow-lg shadow-blue-900/20">
-                    Book a Service
-                  </Button>
+                <Link
+                  href="/services"
+                  className="nav-cta ml-1 inline-flex h-10 items-center rounded-lg px-4 text-[13px] font-medium"
+                >
+                  Book a service
                 </Link>
               </div>
             )}
@@ -579,25 +580,25 @@ const Navbar = () => {
               animate={{ x: 0 }}
               exit={{ x: "-100%" }}
               transition={{ type: "tween", duration: 0.28, ease: [0.25, 0.1, 0.25, 1] }}
-              className="fixed top-0 left-0 bottom-0 w-[320px] sm:w-[360px] z-[70] bg-[#0D1526] shadow-2xl flex flex-col"
+              className="fixed top-0 left-0 bottom-0 w-[320px] sm:w-[360px] z-[70] bg-[var(--home-dark)] shadow-2xl flex flex-col"
             >
               {/* ── Header: Logo + Close ── */}
-              <div className="flex items-center justify-between px-5 h-16 border-b border-white/5 shrink-0">
+              <div className="flex items-center justify-between px-5 h-16 border-b border-[var(--home-dark-line)] shrink-0">
                 <Link href="/" onClick={() => setIsDrawerOpen(false)} className="flex items-center gap-2.5">
                   {platformLogo ? (
-                    <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-blue-500 to-blue-700 flex items-center justify-center shadow-lg shadow-blue-500/20 overflow-hidden">
+                    <div className="w-8 h-8 rounded-[10px] bg-[var(--home-dark-text)] flex items-center justify-center overflow-hidden">
                       <img src={platformLogo} alt={platformName} className="w-full h-full object-contain" />
                     </div>
                   ) : (
-                    <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-blue-500 to-blue-700 flex items-center justify-center shadow-lg shadow-blue-500/20 overflow-hidden">
-                      <span className="text-white font-black text-base">{platformName.charAt(0).toUpperCase()}</span>
+                    <div className="w-8 h-8 rounded-[10px] bg-[var(--home-dark-text)] flex items-center justify-center overflow-hidden">
+                      <span className="text-[var(--home-dark)] font-semibold text-base">{platformName.charAt(0).toUpperCase()}</span>
                     </div>
                   )}
-                  <span className="text-base font-black text-white tracking-tight">{platformName}</span>
+                  <span className="text-base font-semibold text-[var(--home-dark-text)]">{platformName}</span>
                 </Link>
-                <button
+                <button type="button"
                   onClick={() => setIsDrawerOpen(false)}
-                  className="w-8 h-8 flex items-center justify-center rounded-lg text-gray-400 hover:text-white hover:bg-white/10 transition-all"
+                  className="w-8 h-8 flex items-center justify-center rounded-lg text-[var(--home-dark-mute)] hover:text-[var(--home-dark-text)] hover:bg-[var(--home-dark-raised)] transition-all"
                   aria-label="Close menu"
                 >
                   <X size={18} />
@@ -606,12 +607,12 @@ const Navbar = () => {
 
               {/* ── User Profile Card (logged-in) or Guest CTA (logged-out) ── */}
               {isLoggedIn ? (
-                <div className="px-4 py-4 border-b border-white/5 shrink-0">
-                  <button
+                <div className="px-4 py-4 border-b border-[var(--home-dark-line)] shrink-0">
+                  <button type="button"
                     onClick={() => { setIsProfileModalOpenState(true); setIsDrawerOpen(false); }}
-                    className="w-full flex items-center gap-3 p-3 rounded-2xl bg-white/5 hover:bg-white/10 border border-white/5 hover:border-white/10 transition-all group"
+                    className="w-full flex items-center gap-3 p-3 rounded-2xl bg-[var(--home-dark-raised)] hover:bg-[var(--home-dark-raised-hover)] border border-[var(--home-dark-line)] transition-colors group"
                   >
-                    <div className="w-12 h-12 rounded-xl bg-gradient-to-br from-blue-600 to-indigo-700 overflow-hidden flex items-center justify-center text-white font-black text-lg shadow-lg flex-shrink-0">
+                    <div className="w-12 h-12 rounded-xl bg-[var(--home-dark-text)] overflow-hidden flex items-center justify-center text-[var(--home-dark)] font-semibold text-lg flex-shrink-0">
                       {user?.profile_image && user.profile_image !== "" ? (
                         <img src={user.profile_image} alt="" className="w-full h-full object-cover" />
                       ) : (
@@ -619,33 +620,33 @@ const Navbar = () => {
                       )}
                     </div>
                     <div className="flex-1 text-left overflow-hidden">
-                      <p className="text-sm font-black text-white truncate">{user?.name || "Guest User"}</p>
-                      <p className="text-[11px] text-gray-400 font-semibold truncate">{user?.email || user?.phone || "Tap to view profile"}</p>
+                      <p className="text-sm font-semibold text-[var(--home-dark-text)] truncate">{user?.name || "Guest User"}</p>
+                      <p className="text-[11px] text-[var(--home-dark-mute)] font-medium truncate">{user?.email || user?.phone || "Tap to view profile"}</p>
                       {locationObj && (
                         <div className="flex items-center gap-1 mt-0.5">
-                          <MapPin size={9} className="text-blue-400 flex-shrink-0" />
-                          <span className="text-[10px] text-blue-400 font-semibold truncate">
+                          <MapPin size={9} className="text-[var(--home-dark-mute)] flex-shrink-0" />
+                          <span className="text-[10px] text-[var(--home-dark-mute)] font-semibold truncate">
                             {locationObj.title} {locationObj.subtitle ? `· ${locationObj.subtitle}` : ""}
                           </span>
                         </div>
                       )}
                     </div>
-                    <ChevronRight size={16} className="text-gray-500 group-hover:text-white transition-colors flex-shrink-0" />
+                    <ChevronRight size={16} className="text-[var(--home-dark-mute)] group-hover:text-[var(--home-dark-text)] transition-colors flex-shrink-0" />
                   </button>
                 </div>
               ) : (
-                <div className="px-4 py-4 border-b border-white/5 shrink-0 space-y-2">
-                  <Link href="/services" onClick={() => setIsDrawerOpen(false)} className="block w-full text-center px-4 py-3 bg-[#1D2B83] hover:bg-blue-900 text-white text-sm font-bold rounded-xl transition-all shadow-lg">
-                    Book a Service
+                <div className="px-4 py-4 border-b border-[var(--home-dark-line)] shrink-0 space-y-2">
+                  <Link href="/services" onClick={() => setIsDrawerOpen(false)} className="nav-drawer-cta block w-full rounded-xl px-4 py-3 text-center text-sm font-medium">
+                    Book a service
                   </Link>
-                  <Link href="/login" onClick={() => setIsDrawerOpen(false)} className="block w-full text-center px-4 py-2.5 bg-white/10 hover:bg-white/15 border border-white/10 text-white text-xs font-bold rounded-xl transition-all">
-                    Customer Login
+                  <Link href="/login" onClick={() => setIsDrawerOpen(false)} className="nav-drawer-ghost block w-full rounded-xl border border-[var(--home-dark-line)] px-4 py-2.5 text-center text-xs font-medium">
+                    Customer login
                   </Link>
-                  <Link href="/join-as-provider" onClick={() => setIsDrawerOpen(false)} className="block w-full text-center px-4 py-2.5 bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border border-emerald-500/30 text-xs font-bold rounded-xl transition-all">
-                    Join as a Service Provider
+                  <Link href="/join-as-provider" onClick={() => setIsDrawerOpen(false)} className="nav-drawer-ghost block w-full rounded-xl border border-[var(--home-dark-line)] px-4 py-2.5 text-center text-xs font-medium">
+                    Join as a service provider
                   </Link>
-                  <Link href="/provider/login" onClick={() => setIsDrawerOpen(false)} className="block w-full text-center px-4 py-2 text-slate-400 hover:text-white text-xs font-medium transition-all">
-                    Provider Login →
+                  <Link href="/provider/login" onClick={() => setIsDrawerOpen(false)} className="nav-drawer-quiet block w-full px-4 py-2 text-center text-xs font-medium">
+                    Provider login
                   </Link>
                 </div>
               )}
@@ -656,7 +657,7 @@ const Navbar = () => {
                 {isLoggedIn ? (
                   <>
                     {/* Main Nav */}
-                    <SectionLabel label="Main Menu" />
+                    <SectionLabel label="Main menu" />
                     <nav className="px-3 space-y-0.5">
                       {mainNavItems.map((item) => <DrawerLink key={item.href} item={item} />)}
                     </nav>
@@ -687,15 +688,13 @@ const Navbar = () => {
 
               {/* ── Sticky Logout (logged-in only) ── */}
               {isLoggedIn && (
-                <div className="shrink-0 px-4 py-4 border-t border-white/5 bg-[#0D1526]">
-                  <button
+                <div className="shrink-0 px-4 py-4 border-t border-[var(--home-dark-line)] bg-[var(--home-dark)]">
+                  <button type="button"
                     onClick={() => { handleLogout(); setIsDrawerOpen(false); }}
-                    className="w-full flex items-center gap-3 px-4 py-3 text-red-400 hover:text-red-300 hover:bg-red-500/10 rounded-xl transition-all group border border-transparent hover:border-red-500/20"
+                    className="w-full flex items-center gap-3 px-4 py-3 text-[var(--home-alert)] hover:bg-[var(--home-dark-raised)] rounded-xl transition-colors group border border-transparent hover:border-[var(--home-alert)]"
                   >
-                    <div className="group-hover:scale-110 transition-transform">
-                      <LogOut size={17} />
-                    </div>
-                    <span className="text-[13px] font-bold tracking-tight">Logout</span>
+                    <LogOut size={17} />
+                    <span className="text-[13px] font-medium">Logout</span>
                   </button>
                 </div>
               )}

@@ -21,13 +21,10 @@ import {
 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import { API_URL } from "@/config/api";
+import { authHeaders as sessionAuthHeaders } from "@/utils/sessionToken";
 
 const authHeaders = () => ({
-  Authorization: `Bearer ${
-    (typeof window !== "undefined" &&
-      (localStorage.getItem("token") || localStorage.getItem("jwt"))) ||
-    ""
-  }`,
+  ...sessionAuthHeaders(),
   "Content-Type": "application/json",
 });
 
@@ -218,7 +215,7 @@ export default function KitCollectionPage() {
             </div>
 
             <div className="pt-2">
-              <button
+              <button type="button"
                 onClick={() => router.push("/provider/onboarding/access-plan")}
                 className="inline-flex items-center gap-2.5 px-7 py-3.5 bg-white text-emerald-800 hover:bg-emerald-50 font-black text-sm rounded-2xl shadow-xl transition-all cursor-pointer transform hover:-translate-y-0.5"
               >
@@ -241,7 +238,7 @@ export default function KitCollectionPage() {
                 Payment Successful • Kit Collection Pending
               </div>
 
-              <button
+              <button type="button"
                 onClick={() => fetchCollectionDetails()}
                 disabled={refreshing}
                 className="inline-flex items-center gap-1.5 text-xs text-indigo-200 hover:text-white bg-white/10 hover:bg-white/15 px-3 py-1.5 rounded-xl transition-colors cursor-pointer"
@@ -279,7 +276,7 @@ export default function KitCollectionPage() {
           </div>
 
           <div className="flex flex-col sm:items-end gap-2">
-            <button
+            <button type="button"
               onClick={handleCopyId}
               className="inline-flex items-center gap-2 px-5 py-2.5 bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold rounded-xl transition-all shadow-xs cursor-pointer"
             >
@@ -415,7 +412,7 @@ export default function KitCollectionPage() {
             <span className="text-xs font-bold text-emerald-700">
               ✓ Kit Collection Confirmed
             </span>
-            <button
+            <button type="button"
               onClick={() => router.push("/provider/onboarding/access-plan")}
               className="inline-flex items-center gap-2 px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black rounded-xl shadow-md transition-all cursor-pointer"
             >

@@ -7,7 +7,9 @@ import { API_URL } from "@/config/api";
 import { message } from "antd";
 
 import { validateName, validateEmail, validatePhone, validatePassword } from "@/utils/validation";
+import { otpDeliveryFailure } from "@/utils/otpDelivery";
 import PhoneChangeModal from "@/components/common/PhoneChangeModal";
+import { authHeaders, hasStoredSession } from "@/utils/sessionToken";
 
 interface ProfileModalProps {
   isOpen: boolean;
@@ -59,11 +61,10 @@ const ProfileModal: React.FC<ProfileModalProps> = ({ isOpen, onClose, user, onUp
 
   useEffect(() => {
     const fetchFreshUser = async () => {
-      const token = localStorage.getItem("token");
-      if (!token) return;
+      if (!hasStoredSession()) return;
       try {
         const res = await fetch(`${API_URL}/users/me`, {
-          headers: { Authorization: `Bearer ${token}` },
+          headers: { ...authHeaders() },
         });
         if (res.ok) {
           const freshUser = await res.json();
@@ -120,8 +121,7 @@ const ProfileModal: React.FC<ProfileModalProps> = ({ isOpen, onClose, user, onUp
   };
 
   const handleSave = async () => {
-    const token = localStorage.getItem("token");
-    if (!token) return;
+    if (!hasStoredSession()) return;
 
     // Step 1: Local format validation
     const newErrors: Record<string, string> = {};
@@ -165,7 +165,7 @@ const ProfileModal: React.FC<ProfileModalProps> = ({ isOpen, onClose, user, onUp
           method: "POST",
           headers: {
             "Content-Type": "application/json",
-            Authorization: `Bearer ${token}`,
+            ...authHeaders(),
           },
           body: JSON.stringify(checkBody),
         });
@@ -216,7 +216,7 @@ const ProfileModal: React.FC<ProfileModalProps> = ({ isOpen, onClose, user, onUp
       return;
     }
 
-    await performUpdate(form, token);
+    await performUpdate(form);
   };
 
   const sendOtp = async (targetIdentifier?: string, useEmail?: boolean): Promise<boolean> => {
@@ -224,16 +224,23 @@ const ProfileModal: React.FC<ProfileModalProps> = ({ isOpen, onClose, user, onUp
     const identifier = targetIdentifier || user.email;
     const isEmail = useEmail !== undefined ? useEmail : true;
     try {
-      const token = localStorage.getItem("token");
       const res = await fetch(`${API_URL}/users/send-otp`, {
-        method: "POST",
+        method: 'POST',
         headers: {
           "Content-Type": "application/json",
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          ...authHeaders(),
         },
         body: JSON.stringify({ identifier, useEmail: isEmail, mode: "update" }),
       });
       if (res.ok) {
+        const data = await res.json().catch(() => ({}));
+        const deliveryFailure = otpDeliveryFailure(data);
+        if (deliveryFailure) {
+          // The challenge exists, but the provider refused to send it. Returning
+          // true here would open a code entry for an SMS that is not coming.
+          messageApi.warning(deliveryFailure);
+          return false;
+        }
         messageApi.success(`OTP sent to your ${isEmail ? "email (" + identifier + ")" : "phone number (" + identifier + ")"}`);
         return true;
       } else {
@@ -266,15 +273,14 @@ const ProfileModal: React.FC<ProfileModalProps> = ({ isOpen, onClose, user, onUp
       return;
     }
 
-    const token = localStorage.getItem("token");
-    if (!token || !tempData) return;
+    if (!hasStoredSession() || !tempData) return;
 
     await performUpdate({
       ...tempData,
       emailOtp,
       phoneOtp,
       otp: emailOtp || phoneOtp
-    }, token);
+    });
   };
 
   const handleImagePick = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -290,7 +296,7 @@ const ProfileModal: React.FC<ProfileModalProps> = ({ isOpen, onClose, user, onUp
     e.target.value = "";
   };
 
-  const performUpdate = async (values: any, token: string) => {
+  const performUpdate = async (values: any) => {
     setLoading(true);
     try {
       // Build sanitized payload without sending empty string fields like password: ""
@@ -310,7 +316,7 @@ const ProfileModal: React.FC<ProfileModalProps> = ({ isOpen, onClose, user, onUp
 
       const res = await fetch(`${API_URL}/users/me`, {
         method: "PUT",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+        headers: { "Content-Type": "application/json", ...authHeaders() },
         body: JSON.stringify(body),
       });
       const data = await res.json();
@@ -395,7 +401,7 @@ const ProfileModal: React.FC<ProfileModalProps> = ({ isOpen, onClose, user, onUp
               </div>
 
               {/* Close Button */}
-              <button
+              <button type="button"
                 onClick={onClose}
                 aria-label="Close modal"
                 className="absolute top-3.5 right-3.5 sm:top-4 sm:right-4 w-8 h-8 flex items-center justify-center rounded-full bg-white/15 hover:bg-white/30 border border-white/20 text-white transition-all hover:scale-110 z-20 cursor-pointer"
@@ -576,13 +582,13 @@ const ProfileModal: React.FC<ProfileModalProps> = ({ isOpen, onClose, user, onUp
                   <div className="flex gap-2.5 mt-5">
                     {isEditing ? (
                       <>
-                        <button
+                        <button type="button"
                           onClick={handleCancel}
                           className="flex-1 h-10 sm:h-11 rounded-xl sm:rounded-2xl border border-slate-200 text-slate-600 text-xs sm:text-sm font-bold hover:bg-slate-50 transition-all active:scale-[0.98] cursor-pointer"
                         >
                           Cancel
                         </button>
-                        <button
+                        <button type="button"
                           onClick={handleSave}
                           disabled={loading}
                           className="flex-1 h-10 sm:h-11 rounded-xl sm:rounded-2xl text-white text-xs sm:text-sm font-bold flex items-center justify-center gap-1.5 sm:gap-2 transition-all hover:scale-[1.01] active:scale-[0.98] shadow-lg shadow-indigo-500/25 disabled:opacity-60 cursor-pointer"
@@ -593,7 +599,7 @@ const ProfileModal: React.FC<ProfileModalProps> = ({ isOpen, onClose, user, onUp
                         </button>
                       </>
                     ) : (
-                      <button
+                      <button type="button"
                         onClick={() => setIsEditing(true)}
                         className="flex-1 h-10 sm:h-11 rounded-xl sm:rounded-2xl text-white text-xs sm:text-sm font-bold flex items-center justify-center gap-1.5 sm:gap-2 transition-all hover:scale-[1.01] active:scale-[0.98] shadow-lg shadow-indigo-500/25 cursor-pointer"
                         style={{ background: "linear-gradient(135deg,#4f46e5,#2563eb)" }}
@@ -638,7 +644,7 @@ const ProfileModal: React.FC<ProfileModalProps> = ({ isOpen, onClose, user, onUp
                       <p className="text-[10px] text-slate-400">
                         Sent to: <span className="font-bold text-indigo-600">{tempData?.email || user?.email}</span>
                       </p>
-                      <input
+                      <input aria-label="6-digit Email OTP"
                         maxLength={6}
                         value={emailOtp}
                         onChange={(e) => setEmailOtp(e.target.value.replace(/\D/g, "").slice(0, 6))}
@@ -657,7 +663,7 @@ const ProfileModal: React.FC<ProfileModalProps> = ({ isOpen, onClose, user, onUp
                       <p className="text-[10px] text-slate-400">
                         Sent to: <span className="font-bold text-blue-600">{tempData?.phone}</span>
                       </p>
-                      <input
+                      <input aria-label="6-digit Phone OTP"
                         maxLength={6}
                         value={phoneOtp}
                         onChange={(e) => setPhoneOtp(e.target.value.replace(/\D/g, "").slice(0, 6))}
@@ -668,13 +674,13 @@ const ProfileModal: React.FC<ProfileModalProps> = ({ isOpen, onClose, user, onUp
                   )}
 
                   <div className="flex gap-2 pt-2">
-                    <button
+                    <button type="button"
                       onClick={() => setShowOtp(false)}
                       className="flex-1 h-10 sm:h-11 rounded-xl sm:rounded-2xl border border-slate-200 text-slate-600 text-xs sm:text-sm font-bold hover:bg-slate-50 transition-all cursor-pointer"
                     >
                       Back
                     </button>
-                    <button
+                    <button type="button"
                       onClick={handleOtpVerify}
                       disabled={loading}
                       className="flex-1 h-10 sm:h-11 rounded-xl sm:rounded-2xl text-white text-xs sm:text-sm font-bold flex items-center justify-center gap-2 transition-all shadow-lg disabled:opacity-60 cursor-pointer"
@@ -695,9 +701,8 @@ const ProfileModal: React.FC<ProfileModalProps> = ({ isOpen, onClose, user, onUp
         currentPhone={user?.phone}
         onSuccess={() => {
           setIsPhoneModalOpen(false);
-          const token = localStorage.getItem("token");
-          if (token) {
-            fetch(`${API_URL}/users/me`, { headers: { Authorization: `Bearer ${token}` } })
+          if (hasStoredSession()) {
+            fetch(`${API_URL}/users/me`, { headers: { ...authHeaders() } })
               .then((res) => (res.ok ? res.json() : null))
               .then((freshUser) => {
                 if (freshUser) {

@@ -41,7 +41,7 @@ export const JourneyConfirmationModal: React.FC<JourneyConfirmationModalProps> =
               <p className="text-xs text-slate-500 font-medium">Confirm details before departing</p>
             </div>
           </div>
-          <button 
+          <button type="button" 
             onClick={onClose}
             className="p-2 text-slate-400 hover:text-slate-600 rounded-full hover:bg-slate-100 transition-colors"
           >
@@ -61,11 +61,11 @@ export const JourneyConfirmationModal: React.FC<JourneyConfirmationModalProps> =
           </div>
           <div className="flex items-center justify-between">
             <span className="text-xs font-bold text-slate-400 uppercase tracking-wider">Distance</span>
-            <span className="text-sm font-bold text-slate-800">{booking.estimatedDistance || 4.2} km</span>
+            <span className="text-sm font-bold text-slate-800">{booking.estimatedDistance != null ? `${booking.estimatedDistance} km` : '—'}</span>
           </div>
           <div className="flex items-center justify-between">
             <span className="text-xs font-bold text-slate-400 uppercase tracking-wider">Estimated Travel Time</span>
-            <span className="text-sm font-bold text-emerald-600">{booking.estimatedTravelMinutes || 14} mins</span>
+            <span className="text-sm font-bold text-emerald-600">{booking.estimatedTravelMinutes != null ? `${booking.estimatedTravelMinutes} mins` : '—'}</span>
           </div>
           <div className="flex items-center justify-between pt-1 border-t border-slate-200/60">
             <span className="text-xs font-bold text-slate-400 uppercase tracking-wider">Scheduled Time</span>
@@ -97,13 +97,13 @@ export const JourneyConfirmationModal: React.FC<JourneyConfirmationModalProps> =
 
         {/* Action Buttons */}
         <div className="flex items-center gap-3 pt-2">
-          <button
+          <button type="button"
             onClick={onClose}
             className="flex-1 py-3 px-4 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-sm rounded-xl transition-all"
           >
             Cancel
           </button>
-          <button
+          <button type="button"
             onClick={onConfirmStart}
             className="flex-1 py-3 px-4 bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-sm rounded-xl transition-all shadow-lg shadow-indigo-200 flex items-center justify-center gap-2"
           >

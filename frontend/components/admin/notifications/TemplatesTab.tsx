@@ -1,8 +1,8 @@
 "use client";
 
 import React, { useState, useEffect } from 'react';
-import axios from 'axios';
-import { API_URL } from '@/config/api';
+
+import { API_URL, apiClient } from '@/config/api';
 import {
   FileText,
   Smartphone,
@@ -13,6 +13,7 @@ import {
   Sparkles,
   CheckCircle2
 } from 'lucide-react';
+import { authHeaders } from "@/utils/sessionToken";
 
 interface NotificationTemplate {
   id: string;
@@ -44,9 +45,9 @@ export default function TemplatesTab({ onUseTemplate }: TemplatesTabProps) {
   const fetchTemplates = async () => {
     try {
       setLoading(true);
-      const token = localStorage.getItem('token');
-      const res = await axios.get(`${API_URL}/notifications/templates`, {
-        headers: { Authorization: `Bearer ${token}` }
+
+      const res = await apiClient.get(`${API_URL}/notifications/templates`, {
+        headers: { ...authHeaders() }
       });
       setTemplates(res.data || []);
     } catch (err: any) {
@@ -87,7 +88,7 @@ export default function TemplatesTab({ onUseTemplate }: TemplatesTabProps) {
 
         <div className="flex items-center space-x-2">
           {(['all', 'customer', 'partner'] as const).map((app) => (
-            <button
+            <button type="button"
               key={app}
               onClick={() => setAppFilter(app)}
               className={`px-3 py-1.5 rounded-lg text-xs font-semibold capitalize transition ${
@@ -99,7 +100,7 @@ export default function TemplatesTab({ onUseTemplate }: TemplatesTabProps) {
               {app === 'all' ? 'All Templates' : `${app} App`}
             </button>
           ))}
-          <button
+          <button type="button"
             onClick={fetchTemplates}
             className="p-2 text-slate-500 hover:text-slate-800 hover:bg-slate-100 rounded-lg transition ml-1"
             title="Refresh templates"

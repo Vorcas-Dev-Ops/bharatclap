@@ -7,6 +7,7 @@ import { API_URL, apiClient } from "@/config/api";
 import { clearAuthState } from "@/utils/auth";
 import { getSocket } from "@/services/socket";
 import { startJobRing, stopJobRing } from "@/services/jobRingtone";
+import { hasStoredSession } from "@/utils/sessionToken";
 
 interface TopNavbarProps {
   onOpenSidebar: () => void;
@@ -55,8 +56,7 @@ export default function TopNavbar({ onOpenSidebar }: TopNavbarProps) {
 
   const fetchNotifications = async () => {
     try {
-      const token = localStorage.getItem("token");
-      if (token) {
+      if (hasStoredSession()) {
         const res = await apiClient.get(`/notifications`, { silent: true });
         setNotifications(Array.isArray(res.data) ? res.data : (res.data?.data ?? []));
       }
@@ -68,12 +68,11 @@ export default function TopNavbar({ onOpenSidebar }: TopNavbarProps) {
   useEffect(() => {
     const fetchUserData = async () => {
       try {
-        const token = localStorage.getItem("token");
         const storedUser = localStorage.getItem("user");
         
         if (storedUser) setUser(JSON.parse(storedUser));
 
-        if (token && token !== "pending_auth_token") {
+        if (hasStoredSession()) {
           const response = await apiClient.get(`/users/me`);
           setUser(response.data);
           localStorage.setItem("user", JSON.stringify(response.data));
@@ -85,8 +84,7 @@ export default function TopNavbar({ onOpenSidebar }: TopNavbarProps) {
 
     const fetchProviderStatus = async () => {
       try {
-        const token = localStorage.getItem("token");
-        if (token && token !== "pending_auth_token") {
+        if (hasStoredSession()) {
           const response = await apiClient.get(`/providers/me`);
           setProviderStatus(response.data?.availability_status || "offline");
         }
@@ -128,8 +126,7 @@ export default function TopNavbar({ onOpenSidebar }: TopNavbarProps) {
 
   const handleLogout = async () => {
     try {
-      const token = localStorage.getItem("token");
-      if (token) {
+      if (hasStoredSession()) {
         await apiClient.put(`/providers/availability`, { status: 'offline' });
       }
       await apiClient.post(`/users/logout`, {});
@@ -142,7 +139,6 @@ export default function TopNavbar({ onOpenSidebar }: TopNavbarProps) {
 
   const markAsRead = async (id: string) => {
     try {
-      const token = localStorage.getItem("token");
       await apiClient.put(`/notifications/${id}/read`, {});
       setNotifications(prev => prev.map(n => n._id === id ? { ...n, is_read: true } : n));
     } catch (e) {
@@ -157,7 +153,7 @@ export default function TopNavbar({ onOpenSidebar }: TopNavbarProps) {
       <div className="h-full flex items-center justify-between">
         {/* Left Side */}
         <div className="flex items-center gap-3 md:gap-4">
-          <button 
+          <button type="button" 
             onClick={onOpenSidebar}
             className="lg:hidden p-2 text-slate-500 hover:bg-slate-100 rounded-lg"
           >
@@ -181,7 +177,7 @@ export default function TopNavbar({ onOpenSidebar }: TopNavbarProps) {
         <div className="flex items-center gap-3 md:gap-6">
           {/* Notifications */}
           <div ref={notifRef} className="relative">
-            <button 
+            <button type="button" 
               onClick={() => {
                 const opening = !isNotifOpen;
                 setIsNotifOpen(opening);
@@ -243,7 +239,7 @@ export default function TopNavbar({ onOpenSidebar }: TopNavbarProps) {
                   {providerStatus === 'available' ? '• Online' : '• Offline'}
                 </span>
               </div>
-              <button 
+              <button type="button" 
                 onClick={() => setIsProfileOpen(!isProfileOpen)}
                 className="flex items-center gap-2 p-1 rounded-full hover:bg-slate-50 transition-all border border-slate-100"
               >
@@ -276,7 +272,7 @@ export default function TopNavbar({ onOpenSidebar }: TopNavbarProps) {
                   </div>
                 </div>
                 
-                <button 
+                <button type="button" 
                   onClick={() => {
                     setIsProfileOpen(false);
                     window.dispatchEvent(new CustomEvent('openProviderProfile'));
@@ -297,7 +293,7 @@ export default function TopNavbar({ onOpenSidebar }: TopNavbarProps) {
                 </Link>
 
                 <div className="border-t border-slate-100 mt-1 pt-1">
-                  <button 
+                  <button type="button" 
                     onClick={handleLogout}
                     className="flex w-full items-center gap-3 px-4 py-2.5 text-xs font-bold text-rose-600 hover:bg-rose-50 transition-all"
                   >

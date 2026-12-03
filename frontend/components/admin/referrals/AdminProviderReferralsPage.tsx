@@ -18,6 +18,7 @@ import {
 import { message, Modal } from "antd";
 import { authFetch } from "@/utils/authFetch";
 import { API_URL } from "@/config/api";
+import { downloadCsv } from "@/lib/csv";
 
 export default function AdminProviderReferralsPage() {
   const [loading, setLoading] = useState(true);
@@ -110,14 +111,7 @@ export default function AdminProviderReferralsPage() {
       new Date(r.createdAt).toISOString(),
     ]);
 
-    const csvContent = "data:text/csv;charset=utf-8," + [headers.join(","), ...rows.map((e: any) => e.join(","))].join("\n");
-    const encodedUri = encodeURI(csvContent);
-    const link = document.createElement("a");
-    link.setAttribute("href", encodedUri);
-    link.setAttribute("download", `provider_referrals_report_${Date.now()}.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+    downloadCsv(`provider_referrals_report_${Date.now()}.csv`, headers, rows);
   };
 
   return (
@@ -136,7 +130,7 @@ export default function AdminProviderReferralsPage() {
             </p>
           </div>
 
-          <button
+          <button type="button"
             onClick={handleExportCSV}
             className="px-4 py-2.5 bg-slate-900 hover:bg-black text-white font-bold text-xs rounded-xl transition flex items-center gap-2 shadow-sm"
           >
@@ -182,7 +176,7 @@ export default function AdminProviderReferralsPage() {
               { label: "Rewarded", value: "rewarded" },
               { label: "Fraud Review", value: "fraud_review" },
             ].map((tab) => (
-              <button
+              <button type="button"
                 key={tab.value}
                 onClick={() => handleFilterChange(tab.value)}
                 className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition whitespace-nowrap ${
@@ -199,7 +193,7 @@ export default function AdminProviderReferralsPage() {
           <form onSubmit={handleSearchSubmit} className="flex items-center gap-2">
             <div className="relative flex-1 md:w-64">
               <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" size={14} />
-              <input
+              <input aria-label="Search code (e.g. BCP-AB12CD)"
                 type="text"
                 placeholder="Search code (e.g. BCP-AB12CD)..."
                 value={searchTerm}
@@ -267,13 +261,13 @@ export default function AdminProviderReferralsPage() {
                       <td className="py-4 px-6 text-right">
                         {r.status === "fraud_review" ? (
                           <div className="flex items-center justify-end gap-2">
-                            <button
+                            <button type="button"
                               onClick={() => handleFraudDecision(r._id, "approve")}
                               className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-lg transition flex items-center gap-1"
                             >
                               <CheckCircle2 size={12} /> Clear Flag
                             </button>
-                            <button
+                            <button type="button"
                               onClick={() => handleFraudDecision(r._id, "reject")}
                               className="px-2.5 py-1 bg-red-600 hover:bg-red-700 text-white text-xs font-bold rounded-lg transition flex items-center gap-1"
                             >
@@ -298,14 +292,14 @@ export default function AdminProviderReferralsPage() {
                 Page {referralsData.page} of {referralsData.totalPages} ({referralsData.totalDocs} records)
               </span>
               <div className="flex items-center gap-2">
-                <button
+                <button type="button"
                   disabled={!referralsData.hasPrevPage}
                   onClick={() => fetchReferrals(referralsData.page - 1, statusFilter, searchTerm)}
                   className="px-3 py-1.5 border border-slate-200 text-slate-600 disabled:opacity-40 text-xs font-bold rounded-lg"
                 >
                   Previous
                 </button>
-                <button
+                <button type="button"
                   disabled={!referralsData.hasNextPage}
                   onClick={() => fetchReferrals(referralsData.page + 1, statusFilter, searchTerm)}
                   className="px-3 py-1.5 border border-slate-200 text-slate-600 disabled:opacity-40 text-xs font-bold rounded-lg"

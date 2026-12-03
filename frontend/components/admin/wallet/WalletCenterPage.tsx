@@ -57,7 +57,7 @@ export default function WalletCenterPage() {
             </p>
           </div>
         </div>
-        <button
+        <button type="button"
           onClick={fetchWalletStats}
           className="px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-xs rounded-xl transition flex items-center gap-2 shadow-sm shrink-0"
         >

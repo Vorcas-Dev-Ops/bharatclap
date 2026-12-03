@@ -52,14 +52,14 @@ export default function DeleteServiceModal({
 
         {/* Actions */}
         <div className="grid grid-cols-2 gap-3 pt-2">
-          <button
+          <button type="button"
             onClick={onClose}
             disabled={loading}
             className="px-6 py-3.5 bg-slate-100 text-slate-600 font-bold text-sm rounded-2xl hover:bg-slate-200 transition-all active:scale-[0.98]"
           >
             No, Cancel
           </button>
-          <button
+          <button type="button"
             onClick={onConfirm}
             disabled={loading}
             className="px-6 py-3.5 bg-rose-500 text-white font-bold text-sm rounded-2xl hover:bg-rose-600 transition-all shadow-lg shadow-rose-500/20 active:scale-[0.98] flex items-center justify-center gap-2"

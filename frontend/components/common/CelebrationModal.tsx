@@ -117,7 +117,7 @@ const CelebrationModal: React.FC<CelebrationModalProps> = ({
               {subtitle}
             </p>
 
-            <button
+            <button type="button"
               onClick={onClose}
               className="w-full py-4 bg-[#1D2B83] text-white rounded-2xl font-black text-sm tracking-widest uppercase shadow-lg shadow-blue-900/20 hover:scale-[1.02] active:scale-[0.98] transition-all"
             >

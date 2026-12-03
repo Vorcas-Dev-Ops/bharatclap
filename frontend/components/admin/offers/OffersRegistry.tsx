@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect } from 'react';
 import { Ticket, Search, Plus, Filter, RefreshCw, Tag, Calendar, LayoutGrid, Trash2, Pencil, ExternalLink } from 'lucide-react';
-import axios from 'axios';
+import { apiClient } from '@/config/api';
 import { API_URL } from '../../../config/api';
 import { IOffer, ProviderService } from '../types';
 import Button from '../common/Button';
@@ -11,6 +11,7 @@ import Badge from '../common/Badge';
 import { motion, AnimatePresence } from 'framer-motion';
 import OfferModal from './OfferModal';
 import ConfirmationModal from '../common/ConfirmationModal';
+import { authHeaders } from "@/utils/sessionToken";
 
 const OffersRegistry = () => {
     const [offers, setOffers] = useState<IOffer[]>([]);
@@ -32,11 +33,11 @@ const OffersRegistry = () => {
         try {
             setLoading(true);
             const [offerResp, serviceResp] = await Promise.all([
-                axios.get(`${API_URL}/offers/admin`, {
-                    headers: { Authorization: `Bearer ${localStorage.getItem('token')}` }
+                apiClient.get(`${API_URL}/offers/admin`, {
+                    headers: { ...authHeaders() }
                 }),
-                axios.get(`${API_URL}/provider-services`, {
-                    headers: { Authorization: `Bearer ${localStorage.getItem('token')}` }
+                apiClient.get(`${API_URL}/provider-services`, {
+                    headers: { ...authHeaders() }
                 })
             ]);
             setOffers(offerResp.data);
@@ -50,14 +51,14 @@ const OffersRegistry = () => {
 
     const handleSave = async (formData: any) => {
         try {
-            const token = localStorage.getItem('token');
+
             if (editingOffer) {
-                await axios.put(`${API_URL}/offers/${editingOffer._id}`, formData, {
-                    headers: { Authorization: `Bearer ${token}` }
+                await apiClient.put(`${API_URL}/offers/${editingOffer._id}`, formData, {
+                    headers: { ...authHeaders() }
                 });
             } else {
-                await axios.post(`${API_URL}/offers`, formData, {
-                    headers: { Authorization: `Bearer ${token}` }
+                await apiClient.post(`${API_URL}/offers`, formData, {
+                    headers: { ...authHeaders() }
                 });
             }
             fetchData();
@@ -70,8 +71,8 @@ const OffersRegistry = () => {
     const handleDelete = async () => {
         if (!offerToDelete) return;
         try {
-            await axios.delete(`${API_URL}/offers/${offerToDelete._id}`, {
-                headers: { Authorization: `Bearer ${localStorage.getItem('token')}` }
+            await apiClient.delete(`${API_URL}/offers/${offerToDelete._id}`, {
+                headers: { ...authHeaders() }
             });
             fetchData();
             setOfferToDelete(null);
@@ -100,7 +101,7 @@ const OffersRegistry = () => {
                 <div className="flex flex-col sm:flex-row items-center gap-3 w-full lg:w-auto">
                     <div className="relative group w-full sm:w-80">
                         <Search size={14} className="absolute left-4 top-1/2 -translate-y-1/2 text-gray-400 group-focus-within:text-blue-600 transition-colors" />
-                        <input
+                        <input aria-label="Search codes or campaign IDs"
                             type="text"
                             placeholder="Search codes or campaign IDs..."
                             className="w-full pl-10 pr-4 py-2.5 bg-white border border-gray-100 rounded-2xl text-[11px] font-bold text-gray-800 focus:border-blue-200 transition-all outline-none shadow-sm"
@@ -111,7 +112,7 @@ const OffersRegistry = () => {
                     
                     <div className="flex items-center gap-1.5 p-1 bg-white border border-gray-100 rounded-2xl shadow-sm w-full sm:w-auto overflow-x-auto">
                         {['All', 'Active', 'Inactive'].map(status => (
-                            <button
+                            <button type="button"
                                 key={status}
                                 onClick={() => setFilterStatus(status)}
                                 className={`px-4 py-2 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all whitespace-nowrap ${
@@ -126,7 +127,7 @@ const OffersRegistry = () => {
 
                 {/* Right: Actions */}
                 <div className="flex items-center gap-3 w-full lg:w-auto justify-end">
-                    <button onClick={fetchData} className="p-2.5 bg-white border border-gray-100 rounded-2xl text-gray-400 hover:text-blue-600 hover:shadow-md transition-all shadow-sm">
+                    <button type="button" onClick={fetchData} className="p-2.5 bg-white border border-gray-100 rounded-2xl text-gray-400 hover:text-blue-600 hover:shadow-md transition-all shadow-sm">
                         <RefreshCw size={16} />
                     </button>
                     <Button
@@ -190,13 +191,13 @@ const OffersRegistry = () => {
                             </td>
                             <td className="px-6">
                                 <div className="flex items-center gap-1.5 opacity-0 group-hover:opacity-100 transition-opacity">
-                                    <button 
+                                    <button type="button" 
                                         onClick={() => { setEditingOffer(offer); setIsModalOpen(true); }}
                                         className="p-2 text-blue-600 hover:bg-blue-50 rounded-xl transition-all"
                                     >
                                         <Pencil size={14} />
                                     </button>
-                                    <button 
+                                    <button type="button" 
                                         onClick={() => setOfferToDelete(offer)}
                                         className="p-2 text-red-600 hover:bg-red-50 rounded-xl transition-all"
                                     >

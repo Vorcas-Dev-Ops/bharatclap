@@ -68,7 +68,7 @@ const ProviderCard: React.FC<ProviderCardProps> = ({ provider, onApprove, onReje
             <p className="text-[10px] text-gray-400 font-black uppercase tracking-widest leading-none">Registration</p>
             <p className="text-[13px] font-bold text-gray-700 mt-1.5">{new Date(provider.createdAt).toLocaleDateString()}</p>
          </div>
-         <button 
+         <button type="button" 
            onClick={() => onView(provider)}
            className="w-10 h-10 rounded-xl bg-gray-50 flex items-center justify-center text-gray-400 hover:bg-blue-600 hover:text-white hover:scale-110 active:scale-95 transition-all duration-300 shadow-sm"
          >
@@ -79,13 +79,13 @@ const ProviderCard: React.FC<ProviderCardProps> = ({ provider, onApprove, onReje
       {/* Actions (Only visible for Pending) */}
       {provider.kyc_status === 'pending' && (
         <div className="mt-5 grid grid-cols-2 gap-3 opacity-0 group-hover:opacity-100 transition-opacity duration-300">
-           <button 
+           <button type="button" 
              onClick={() => onApprove(provider)}
              className="flex items-center justify-center gap-2 py-3 bg-green-50 text-green-600 rounded-2xl text-[10px] font-black uppercase tracking-widest hover:bg-green-600 hover:text-white transition-all shadow-sm"
            >
               <CheckCircle2 size={14} /> Approve
            </button>
-           <button 
+           <button type="button" 
              onClick={() => onReject(provider)}
              className="flex items-center justify-center gap-2 py-3 bg-red-50 text-red-600 rounded-2xl text-[10px] font-black uppercase tracking-widest hover:bg-red-600 hover:text-white transition-all shadow-sm"
            >

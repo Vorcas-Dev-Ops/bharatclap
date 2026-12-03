@@ -4,7 +4,8 @@ import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import {
   Search, Filter, RefreshCcw, UserPlus, Briefcase, ChevronLeft, ChevronRight, ChevronDown,
   MapPin, Star, ShieldCheck, Eye, Trash2, Ban, UserCheck, UserX, FileWarning,
-  Power, Award, FileSearch, RotateCcw, ShieldAlert, CheckCircle2, MoreHorizontal, Gift, Copy, Check
+  Power, Award, FileSearch, RotateCcw, ShieldAlert, CheckCircle2, MoreHorizontal, Gift, Copy, Check, Edit,
+  PauseCircle, PlayCircle
 } from 'lucide-react';
 import { Provider } from '../types';
 import ApprovalModal from './ApprovalModal';
@@ -12,6 +13,7 @@ import InviteExpertModal from './InviteExpertModal';
 import ProviderDetailsModal from './ProviderDetailsModal';
 import ProviderServicesModal from './ProviderServicesModal';
 import SubscriptionManagementModal from './SubscriptionManagementModal';
+import DispatchPauseModal from './DispatchPauseModal';
 import WalletAdjustmentModal from './WalletAdjustmentModal';
 import WalletFreezeModal from './WalletFreezeModal';
 import WalletAuditLogModal from './WalletAuditLogModal';
@@ -20,10 +22,22 @@ import Button from '../common/Button';
 import Badge from '../common/Badge';
 import ConfirmationModal from '../common/ConfirmationModal';
 import { motion, AnimatePresence } from 'framer-motion';
-import axios from 'axios';
-import { API_URL } from '@/config/api';
+
+import { API_URL, apiClient } from '@/config/api';
 import { authFetch } from '@/utils/authFetch';
 import { useDebounce } from '@/hooks/useDebounce';
+import { authHeaders } from "@/utils/sessionToken";
+
+/**
+ * A partner has SUBMITTED their application once onboarding_status left
+ * 'DRAFT' — the state every partner is in right after registration. Only a
+ * submitted application can be approved; a registration alone is not an
+ * application.
+ */
+const isSubmittedApplication = (provider: any): boolean => {
+  const status = provider?.onboarding_status;
+  return Boolean(status && status !== 'DRAFT');
+};
 
 const ProviderTable: React.FC = () => {
   const [selectedProvider, setSelectedProvider] = useState<Provider | null>(null);
@@ -61,15 +75,69 @@ const ProviderTable: React.FC = () => {
   // Subscription Modal state
   const [subscriptionModalProvider, setSubscriptionModalProvider] = useState<any | null>(null);
 
+  // Dispatch pause state — pause/resume the dispatch eligibility of ONE
+  // partner. The control has to live on the main partners list too, otherwise
+  // pausing a partner is only reachable from the subscriptions screen.
+  const [pauseModalProvider, setPauseModalProvider] = useState<any | null>(null);
+
   // Wallet Security Modals state
   const [walletAdjustmentProvider, setWalletAdjustmentProvider] = useState<any | null>(null);
   const [walletFreezeProvider, setWalletFreezeProvider] = useState<any | null>(null);
   const [auditLogModalOpen, setAuditLogModalOpen] = useState<boolean>(false);
   const [auditLogProviderId, setAuditLogProviderId] = useState<string | null>(null);
 
+  // Bulk verification selection
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+
+  // Authoritative server counts for the workflow tabs. The badge must never be
+  // a count of the rows that happen to be on the current page — that is what
+  // made "PENDING KYC (6)" sit above an empty queue.
+  const [kycStats, setKycStats] = useState({
+    pending: 0,
+    pendingSubmitted: 0,
+    pendingNotSubmitted: 0,
+    verified: 0,
+    rejected: 0,
+  });
+
+  // Pending-queue sub-filter: all / submitted / not submitted.
+  const [pendingScope, setPendingScope] = useState<'all' | 'submitted' | 'not_submitted'>('all');
+
+  // Feedback for bulk verification actions (e.g. partners skipped because
+  // they never submitted an application).
+  const [bulkNotice, setBulkNotice] = useState('');
+
+  useEffect(() => {
+    // Honour dashboard deep links, e.g. "Approve KYC" → ?filter=pending
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const filterParam = (params.get('filter') || params.get('tab') || '').trim();
+    const allowedTabs = ['pending', 'verified', 'rejected', 'available', 'busy', 'offline', 'All'];
+    if (filterParam && allowedTabs.includes(filterParam)) setActiveTab(filterParam as any);
+    const searchParam = params.get('search');
+    if (searchParam) setSearchTerm(searchParam);
+  }, []);
+
   useEffect(() => {
     // Fetch locations and catalog static options once on mount in parallel
     Promise.all([fetchLocations(), fetchCatalog()]);
+  }, []);
+
+  const fetchKycStats = useCallback(async () => {
+    try {
+      const response = await authFetch(`${API_URL}/providers/admin/kyc-queue-stats`);
+      if (!response || !response.ok) return;
+      const data = await response.json();
+      setKycStats({
+        pending: Number(data?.pending) || 0,
+        pendingSubmitted: Number(data?.pendingSubmitted) || 0,
+        pendingNotSubmitted: Number(data?.pendingNotSubmitted) || 0,
+        verified: Number(data?.verified) || 0,
+        rejected: Number(data?.rejected) || 0,
+      });
+    } catch (error: any) {
+      console.warn('[ProviderTable] KYC queue stats unavailable:', error?.message || error);
+    }
   }, []);
 
   const fetchProviders = useCallback(async (attempt = 1) => {
@@ -80,9 +148,14 @@ const ProviderTable: React.FC = () => {
         limit: String(rowsPerPage),
         status: activeTab === 'All' ? '' : activeTab,
         search: debouncedSearchTerm
-      }).toString();
+      });
+      // The pending queue lists BOTH submitted and not-submitted applications;
+      // this narrows it to one of the two.
+      if (activeTab === 'pending' && pendingScope !== 'all') {
+        queryParams.set('submitted', pendingScope);
+      }
 
-      const response = await authFetch(`${API_URL}/providers?${queryParams}`);
+      const response = await authFetch(`${API_URL}/providers?${queryParams.toString()}`);
       if (!response || !response.ok) {
         if (response?.status === 503 && attempt < 3) {
           setTimeout(() => fetchProviders(attempt + 1), 1000);
@@ -97,11 +170,12 @@ const ProviderTable: React.FC = () => {
       setTotalRows(resData?.total || 0);
       setTotalPages(resData?.pages || Math.ceil((resData?.total || 0) / rowsPerPage) || 1);
       setLoading(false);
+      fetchKycStats();
     } catch (error: any) {
       console.warn('[ProviderTable] Fetch notice:', error?.message || error);
       setLoading(false);
     }
-  }, [currentPage, activeTab, debouncedSearchTerm]);
+  }, [currentPage, activeTab, debouncedSearchTerm, pendingScope, fetchKycStats]);
 
   useEffect(() => {
     fetchProviders();
@@ -109,11 +183,11 @@ const ProviderTable: React.FC = () => {
 
   useEffect(() => {
     setCurrentPage(1);
-  }, [activeTab, debouncedSearchTerm]);
+  }, [activeTab, debouncedSearchTerm, pendingScope]);
 
   const fetchLocations = async () => {
     try {
-      const response = await axios.get(`${API_URL}/locations`);
+      const response = await apiClient.get(`${API_URL}/locations`);
       if (Array.isArray(response.data)) {
         setLocations(response.data.filter((loc: any) => loc.type === 'area'));
       }
@@ -125,9 +199,9 @@ const ProviderTable: React.FC = () => {
   const fetchCatalog = async () => {
     try {
       const [subRes, srvRes, catRes] = await Promise.all([
-        axios.get(`${API_URL}/sub-services?limit=500`),
-        axios.get(`${API_URL}/services`),
-        axios.get(`${API_URL}/categories`)
+        apiClient.get(`${API_URL}/sub-services?limit=500`),
+        apiClient.get(`${API_URL}/services`),
+        apiClient.get(`${API_URL}/categories`)
       ]);
       if (Array.isArray(subRes.data)) setSubservices(subRes.data);
       if (Array.isArray(srvRes.data)) setServices(srvRes.data);
@@ -184,17 +258,20 @@ const ProviderTable: React.FC = () => {
 
   // Stats
   const totalProviders = providers.length;
-  const pendingCount = providers.filter(p => p.kyc_status === 'pending').length;
-  const verifiedCount = providers.filter(p => p.kyc_status === 'verified').length;
-  const rejectedCount = providers.filter(p => p.kyc_status === 'rejected').length;
+  // The badge is the AUTHORITATIVE server count for the pending queue
+  // (GET /providers/admin/kyc-queue-stats). A page-scoped count is what made
+  // the badge disagree with the queue it labelled.
+  const pendingCount = kycStats.pending;
+  const verifiedCount = kycStats.verified;
+  const rejectedCount = kycStats.rejected;
 
   // Server-side pagination returns rowsPerPage items directly
   const currentProviders = filtered;
 
   // Dynamic Column Logic
   const headers = activeTab === 'pending'
-    ? ['#', 'Provider ID', 'Name', 'Service & Area', 'Jobs', 'Success', 'Status', 'Wallet', 'KYC']
-    : ['#', 'Provider ID', 'Name', 'Service & Area', 'Jobs', 'Success', 'Status', 'Wallet', 'KYC', 'Actions'];
+    ? ['', '#', 'Partner ID', 'Name', 'Service & Area', 'Jobs', 'Success', 'Status', 'Wallet', 'KYC']
+    : ['', '#', 'Partner ID', 'Name', 'Service & Area', 'Jobs', 'Success', 'Status', 'Wallet', 'KYC', 'Actions'];
 
 
 
@@ -219,10 +296,10 @@ const ProviderTable: React.FC = () => {
 
   const handleUpdateStatus = async (id: string, newStatus: string, reason?: string) => {
     try {
-      const token = localStorage.getItem('token');
-      await axios.put(`${API_URL}/providers/${id}`,
+
+      await apiClient.put(`${API_URL}/providers/${id}`,
         { status: newStatus, kyc_rejection_reason: reason },
-        { headers: { Authorization: `Bearer ${token}` } }
+        { headers: { ...authHeaders() } }
       );
       fetchProviders();
     } catch (error) {
@@ -253,10 +330,10 @@ const ProviderTable: React.FC = () => {
 
   const handleReleaseProvider = async (provider: any, force = false) => {
     try {
-      const token = localStorage.getItem('token');
-      const response = await axios.post(`${API_URL}/providers/${provider._id}/release`, 
+
+      const response = await apiClient.post(`${API_URL}/providers/${provider._id}/release`, 
         { force },
-        { headers: { Authorization: `Bearer ${token}` } }
+        { headers: { ...authHeaders() } }
       );
       if (response.data?.success) {
         alert(response.data.message || 'Provider released successfully');
@@ -269,6 +346,60 @@ const ProviderTable: React.FC = () => {
       } else {
         alert('Failed to release provider: ' + (error?.response?.data?.message || error.message));
       }
+    }
+  };
+
+  const toggleSelect = (id: string, checked: boolean) => {
+    setSelectedIds(prev => {
+      const next = new Set(prev);
+      if (checked) next.add(id); else next.delete(id);
+      return next;
+    });
+  };
+
+  const handleBulkAction = async (action: 'approved' | 'rejected') => {
+    const ids = Array.from(selectedIds);
+    if (!ids.length) return;
+    setBulkNotice('');
+    let custom_message: string | undefined;
+    if (action === 'rejected') {
+      custom_message = window.prompt('Rejection reason for all selected partners:', 'Documents did not meet verification criteria') || 'Documents did not meet verification criteria';
+    }
+
+    // Approval is only possible for a SUBMITTED application. A partner who
+    // registered but never sent their application (onboarding_status='DRAFT')
+    // is skipped here — the backend rejects that approval as well, so firing
+    // it would only produce a confusing error.
+    const skipped = action === 'approved' ? ids.filter(id => !isSubmittedApplication(providers.find(p => p._id === id))) : [];
+    const targetIds = action === 'approved' ? ids.filter(id => isSubmittedApplication(providers.find(p => p._id === id))) : ids;
+
+    if (action === 'approved' && targetIds.length === 0) {
+      setBulkNotice(
+        `None of the ${ids.length} selected partner${ids.length > 1 ? 's have' : ' has'} submitted an application — nothing was approved.`
+      );
+      return;
+    }
+
+    try {
+      const results = await Promise.allSettled(
+        targetIds.map(id =>
+          apiClient.post(`/providers/${id}/verification-action`, { action_type: action, ...(custom_message ? { custom_message } : {}) })
+        )
+      );
+      const failed = results.filter(r => r.status === 'rejected').length;
+      const done = results.length - failed;
+      setSelectedIds(new Set());
+      fetchProviders();
+
+      const parts: string[] = [
+        `${done} application${done === 1 ? '' : 's'} ${action === 'approved' ? 'approved' : 'rejected'}`,
+      ];
+      if (skipped.length) parts.push(`${skipped.length} skipped (application never submitted)`);
+      if (failed) parts.push(`${failed} failed`);
+      setBulkNotice(parts.join(' · '));
+    } catch (e) {
+      console.error('Bulk verification action failed:', e);
+      setBulkNotice('Bulk verification action failed. Please retry.');
     }
   };
 
@@ -286,7 +417,7 @@ const ProviderTable: React.FC = () => {
 
       {/* Simplified Header */}
       <div>
-        <h1 className="text-3xl font-black text-gray-900 tracking-tight">Provider<span className="text-blue-600">s</span></h1>
+        <h1 className="text-3xl font-black text-gray-900 tracking-tight">Partner<span className="text-blue-600">s</span></h1>
       </div>
 
       {/* Control Rail - High Precision Filters */}
@@ -294,9 +425,9 @@ const ProviderTable: React.FC = () => {
         <div className="flex flex-col xl:flex-row gap-4">
           <div className="relative flex-1 group">
             <Search className="absolute left-4 top-1/2 -translate-y-1/2 text-gray-400 group-focus-within:text-blue-500 transition-colors" size={16} />
-            <input
+            <input aria-label="Search partners (Name, ID, Phone)"
               type="text"
-              placeholder="Search experts (Name, ID, Phone)..."
+              placeholder="Search partners (Name, ID, Phone)..."
               value={searchTerm}
               onChange={e => setSearchTerm(e.target.value)}
               className="w-full pl-10 pr-4 py-3 bg-white border border-gray-100 focus:border-blue-200 focus:ring-4 focus:ring-blue-100/50 rounded-2xl text-[11px] font-bold text-gray-800 transition-all duration-300 shadow-sm"
@@ -318,7 +449,7 @@ const ProviderTable: React.FC = () => {
               </select>
             </div>
             <div className="relative">
-              <button
+              <button type="button"
                 onClick={() => setIsServiceFilterOpen(!isServiceFilterOpen)}
                 className="flex items-center gap-3 pl-10 pr-10 py-3 bg-white border border-gray-100 rounded-2xl text-[10px] font-black uppercase tracking-widest text-gray-600 shadow-sm transition-all hover:border-gray-200 w-full"
               >
@@ -374,7 +505,7 @@ const ProviderTable: React.FC = () => {
               onClick={() => setIsInviteModalOpen(true)}
               className="shadow-lg bg-blue-600 text-[10px] py-3 rounded-2xl hidden md:flex"
             >
-              Invite Expert
+              Invite Partner
             </Button>
           </div>
         </div>
@@ -390,20 +521,70 @@ const ProviderTable: React.FC = () => {
             { id: 'busy', label: 'Busy' },
             { id: 'offline', label: 'Offline' }
           ].map(tab => (
-            <button
+            <button type="button"
               key={tab.id}
               onClick={() => setActiveTab(tab.id as any)}
               className={`pb-3 px-4 text-[10px] font-black uppercase tracking-[0.15em] transition-all relative whitespace-nowrap ${activeTab === tab.id ? 'text-blue-600' : 'text-gray-400 hover:text-gray-600'
                 }`}
             >
               {tab.label}
+              {tab.id === 'pending' && pendingCount > 0 && (
+                <span className="ml-1.5 inline-flex items-center justify-center min-w-[16px] h-4 px-1 rounded-full bg-amber-500 text-white text-[8px] font-black align-middle">{pendingCount}</span>
+              )}
               {activeTab === tab.id && (
                 <motion.div layoutId="activeTab" className="absolute bottom-0 left-0 right-0 h-0.5 bg-blue-600 rounded-full" />
               )}
             </button>
           ))}
         </div>
+
+        {/* Pending queue sub-filter — submitted vs never submitted.
+            The queue lists both; only a submitted application can be approved. */}
+        {activeTab === 'pending' && (
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-[9px] font-black uppercase tracking-[0.15em] text-gray-400">Application</span>
+            {[
+              { id: 'all', label: 'All Pending', count: kycStats.pending },
+              { id: 'submitted', label: 'Submitted only', count: kycStats.pendingSubmitted },
+              { id: 'not_submitted', label: 'Not submitted', count: kycStats.pendingNotSubmitted },
+            ].map(scope => (
+              <button type="button"
+                key={scope.id}
+                onClick={() => setPendingScope(scope.id as any)}
+                className={`px-3 py-1 rounded-full text-[9px] font-black uppercase tracking-wider transition-all ${
+                  pendingScope === scope.id
+                    ? 'bg-blue-600 text-white shadow-sm'
+                    : 'bg-white border border-gray-100 text-gray-500 hover:bg-gray-50'
+                }`}
+              >
+                {scope.label} <span className="opacity-70">({scope.count})</span>
+              </button>
+            ))}
+            <span className="text-[9px] font-bold text-gray-400">
+              Only a submitted application can be approved.
+            </span>
+          </div>
+        )}
       </div>
+
+      {/* Bulk Verification Bar */}
+      {selectedIds.size > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-3 bg-blue-50 border border-blue-100 rounded-2xl px-4 py-3">
+          <span className="text-[11px] font-black text-blue-700">{selectedIds.size} partner{selectedIds.size > 1 ? 's' : ''} selected</span>
+          <div className="flex items-center gap-2">
+            <button type="button" onClick={() => handleBulkAction('approved')} className="px-3 py-1.5 bg-green-600 text-white rounded-xl text-[10px] font-black uppercase tracking-wider hover:bg-green-700 transition-colors">Approve Selected</button>
+            <button type="button" onClick={() => handleBulkAction('rejected')} className="px-3 py-1.5 bg-red-600 text-white rounded-xl text-[10px] font-black uppercase tracking-wider hover:bg-red-700 transition-colors">Reject Selected</button>
+            <button type="button" onClick={() => setSelectedIds(new Set())} className="px-3 py-1.5 bg-white text-gray-500 border border-gray-200 rounded-xl text-[10px] font-black uppercase tracking-wider hover:bg-gray-50 transition-colors">Clear</button>
+          </div>
+        </div>
+      )}
+
+      {bulkNotice && (
+        <div className="flex items-center justify-between gap-3 bg-amber-50 border border-amber-100 rounded-2xl px-4 py-3">
+          <span className="text-[11px] font-bold text-amber-800">{bulkNotice}</span>
+          <button type="button" onClick={() => setBulkNotice('')} className="px-2 py-1 bg-white text-amber-700 border border-amber-200 rounded-lg text-[9px] font-black uppercase tracking-wider hover:bg-amber-50 transition-colors">Dismiss</button>
+        </div>
+      )}
 
       {/* Partner Registry Table */}
       <div className="bg-white rounded-3xl border border-gray-100 shadow-sm overflow-hidden min-h-[460px] flex flex-col">
@@ -416,7 +597,7 @@ const ProviderTable: React.FC = () => {
               {currentProviders.length === 0 ? (
                 <tr>
                   <td colSpan={headers.length} className="text-center py-16 text-gray-400 font-bold">
-                    No experts/providers found matching the current filters.
+                    No partners found matching the current filters.
                   </td>
                 </tr>
               ) : (
@@ -431,6 +612,15 @@ const ProviderTable: React.FC = () => {
                       key={provider._id}
                       className="hover:bg-blue-50/20 transition-all group/row border-b border-gray-50 last:border-0 text-[11px]"
                     >
+                      {/* Column: Bulk select */}
+                      <td className="px-1.5 py-2 text-center w-6">
+                        <input
+                          type="checkbox"
+                          checked={selectedIds.has(provider._id)}
+                          onChange={(e) => toggleSelect(provider._id, e.target.checked)}
+                          className="rounded border-gray-300 cursor-pointer"
+                        />
+                      </td>
                       {/* Column 0: SL. NO. */}
                       <td className="px-2 py-2 font-black text-gray-400 text-[10px] text-center w-8 whitespace-nowrap">
                         {slNo}
@@ -503,7 +693,7 @@ const ProviderTable: React.FC = () => {
                         : allLocIds.length > 0 ? `${allLocIds.length} Area${allLocIds.length > 1 ? 's' : ''}` : 'All Areas';
 
                       return (
-                        <button
+                        <button type="button"
                           onClick={() => setSelectedProviderServices(provider)}
                           className="group flex flex-col items-start p-1 rounded-lg hover:bg-indigo-50/80 border border-transparent hover:border-indigo-100 transition-all text-left cursor-pointer max-w-[130px]"
                           title="Click to view portfolio & services"
@@ -537,7 +727,7 @@ const ProviderTable: React.FC = () => {
                           ? `${Math.round(((provider.completed_jobs || 0) / provider.total_jobs) * 100)}%`
                           : provider.overall_rating
                             ? `${Math.round((provider.overall_rating / 5) * 100)}%`
-                            : '100%'}
+                            : '—'}
                       </span>
                     </div>
                   </td>
@@ -548,6 +738,11 @@ const ProviderTable: React.FC = () => {
                       <span className="text-green-600 px-1 py-0.5 bg-green-50 rounded border border-green-200">Available</span>
                     ) : (
                       <span className="text-gray-500 px-1 py-0.5 bg-gray-50 rounded border border-gray-200">Offline</span>
+                    )}
+                    {provider.dispatch_paused && (
+                      <span className="block mt-0.5 text-rose-600 px-1 py-0.5 bg-rose-50 rounded border border-rose-200">
+                        Dispatch Paused
+                      </span>
                     )}
                   </td>
                   <td className="px-1.5 py-2 whitespace-nowrap">
@@ -576,21 +771,40 @@ const ProviderTable: React.FC = () => {
                     </div>
                   </td>
                   <td className="px-1.5 py-2 whitespace-nowrap">
-                    <Badge variant={provider.kyc_status === 'verified' ? 'success' : provider.kyc_status === 'pending' ? 'warning' : 'danger'}>
-                      {provider.kyc_status}
-                    </Badge>
+                    <div className="flex flex-col gap-0.5 items-start">
+                      <Badge variant={provider.kyc_status === 'verified' ? 'success' : provider.kyc_status === 'pending' ? 'warning' : 'danger'}>
+                        {provider.kyc_status}
+                      </Badge>
+                      {provider.kyc_status === 'pending' && (
+                        <span className={`px-1 py-0.2 text-[7.5px] font-black uppercase tracking-wider rounded border ${
+                          isSubmittedApplication(provider)
+                            ? 'bg-blue-50 text-blue-700 border-blue-200'
+                            : 'bg-slate-50 text-slate-500 border-slate-200'
+                        }`}>
+                          {isSubmittedApplication(provider) ? 'Submitted' : 'Not submitted'}
+                        </span>
+                      )}
+                    </div>
                   </td>
                   <td className="px-1.5 py-2 whitespace-nowrap">
                     <div className="flex items-center justify-center gap-0.5">
-                      <button onClick={() => setSelectedProvider(provider)} className="p-1 text-blue-600 hover:bg-blue-50 rounded-md transition-all" title="View Details/Approve"><Eye size={12} /></button>
-                      <button onClick={() => setSubscriptionModalProvider(provider)} className="p-1 text-indigo-600 hover:bg-indigo-50 rounded-md transition-all" title="Manage Subscription & Free Access"><Gift size={12} /></button>
-                      <button onClick={() => setWalletAdjustmentProvider(provider)} className="p-1 text-emerald-600 hover:bg-emerald-50 rounded-md transition-all font-black text-[10px]" title="Credit / Debit Wallet">₹</button>
-                      <button onClick={() => setWalletFreezeProvider(provider)} className={`p-1 rounded-md transition-all ${provider.walletStatus === 'frozen_manual' || provider.walletStatus === 'frozen_auto' ? 'text-red-600 hover:bg-red-50 font-black' : 'text-slate-600 hover:bg-slate-100'}`} title="Freeze / Unfreeze Wallet (Super Admin Only)"><Ban size={12} /></button>
-                      <button onClick={() => { setAuditLogProviderId(provider._id); setAuditLogModalOpen(true); }} className="p-1 text-amber-600 hover:bg-amber-50 rounded-md transition-all" title="View Immutable Audit Logs"><FileSearch size={12} /></button>
+                      <button type="button" onClick={() => setSelectedProvider(provider)} className="p-1 text-blue-600 hover:bg-blue-50 rounded-md transition-all" title="Review & Approve"><Eye size={12} /></button>
+                      <button type="button" onClick={() => setEditingProvider(provider)} className="p-1 text-gray-600 hover:bg-gray-100 rounded-md transition-all" title="Edit Details"><Edit size={12} /></button>
+                      <button type="button" onClick={() => setSubscriptionModalProvider(provider)} className="p-1 text-indigo-600 hover:bg-indigo-50 rounded-md transition-all" title="Manage Subscription & Free Access"><Gift size={12} /></button>
+                      <button type="button"
+                        onClick={() => setPauseModalProvider(provider)}
+                        className={`p-1 rounded-md transition-all ${provider.dispatch_paused ? 'text-emerald-600 hover:bg-emerald-50' : 'text-amber-600 hover:bg-amber-50'}`}
+                        title={provider.dispatch_paused ? 'Resume Dispatch' : 'Pause Dispatch'}
+                      >
+                        {provider.dispatch_paused ? <PlayCircle size={12} /> : <PauseCircle size={12} />}
+                      </button>
+                      <button type="button" onClick={() => setWalletAdjustmentProvider(provider)} className="p-1 text-emerald-600 hover:bg-emerald-50 rounded-md transition-all font-black text-[10px]" title="Credit / Debit Wallet">₹</button>
+                      <button type="button" onClick={() => setWalletFreezeProvider(provider)} className={`p-1 rounded-md transition-all ${provider.walletStatus === 'frozen_manual' || provider.walletStatus === 'frozen_auto' ? 'text-red-600 hover:bg-red-50 font-black' : 'text-slate-600 hover:bg-slate-100'}`} title="Freeze / Unfreeze Wallet (Super Admin Only)"><Ban size={12} /></button>
+                      <button type="button" onClick={() => { setAuditLogProviderId(provider._id); setAuditLogModalOpen(true); }} className="p-1 text-amber-600 hover:bg-amber-50 rounded-md transition-all" title="View Immutable Audit Logs"><FileSearch size={12} /></button>
                       {provider.isBusy && (
-                        <button onClick={() => handleReleaseProvider(provider)} className="p-0.5 text-amber-600 hover:bg-amber-50 border border-amber-200 rounded-md transition-all text-[7px] font-black uppercase tracking-wider px-1" title="Release Busy Provider">Release</button>
+                        <button type="button" onClick={() => handleReleaseProvider(provider)} className="p-0.5 text-amber-600 hover:bg-amber-50 border border-amber-200 rounded-md transition-all text-[7px] font-black uppercase tracking-wider px-1" title="Release Busy Provider">Release</button>
                       )}
-                      <button onClick={() => setProviderToDelete(provider)} className="p-1 text-red-500 hover:bg-red-50 rounded-md transition-all" title="Delete"><Trash2 size={12} /></button>
+                      <button type="button" onClick={() => setProviderToDelete(provider)} className="p-1 text-red-500 hover:bg-red-50 rounded-md transition-all" title="Delete"><Trash2 size={12} /></button>
                     </div>
                   </td>
                 </motion.tr>
@@ -605,7 +819,7 @@ const ProviderTable: React.FC = () => {
         <div className="p-5 border-t border-gray-50 flex flex-col items-center gap-6 bg-gray-50/30">
           <div className="flex flex-col items-center gap-4 w-full">
             <div className="flex items-center gap-2">
-              <button
+              <button type="button"
                 onClick={handlePrev}
                 disabled={currentPage === 1}
                 className="p-1.5 rounded-lg bg-white border border-gray-100 text-gray-400 hover:text-blue-600 disabled:opacity-30 shadow-sm transition-all"
@@ -615,7 +829,7 @@ const ProviderTable: React.FC = () => {
 
               <div className="flex items-center gap-1">
                 {Array.from({ length: totalPages }, (_, i) => i + 1).map((page) => (
-                  <button
+                  <button type="button"
                     key={page}
                     onClick={() => setCurrentPage(page)}
                     className={`min-w-[28px] h-7 px-2 rounded-lg text-[9px] font-black uppercase tracking-widest transition-all duration-300 shadow-sm border ${currentPage === page
@@ -628,7 +842,7 @@ const ProviderTable: React.FC = () => {
                 ))}
               </div>
 
-              <button
+              <button type="button"
                 onClick={handleNext}
                 disabled={currentPage === totalPages || totalPages === 0}
                 className="p-1.5 rounded-lg bg-white border border-gray-100 text-gray-400 hover:text-blue-600 disabled:opacity-30 shadow-sm transition-all"
@@ -647,12 +861,21 @@ const ProviderTable: React.FC = () => {
         onAdd={handleAddProvider}
       />
 
-      {/* Verification Action / Details Modal */}
+      {/* Partner Verification Review — single approval component */}
       {selectedProvider && (
-        <ProviderDetailsModal
-          isOpen={!!selectedProvider}
+        <ApprovalModal
           provider={selectedProvider}
           onClose={() => setSelectedProvider(null)}
+          onRefresh={fetchProviders}
+        />
+      )}
+
+      {/* Partner Details Editor */}
+      {editingProvider && (
+        <ProviderDetailsModal
+          isOpen={!!editingProvider}
+          provider={editingProvider}
+          onClose={() => setEditingProvider(null)}
           onUpdateComplete={fetchProviders}
         />
       )}
@@ -677,6 +900,19 @@ const ProviderTable: React.FC = () => {
           isOpen={!!subscriptionModalProvider}
           onClose={() => setSubscriptionModalProvider(null)}
           onSuccess={fetchProviders}
+        />
+      )}
+
+      {/* Dispatch Pause / Resume Modal — one partner at a time */}
+      {pauseModalProvider && (
+        <DispatchPauseModal
+          provider={pauseModalProvider}
+          isOpen={!!pauseModalProvider}
+          onClose={() => setPauseModalProvider(null)}
+          onSuccess={() => {
+            setPauseModalProvider(null);
+            fetchProviders();
+          }}
         />
       )}
 

@@ -63,14 +63,14 @@ export default function ToggleServiceModal({
 
         {/* Actions */}
         <div className="grid grid-cols-2 gap-3 pt-2">
-          <button
+          <button type="button"
             onClick={onClose}
             disabled={loading}
             className="px-6 py-3.5 bg-slate-100 text-slate-600 font-bold text-sm rounded-2xl hover:bg-slate-200 transition-all active:scale-[0.98]"
           >
             Cancel
           </button>
-          <button
+          <button type="button"
             onClick={onConfirm}
             disabled={loading}
             className={`px-6 py-3.5 text-white font-bold text-sm rounded-2xl transition-all shadow-lg active:scale-[0.98] flex items-center justify-center gap-2 ${

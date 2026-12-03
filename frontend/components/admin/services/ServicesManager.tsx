@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect } from 'react';
 import { apiClient } from '@/config/api';
+import { entityId, categoryName, serviceName, subServiceName } from '@/utils/entity';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   ChevronRight,
@@ -22,7 +23,10 @@ import {
   Tags,
   Users,
   CornerDownRight,
-  ArrowLeft
+  ArrowLeft,
+  AlertTriangle,
+  FileText,
+  Link2
 } from 'lucide-react';
 
 import Button from '../common/Button';
@@ -31,6 +35,8 @@ import CategoryModal from '../categories/CategoryModal';
 import ServiceModal from './ServiceModal';
 import SubServiceModal from '../sub-services/SubServiceModal';
 import CategoryIcon from '@/components/common/CategoryIcon';
+import RelatedServicesModal from './RelatedServicesModal';
+import ServiceContentModal from './ServiceContentModal';
 
 type ViewState = "category" | "service";
 
@@ -41,7 +47,7 @@ type ViewState = "category" | "service";
 const StatusToggle = ({ status, onClick }: { status: string, onClick: (e: React.MouseEvent) => void }) => {
   const isActive = status === 'active';
   return (
-    <button
+    <button type="button"
       onClick={onClick}
       className={`relative w-12 h-6 flex items-center p-0.5 rounded-full transition-all duration-300 shadow-inner ${isActive ? 'bg-green-600' : 'bg-red-500'}`}
       title={isActive ? 'Active - click to deactivate' : 'Inactive - click to activate'}
@@ -65,7 +71,7 @@ const ActionButtons = ({
   size?: "sm" | "xs"
 }) => (
   <div className="flex gap-1.5">
-    <button 
+    <button type="button" 
       onClick={onEdit} 
       className={`flex items-center gap-1 rounded-xl bg-blue-50 text-blue-600 hover:bg-blue-600 hover:text-white transition-all font-black uppercase tracking-wider ${
         size === "xs" ? "px-2.5 py-1 text-[9px]" : "px-3 py-1.5 text-[10px]"
@@ -73,7 +79,7 @@ const ActionButtons = ({
     >
       <Pencil size={size === "xs" ? 10 : 12} /> Edit
     </button>
-    <button 
+    <button type="button" 
       onClick={onDelete} 
       className={`flex items-center gap-1 rounded-xl bg-red-50 text-red-500 hover:bg-red-500 hover:text-white transition-all font-black uppercase tracking-wider ${
         size === "xs" ? "px-2.5 py-1 text-[9px]" : "px-3 py-1.5 text-[10px]"
@@ -113,12 +119,14 @@ export default function ServicesManager() {
 
   const [deleteItem, setDeleteItem] = useState<{type: "category" | "service" | "subservice", data: any} | null>(null);
   const [statusItem, setStatusItem] = useState<{type: "category" | "service" | "subservice", data: any} | null>(null);
+  const [relatedService, setRelatedService] = useState<any>(null);
+  const [contentService, setContentService] = useState<any>(null);
 
   useEffect(() => {
     if (view === "category") {
       fetchCategories();
     } else if (view === "service" && selectedCategory) {
-      const catId = selectedCategory.id || selectedCategory._id;
+      const catId = entityId(selectedCategory);
       if (catId) {
         fetchCategoryHierarchy(catId);
       }
@@ -171,7 +179,7 @@ export default function ServicesManager() {
   const confirmDelete = async () => {
     if (!deleteItem) return;
     const { type, data } = deleteItem;
-    const itemId = data.id || data._id;
+    const itemId = entityId(data);
     try {
       if (type === "category") {
         await apiClient.delete(`/categories/${itemId}`);
@@ -180,12 +188,12 @@ export default function ServicesManager() {
       } else if (type === "service") {
         await apiClient.delete(`/services/${itemId}`);
         setDeleteItem(null);
-        const catId = selectedCategory?.id || selectedCategory?._id;
+        const catId = entityId(selectedCategory);
         if (catId) fetchCategoryHierarchy(catId);
       } else if (type === "subservice") {
         await apiClient.delete(`/sub-services/${itemId}`);
         setDeleteItem(null);
-        const catId = selectedCategory?.id || selectedCategory?._id;
+        const catId = entityId(selectedCategory);
         if (catId) fetchCategoryHierarchy(catId);
       }
     } catch (error: any) {
@@ -198,7 +206,7 @@ export default function ServicesManager() {
   const confirmStatusChange = async () => {
     if (!statusItem) return;
     const { type, data } = statusItem;
-    const itemId = data.id || data._id;
+    const itemId = entityId(data);
     const newStatus = data.status === 'active' ? 'inactive' : 'active';
     try {
       if (type === "category") {
@@ -208,12 +216,12 @@ export default function ServicesManager() {
       } else if (type === "service") {
         await apiClient.put(`/services/${itemId}`, { status: newStatus });
         setStatusItem(null);
-        const catId = selectedCategory?.id || selectedCategory?._id;
+        const catId = entityId(selectedCategory);
         if (catId) fetchCategoryHierarchy(catId);
       } else if (type === "subservice") {
         await apiClient.put(`/sub-services/${itemId}`, { status: newStatus });
         setStatusItem(null);
-        const catId = selectedCategory?.id || selectedCategory?._id;
+        const catId = entityId(selectedCategory);
         if (catId) fetchCategoryHierarchy(catId);
       }
     } catch (error: any) {
@@ -226,7 +234,7 @@ export default function ServicesManager() {
   const handleSaveCategory = async (data: any) => {
     try {
       if (editingCategory) {
-        const catId = editingCategory.id || editingCategory._id;
+        const catId = entityId(editingCategory);
         await apiClient.put(`/categories/${catId}`, data);
       } else {
         await apiClient.post('/categories', data);
@@ -244,7 +252,7 @@ export default function ServicesManager() {
   const handleSaveService = async (data: any) => {
     try {
       if (editingService) {
-        const srvId = editingService.id || editingService._id;
+        const srvId = entityId(editingService);
         await apiClient.put(`/services/${srvId}`, data);
       } else {
         await apiClient.post('/services', data);
@@ -263,7 +271,7 @@ export default function ServicesManager() {
   const handleSaveSubService = async (data: any) => {
     try {
       if (editingSubService) {
-        const subId = editingSubService.id || editingSubService._id;
+        const subId = entityId(editingSubService);
         await apiClient.put(`/sub-services/${subId}`, data);
       } else {
         await apiClient.post('/sub-services', data);
@@ -284,7 +292,7 @@ export default function ServicesManager() {
     return subServices.filter(sub => {
       let sid = '';
       if (sub.service_id && typeof sub.service_id === 'object') {
-        sid = sub.service_id.id || sub.service_id._id || '';
+        sid = entityId(sub.service_id);
       } else if (sub.service_id) {
         sid = String(sub.service_id);
       }
@@ -293,16 +301,16 @@ export default function ServicesManager() {
   };
 
   const filteredCategories = categories.filter(c => 
-    (c.category_name || c.name || "").toLowerCase().includes(searchTerm.toLowerCase())
+    categoryName(c).toLowerCase().includes(searchTerm.toLowerCase())
   );
 
   const filteredServices = services.filter(s => {
     const term = searchTerm.toLowerCase();
-    const serviceNameMatches = (s.service_name || s.name || "").toLowerCase().includes(term);
-    const sId = s.id || s._id;
+    const serviceNameMatches = serviceName(s).toLowerCase().includes(term);
+    const sId = entityId(s);
     const subservicesForThis = getSubservicesForService(sId);
     const subserviceMatches = subservicesForThis.some(sub => 
-      (sub.subservice_name || sub.name || "").toLowerCase().includes(term)
+      subServiceName(sub).toLowerCase().includes(term)
     );
     return serviceNameMatches || subserviceMatches;
   });
@@ -343,9 +351,15 @@ export default function ServicesManager() {
         <h3 className="text-lg font-black text-gray-900 group-hover:text-blue-600 transition-colors capitalize tracking-tight mb-2">
           {catName}
         </h3>
-        <p className="text-[11px] font-bold text-gray-500 line-clamp-2 leading-relaxed flex-1">
-          {item.description || 'No description provided.'}
-        </p>
+        {item.description ? (
+          <p className="text-[11px] font-bold text-gray-500 line-clamp-2 leading-relaxed flex-1">
+            {item.description}
+          </p>
+        ) : (
+          <p className="text-[11px] font-bold text-amber-600 flex items-center gap-1.5 flex-1">
+            <AlertTriangle size={12} /> Description missing — customers see this card without context.
+          </p>
+        )}
         
         <div className="mt-4 pt-4 border-t border-gray-100 flex items-center justify-between">
           <div className="text-[10px] font-black uppercase tracking-wider flex items-center gap-1.5 text-gray-500">
@@ -406,9 +420,18 @@ export default function ServicesManager() {
                 <h2 className="text-2xl md:text-3xl font-black tracking-tight text-white mt-1 capitalize">
                   {catName}
                 </h2>
-                <p className="text-xs text-blue-200/80 font-medium mt-1 max-w-xl line-clamp-2">
-                  {selectedCategory.description || 'Manage all service packages and sub-service offerings in this category.'}
-                </p>
+                {selectedCategory.description ? (
+                  <p className="text-xs text-blue-200/80 font-medium mt-1 max-w-xl line-clamp-2">
+                    {selectedCategory.description}
+                  </p>
+                ) : (
+                  <button type="button"
+                    onClick={() => { setEditingCategory(selectedCategory); setIsCategoryModalOpen(true); }}
+                    className="mt-1 flex items-center gap-1.5 text-[11px] font-bold text-amber-300 hover:text-amber-200 transition-colors"
+                  >
+                    <AlertTriangle size={12} /> No category description yet — add one so the customer app has context
+                  </button>
+                )}
               </div>
             </div>
 
@@ -420,6 +443,16 @@ export default function ServicesManager() {
               <div className="bg-white/10 backdrop-blur px-4 py-2 rounded-xl border border-white/10 text-center">
                 <div className="text-xl font-black text-emerald-300">{subServices.length}</div>
                 <div className="text-[9px] font-bold uppercase tracking-wider text-emerald-200">Sub-services</div>
+              </div>
+              <div
+                className={`bg-white/10 backdrop-blur px-4 py-2 rounded-xl border text-center ${subServices.length > 0 && subServices.filter((s: any) => s.description).length === subServices.length ? 'border-white/10' : 'border-amber-300/40'}`}
+                title="Sub-services that have customer-facing description copy"
+              >
+                <div className={`text-xl font-black flex items-center justify-center gap-1 ${subServices.length > 0 && subServices.filter((s: any) => s.description).length === subServices.length ? 'text-sky-300' : 'text-amber-300'}`}>
+                  <FileText size={14} />
+                  {subServices.length === 0 ? '—' : `${subServices.filter((s: any) => s.description).length}/${subServices.length}`}
+                </div>
+                <div className="text-[9px] font-bold uppercase tracking-wider text-blue-200">Described</div>
               </div>
               <Button
                 variant="primary"
@@ -463,17 +496,17 @@ export default function ServicesManager() {
             </div>
           ) : (
             filteredServices.map((service, index) => {
-              const sId = service.id || service._id;
-              const sName = service.service_name || service.name || 'Service';
+              const sId = entityId(service);
+              const sName = serviceName(service) || 'Service';
               const serviceSubServices = getSubservicesForService(sId);
 
               return (
                 <div 
                   key={sId}
-                  className="bg-white rounded-[2rem] border border-gray-100 shadow-sm overflow-hidden transition-all hover:border-blue-100"
+                  className="bg-white rounded-2xl sm:rounded-[2rem] border border-gray-100 shadow-sm overflow-hidden transition-all hover:border-blue-100"
                 >
                   {/* Service Row (Parent Header) */}
-                  <div className="p-6 bg-gradient-to-r from-gray-50/70 via-white to-gray-50/40 border-b border-gray-100">
+                  <div className="p-4 sm:p-6 bg-gradient-to-r from-gray-50/70 via-white to-gray-50/40 border-b border-gray-100">
                     <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
                       
                       {/* Service Info */}
@@ -515,9 +548,15 @@ export default function ServicesManager() {
                           <h3 className="text-lg font-black text-gray-900 capitalize tracking-tight mt-0.5">
                             {sName}
                           </h3>
-                          <p className="text-[11px] font-bold text-gray-500 line-clamp-1 max-w-xl">
-                            {service.description || 'Standard service offering.'}
-                          </p>
+                          {service.description ? (
+                            <p className="text-[11px] font-bold text-gray-500 line-clamp-2 max-w-xl">
+                              {service.description}
+                            </p>
+                          ) : (
+                            <p className="text-[11px] font-bold text-amber-600 flex items-center gap-1.5">
+                              <AlertTriangle size={11} /> No description — edit this service to complete the catalog copy
+                            </p>
+                          )}
                         </div>
                       </div>
 
@@ -538,7 +577,7 @@ export default function ServicesManager() {
                           onClick={() => setStatusItem({ type: 'service', data: service })} 
                         />
 
-                        <button
+                        <button type="button"
                           onClick={() => {
                             setEditingSubService(null);
                             setSubServiceParentService(service);
@@ -548,6 +587,22 @@ export default function ServicesManager() {
                           title="Add sub-service under this service"
                         >
                           <Plus size={12} /> Add Sub-service
+                        </button>
+
+                        <button type="button"
+                          onClick={() => setRelatedService(service)}
+                          className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-violet-50 text-violet-700 hover:bg-violet-600 hover:text-white transition-all text-[10px] font-black uppercase tracking-wider"
+                          title="Choose the services recommended under 'You may also need'"
+                        >
+                          <Link2 size={12} /> Related
+                        </button>
+
+                        <button type="button"
+                          onClick={() => setContentService(service)}
+                          className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-50 text-amber-700 hover:bg-amber-600 hover:text-white transition-all text-[10px] font-black uppercase tracking-wider"
+                          title="Write what customers see on this service's sheet: how it works, aftercare tips and questions"
+                        >
+                          <FileText size={12} /> Content
                         </button>
 
                         <ActionButtons 
@@ -560,7 +615,7 @@ export default function ServicesManager() {
                   </div>
 
                   {/* Sub-services Nested Tree View */}
-                  <div className="p-6 bg-white">
+                  <div className="p-4 sm:p-6 bg-white">
                     <div className="flex items-center gap-2 mb-4 text-[10px] font-black uppercase tracking-widest text-gray-400">
                       <CornerDownRight size={14} className="text-blue-500" />
                       <span>Sub-services under &quot;{sName}&quot; ({serviceSubServices.length})</span>
@@ -572,7 +627,7 @@ export default function ServicesManager() {
                           <p className="text-xs font-black text-gray-700">No sub-services attached yet</p>
                           <p className="text-[11px] text-gray-400 font-medium">Add the specific tasks or packages that customers can book under this service.</p>
                         </div>
-                        <button
+                        <button type="button"
                           onClick={() => {
                             setEditingSubService(null);
                             setSubServiceParentService(service);
@@ -586,10 +641,12 @@ export default function ServicesManager() {
                     ) : (
                       <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4 pl-0 sm:pl-4 border-l-2 border-blue-100/60">
                         {serviceSubServices.map((subItem) => {
-                          const subId = subItem.id || subItem._id;
-                          const subName = subItem.subservice_name || subItem.name || 'Sub-service';
+                          const subId = entityId(subItem);
+                          const subName = subServiceName(subItem) || 'Sub-service';
                           const subPrice = subItem.base_price || subItem.basePrice || 0;
-                          const subDuration = subItem.duration || 45;
+                          const subDuration = subItem.duration != null && subItem.duration !== '' ? subItem.duration : null;
+                          const isHourly = subItem.pricing_model_type === 'time_block';
+                          const tbRate = subItem.pricing_config?.rate_per_hour;
 
                           return (
                             <div 
@@ -625,12 +682,33 @@ export default function ServicesManager() {
                                 <h4 className="text-sm font-black text-gray-900 capitalize tracking-tight line-clamp-1">
                                   {subName}
                                 </h4>
-                                <p className="text-[10px] text-gray-500 font-bold line-clamp-2 mt-1 mb-3">
-                                  {subItem.description || 'Standard subservice offering.'}
-                                </p>
+                                {subItem.description ? (
+                                  <p className="text-[10px] text-gray-500 font-bold line-clamp-3 mt-1 mb-3">
+                                    {subItem.description}
+                                  </p>
+                                ) : (
+                                  <p className="text-[10px] text-amber-600 font-bold flex items-center gap-1 mt-1 mb-3">
+                                    <AlertTriangle size={10} /> Description missing
+                                  </p>
+                                )}
 
                                 {/* Badges */}
                                 <div className="flex flex-wrap gap-1.5 mb-3">
+                                  {isHourly && (
+                                    <span className="text-[8px] font-black uppercase tracking-wider px-2 py-0.5 rounded bg-orange-50 text-orange-600 border border-orange-100 flex items-center gap-1">
+                                      <Clock size={10} /> Hourly
+                                    </span>
+                                  )}
+                                  {subItem.option_groups && subItem.option_groups.length > 0 && (
+                                    <span className="text-[8px] font-black uppercase tracking-wider px-2 py-0.5 rounded bg-sky-50 text-sky-600 border border-sky-100 flex items-center gap-1">
+                                      <ListChecks size={10} /> {subItem.option_groups.length} Options
+                                    </span>
+                                  )}
+                                  {subItem.addons && subItem.addons.length > 0 && (
+                                    <span className="text-[8px] font-black uppercase tracking-wider px-2 py-0.5 rounded bg-teal-50 text-teal-600 border border-teal-100 flex items-center gap-1">
+                                      <Tags size={10} /> {subItem.addons.length} Add-ons
+                                    </span>
+                                  )}
                                   {subItem.packages && subItem.packages.length > 0 && (
                                     <span className="text-[8px] font-black uppercase tracking-wider px-2 py-0.5 rounded bg-purple-50 text-purple-600 border border-purple-100 flex items-center gap-1">
                                       <Layers size={10} /> {subItem.packages.length} Packages
@@ -651,9 +729,27 @@ export default function ServicesManager() {
 
                               <div className="pt-3 border-t border-gray-100 flex items-center justify-between mt-auto">
                                 <div className="flex items-center gap-2 text-[10px] font-black text-gray-700">
-                                  <span className="text-emerald-700">₹${subPrice}</span>
-                                  <span className="text-gray-300">•</span>
-                                  <span className="text-amber-600">${subDuration}m</span>
+                                  {isHourly ? (
+                                    <>
+                                      <span className="text-emerald-700">₹{tbRate || 0}/hr</span>
+                                      {subItem.pricing_config?.min_minutes != null && (
+                                        <>
+                                          <span className="text-gray-300">•</span>
+                                          <span className="text-amber-600">{subItem.pricing_config.min_minutes}–{subItem.pricing_config.max_minutes}m</span>
+                                        </>
+                                      )}
+                                    </>
+                                  ) : (
+                                    <>
+                                      <span className="text-emerald-700">₹{subPrice}</span>
+                                      {subDuration != null && (
+                                        <>
+                                          <span className="text-gray-300">•</span>
+                                          <span className="text-amber-600">{subDuration}m</span>
+                                        </>
+                                      )}
+                                    </>
+                                  )}
                                 </div>
 
                                 <ActionButtons 
@@ -692,7 +788,7 @@ export default function ServicesManager() {
         
         {/* Navigation Row */}
         <div className="flex items-center gap-2 overflow-x-auto pb-2 scrollbar-hide text-[11px] font-black uppercase tracking-widest text-gray-500">
-          <button 
+          <button type="button" 
             onClick={navigateToCategories}
             className={`flex items-center gap-2 px-4 py-2 rounded-xl transition-all ${
               view === "category" 
@@ -719,7 +815,7 @@ export default function ServicesManager() {
         <div className="flex flex-col md:flex-row items-center justify-between gap-4">
           <div className="flex items-center gap-3 w-full max-w-md">
             {view === "service" && (
-              <button
+              <button type="button"
                 onClick={navigateToCategories}
                 className="p-3 bg-white border border-gray-100 rounded-2xl hover:bg-gray-50 text-gray-600 transition shadow-sm"
                 title="Back to Categories"
@@ -819,6 +915,22 @@ export default function ServicesManager() {
           subService={editingSubService} 
           service={subServiceParentService} 
           onSave={handleSaveSubService} 
+        />
+      )}
+
+      {relatedService && (
+        <RelatedServicesModal
+          isOpen={!!relatedService}
+          onClose={() => setRelatedService(null)}
+          service={relatedService}
+        />
+      )}
+
+      {contentService && (
+        <ServiceContentModal
+          isOpen={!!contentService}
+          onClose={() => setContentService(null)}
+          service={contentService}
         />
       )}
 

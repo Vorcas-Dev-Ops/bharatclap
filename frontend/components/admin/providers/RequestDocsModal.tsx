@@ -5,8 +5,9 @@ import { createPortal } from 'react-dom';
 import { FileSearch, X } from 'lucide-react';
 import Button from '../common/Button';
 import { Provider } from '../types';
-import axios from 'axios';
-import { API_URL } from '@/config/api';
+
+import { API_URL, apiClient } from '@/config/api';
+import { authHeaders } from "@/utils/sessionToken";
 
 interface RequestDocsModalProps {
   isOpen: boolean;
@@ -50,15 +51,15 @@ const RequestDocsModal: React.FC<RequestDocsModalProps> = ({
     if (selectedDocs.length === 0 && !additionalNotes.trim()) return;
     setIsSending(true);
     try {
-      const token = localStorage.getItem('token');
-      await axios.post(
+
+      await apiClient.post(
         `${API_URL}/providers/${provider._id}/verification-action`,
         {
           action_type: 'requested_docs',
           requested_docs: selectedDocs,
           custom_message: additionalNotes,
         },
-        { headers: { Authorization: `Bearer ${token}` } }
+        { headers: { ...authHeaders() } }
       );
       onRequested();
       onClose();
@@ -88,7 +89,7 @@ const RequestDocsModal: React.FC<RequestDocsModalProps> = ({
               </p>
             </div>
           </div>
-          <button onClick={onClose} className="p-2 hover:bg-amber-100 rounded-xl transition-colors">
+          <button type="button" onClick={onClose} className="p-2 hover:bg-amber-100 rounded-xl transition-colors">
             <X size={16} className="text-gray-400" />
           </button>
         </div>
@@ -101,7 +102,7 @@ const RequestDocsModal: React.FC<RequestDocsModalProps> = ({
             </p>
             <div className="flex flex-wrap gap-2">
               {DOC_OPTIONS.map(doc => (
-                <button
+                <button type="button"
                   key={doc}
                   onClick={() => toggleDoc(doc)}
                   className={`px-3 py-1.5 rounded-xl text-[10px] font-black uppercase tracking-wide border transition-all ${

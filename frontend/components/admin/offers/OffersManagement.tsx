@@ -23,12 +23,13 @@ import {
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Button, Input, Select, Tag, Tooltip, Modal, Tabs, Card, Empty, Space, App } from 'antd';
-import axios from 'axios';
-import { API_URL } from '@/config/api';
+
+import { API_URL, apiClient } from '@/config/api';
 import CouponModal from '@/components/admin/offers/CouponModal';
 import CouponAnalytics from '@/components/admin/offers/CouponAnalytics';
 import CouponCard from '@/components/admin/offers/CouponCard';
 import ConfirmationModal from '../common/ConfirmationModal';
+import { authHeaders } from "@/utils/sessionToken";
 
 const OffersManagement = () => {
   const { message: messageApi } = App.useApp();
@@ -55,11 +56,11 @@ const OffersManagement = () => {
 
   const fetchData = async () => {
     setLoading(true);
-    const token = localStorage.getItem('token');
+
     try {
       const [couponsRes, statsRes] = await Promise.all([
-        axios.get(`${API_URL}/admin/coupons`, { headers: { Authorization: `Bearer ${token}` } }),
-        axios.get(`${API_URL}/admin/coupons/stats`, { headers: { Authorization: `Bearer ${token}` } })
+        apiClient.get(`${API_URL}/admin/coupons`, { headers: { ...authHeaders() } }),
+        apiClient.get(`${API_URL}/admin/coupons/stats`, { headers: { ...authHeaders() } })
       ]);
       setCoupons(couponsRes.data);
       setStats(statsRes.data);
@@ -73,10 +74,10 @@ const OffersManagement = () => {
 
   const handleDelete = async () => {
     if (!couponToDelete) return;
-    const token = localStorage.getItem('token');
+
     try {
-      await axios.delete(`${API_URL}/admin/coupons/${couponToDelete._id}`, {
-        headers: { Authorization: `Bearer ${token}` }
+      await apiClient.delete(`${API_URL}/admin/coupons/${couponToDelete._id}`, {
+        headers: { ...authHeaders() }
       });
       messageApi.success('Coupon deleted successfully');
       fetchData();
@@ -89,12 +90,12 @@ const OffersManagement = () => {
 
   const handleToggleStatus = async () => {
     if (!couponToToggle) return;
-    const token = localStorage.getItem('token');
+
     const newStatus = couponToToggle.status === 'active' ? 'inactive' : 'active';
     try {
-      await axios.put(`${API_URL}/admin/coupons/${couponToToggle._id}`, 
+      await apiClient.put(`${API_URL}/admin/coupons/${couponToToggle._id}`, 
         { status: newStatus },
-        { headers: { Authorization: `Bearer ${token}` } }
+        { headers: { ...authHeaders() } }
       );
       messageApi.success(`Coupon ${newStatus === 'active' ? 'enabled' : 'disabled'} successfully`);
       fetchData();
@@ -220,13 +221,13 @@ const OffersManagement = () => {
           <p className="text-sm text-gray-500 font-medium mt-1">Manage promotional offers, discounts, coupon campaigns, and redemption analytics.</p>
         </div>
         <div className="flex gap-3">
-          <button 
+          <button type="button" 
             onClick={() => { setEditingCoupon(null); setIsModalOpen(true); }}
             className="h-10 px-6 bg-blue-600 text-white rounded-xl font-black text-[11px] uppercase tracking-widest shadow-lg shadow-blue-600/20 border border-blue-600 flex items-center gap-2 hover:bg-white hover:text-blue-600 transition-all cursor-pointer"
           >
             <Plus size={16} /> Add Coupon
           </button>
-          <button 
+          <button type="button" 
             onClick={() => { setEditingCoupon({ autoApply: true }); setIsModalOpen(true); }}
             className="h-10 px-6 bg-blue-600 text-white rounded-xl font-black text-[11px] uppercase tracking-widest shadow-lg shadow-blue-600/20 border border-blue-600 flex items-center gap-2 hover:bg-white hover:text-blue-600 transition-all cursor-pointer"
           >

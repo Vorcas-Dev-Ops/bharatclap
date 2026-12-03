@@ -7,8 +7,9 @@ import {
   Building2, CreditCard, ShieldCheck, XCircle, Calendar, Bell, Send,
   Receipt, Check, ExternalLink, X, Eye, DollarSign
 } from "lucide-react";
-import axios from "axios";
-import { API_URL } from "@/config/api";
+
+import { API_URL, apiClient } from "@/config/api";
+import { authHeaders } from "@/utils/sessionToken";
 
 export default function AdminCodCollectionsPage() {
   const [loading, setLoading] = useState(true);
@@ -32,12 +33,22 @@ export default function AdminCodCollectionsPage() {
 
   useEffect(() => { fetchData(); }, []);
 
+  // Honour dashboard deep links, e.g. "COD Collections" → ?filter=pending
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const filterParam = (params.get('filter') || '').trim().toLowerCase();
+    if (['all', 'overdue', 'pending', 'settled'].includes(filterParam)) {
+      setFilterTab(filterParam as 'all' | 'overdue' | 'pending' | 'settled');
+    }
+  }, []);
+
   const fetchData = async () => {
     try {
       setLoading(true);
-      const token = localStorage.getItem("token") || localStorage.getItem("adminToken") || localStorage.getItem("jwt");
-      const res = await axios.get(`${API_URL}/providers/admin/settlements`, {
-        headers: { Authorization: `Bearer ${token}` },
+
+      const res = await apiClient.get(`${API_URL}/providers/admin/settlements`, {
+        headers: { ...authHeaders() },
       });
       if (res.data) {
         setStats(res.data.stats || {});
@@ -193,9 +204,9 @@ export default function AdminCodCollectionsPage() {
   const handleSendReminder = async (providerId: string, name: string) => {
     try {
       setActionLoadingId(providerId);
-      const token = localStorage.getItem("token") || localStorage.getItem("adminToken") || localStorage.getItem("jwt");
-      await axios.post(`${API_URL}/providers/admin/send-cod-reminder/${providerId}`, {}, {
-        headers: { Authorization: `Bearer ${token}` },
+
+      await apiClient.post(`${API_URL}/providers/admin/send-cod-reminder/${providerId}`, {}, {
+        headers: { ...authHeaders() },
       });
       setToastMessage(`COD Deposit Reminder sent successfully to ${name}!`);
       setTimeout(() => setToastMessage(null), 4000);
@@ -209,9 +220,9 @@ export default function AdminCodCollectionsPage() {
   const handleRequestDeposit = async (providerId: string, name: string) => {
     try {
       setActionLoadingId(providerId);
-      const token = localStorage.getItem("token") || localStorage.getItem("adminToken") || localStorage.getItem("jwt");
-      await axios.post(`${API_URL}/providers/admin/request-cod-deposit/${providerId}`, {}, {
-        headers: { Authorization: `Bearer ${token}` },
+
+      await apiClient.post(`${API_URL}/providers/admin/request-cod-deposit/${providerId}`, {}, {
+        headers: { ...authHeaders() },
       });
       setToastMessage(`Formal Action-Required COD Deposit Request sent to ${name}!`);
       setTimeout(() => setToastMessage(null), 4000);
@@ -238,13 +249,13 @@ export default function AdminCodCollectionsPage() {
     try {
       setCashSubmitting(true);
       setCashModalError(null);
-      const token = localStorage.getItem("token") || localStorage.getItem("adminToken") || localStorage.getItem("jwt");
-      const res = await axios.post(`${API_URL}/providers/admin/record-cash-deposit/${cashModalProvider.providerId}`, {
+
+      const res = await apiClient.post(`${API_URL}/providers/admin/record-cash-deposit/${cashModalProvider.providerId}`, {
         amount: Number(cashForm.amount),
         reference: cashForm.reference,
         notes: cashForm.notes,
       }, {
-        headers: { Authorization: `Bearer ${token}` },
+        headers: { ...authHeaders() },
       });
 
       if (res.data?.receipt) {
@@ -293,7 +304,7 @@ export default function AdminCodCollectionsPage() {
             Enterprise COD collection, automated notifications, online pay link, hub cash deposits & receipts
           </p>
         </div>
-        <button onClick={fetchData} className="p-3 bg-white border border-gray-100 hover:border-gray-200 rounded-2xl text-gray-600 shadow-xs transition-all" title="Refresh">
+        <button type="button" onClick={fetchData} className="p-3 bg-white border border-gray-100 hover:border-gray-200 rounded-2xl text-gray-600 shadow-xs transition-all" title="Refresh">
           <RefreshCcw size={16} className={loading ? "animate-spin" : ""} />
         </button>
       </div>
@@ -304,7 +315,7 @@ export default function AdminCodCollectionsPage() {
             <CheckCircle2 size={16} className="text-emerald-600" />
             <span>{toastMessage}</span>
           </div>
-          <button onClick={() => setToastMessage(null)} className="text-emerald-600 hover:text-emerald-900"><X size={16} /></button>
+          <button type="button" onClick={() => setToastMessage(null)} className="text-emerald-600 hover:text-emerald-900"><X size={16} /></button>
         </div>
       )}
 
@@ -323,7 +334,7 @@ export default function AdminCodCollectionsPage() {
               { id: '30days', label: '30 Days' },
               { id: 'custom', label: 'Custom Range' },
             ].map(p => (
-              <button
+              <button type="button"
                 key={p.id}
                 onClick={() => setPeriod(p.id as any)}
                 className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all ${
@@ -359,7 +370,7 @@ export default function AdminCodCollectionsPage() {
               />
             </div>
             {(fromDate || toDate) && (
-              <button
+              <button type="button"
                 onClick={() => { setFromDate(''); setToDate(''); }}
                 className="text-[10px] font-black text-purple-600 hover:underline"
               >
@@ -425,7 +436,7 @@ export default function AdminCodCollectionsPage() {
           <div className="flex items-center gap-2">
             <div className="relative">
               <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
-              <input
+              <input aria-label="Search provider"
                 type="text" value={searchTerm} onChange={e => setSearchTerm(e.target.value)}
                 placeholder="Search provider..."
                 className="pl-9 pr-3 py-2 text-xs font-bold border border-gray-100 rounded-xl bg-gray-50 focus:outline-none focus:border-blue-300 w-44"
@@ -438,7 +449,7 @@ export default function AdminCodCollectionsPage() {
                 { id: 'pending', label: 'Pending', color: 'bg-amber-600' },
                 { id: 'settled', label: 'Settled', color: 'bg-emerald-600' },
               ] as const).map(tab => (
-                <button key={tab.id} onClick={() => setFilterTab(tab.id)}
+                <button type="button" key={tab.id} onClick={() => setFilterTab(tab.id)}
                   className={`px-3 py-1.5 text-[9px] font-black uppercase tracking-wider ${filterTab === tab.id ? `${tab.color} text-white` : 'bg-white text-gray-500 hover:bg-gray-50'}`}>
                   {tab.label}
                 </button>
@@ -498,7 +509,7 @@ export default function AdminCodCollectionsPage() {
                     </td>
                     <td className="px-5 py-3 text-right">
                       <div className="flex items-center justify-end gap-1.5">
-                        <button
+                        <button type="button"
                           onClick={() => setSelectedProvider(p)}
                           className="px-2.5 py-1 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-lg text-[10px] font-bold flex items-center gap-1 transition-all"
                           title="View Details"
@@ -508,7 +519,7 @@ export default function AdminCodCollectionsPage() {
                         </button>
                         {p.codOutstanding > 0 && (
                           <>
-                            <button
+                            <button type="button"
                               onClick={() => handleSendReminder(p.providerId, p.providerName)}
                               disabled={actionLoadingId === p.providerId}
                               className="px-2.5 py-1 bg-amber-50 hover:bg-amber-100 text-amber-700 border border-amber-200 rounded-lg text-[10px] font-bold flex items-center gap-1 transition-all"
@@ -517,7 +528,7 @@ export default function AdminCodCollectionsPage() {
                               <Bell size={11} />
                               Notify
                             </button>
-                            <button
+                            <button type="button"
                               onClick={() => openCashModal(p)}
                               className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-[10px] font-bold flex items-center gap-1 transition-all shadow-2xs"
                               title="Record Hub Cash"
@@ -607,7 +618,7 @@ export default function AdminCodCollectionsPage() {
                 <h2 className="text-xl font-black text-gray-900">{selectedProvider.providerName}</h2>
                 <p className="text-xs text-gray-400 font-bold mt-0.5">ID: {selectedProvider.providerCode}</p>
               </div>
-              <button onClick={() => setSelectedProvider(null)} className="p-2 hover:bg-gray-100 rounded-xl text-gray-400 hover:text-gray-700">
+              <button type="button" onClick={() => setSelectedProvider(null)} className="p-2 hover:bg-gray-100 rounded-xl text-gray-400 hover:text-gray-700">
                 <X size={20} />
               </button>
             </div>
@@ -657,21 +668,21 @@ export default function AdminCodCollectionsPage() {
             <div className="space-y-2 pt-2 border-t border-gray-100">
               <h3 className="text-xs font-black text-gray-900 uppercase tracking-wider">Admin Actions</h3>
               <div className="grid grid-cols-2 gap-2">
-                <button
+                <button type="button"
                   onClick={() => handleSendReminder(selectedProvider.providerId, selectedProvider.providerName)}
                   disabled={actionLoadingId === selectedProvider.providerId}
                   className="p-3 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 rounded-xl text-xs font-bold flex items-center justify-center gap-2 transition-all"
                 >
                   <Bell size={14} /> Send Reminder
                 </button>
-                <button
+                <button type="button"
                   onClick={() => handleRequestDeposit(selectedProvider.providerId, selectedProvider.providerName)}
                   disabled={actionLoadingId === selectedProvider.providerId}
                   className="p-3 bg-purple-50 hover:bg-purple-100 text-purple-800 border border-purple-200 rounded-xl text-xs font-bold flex items-center justify-center gap-2 transition-all"
                 >
                   <Send size={14} /> Request COD Deposit
                 </button>
-                <button
+                <button type="button"
                   onClick={() => { setSelectedProvider(null); openCashModal(selectedProvider); }}
                   className="p-3 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold flex items-center justify-center gap-2 transition-all shadow-xs col-span-2"
                 >
@@ -695,7 +706,7 @@ export default function AdminCodCollectionsPage() {
                   <p className="text-[10px] font-bold text-gray-400">{cashModalProvider.providerName} (ID: {cashModalProvider.providerCode})</p>
                 </div>
               </div>
-              <button onClick={() => setCashModalProvider(null)} className="text-gray-400 hover:text-gray-600"><X size={18} /></button>
+              <button type="button" onClick={() => setCashModalProvider(null)} className="text-gray-400 hover:text-gray-600"><X size={18} /></button>
             </div>
 
             <form onSubmit={handleRecordCashSubmit} className="space-y-4">
@@ -713,7 +724,7 @@ export default function AdminCodCollectionsPage() {
 
               <div>
                 <label className="block text-[10px] font-black text-gray-400 uppercase tracking-widest mb-1">Cash Received Amount (₹)</label>
-                <input
+                <input aria-label="Enter amount received"
                   type="number"
                   min="1"
                   required
@@ -790,7 +801,7 @@ export default function AdminCodCollectionsPage() {
               <div className="flex justify-between py-1 text-[10px] text-gray-400"><span>Date:</span><span>{new Date(receiptData.date).toLocaleString('en-IN')}</span></div>
             </div>
 
-            <button
+            <button type="button"
               onClick={() => setReceiptData(null)}
               className="w-full py-3 bg-gray-900 hover:bg-gray-800 text-white rounded-xl text-xs font-black uppercase tracking-wider transition-all"
             >

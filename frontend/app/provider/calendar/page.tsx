@@ -129,7 +129,7 @@ export default function ProviderCalendarPage() {
           </h1>
           <p className="text-xs text-gray-500 font-medium">View your scheduled jobs by date</p>
         </div>
-        <button onClick={goToday} className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-xl shadow-md transition-all">
+        <button type="button" onClick={goToday} className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-xl shadow-md transition-all">
           Today
         </button>
       </div>
@@ -144,13 +144,13 @@ export default function ProviderCalendarPage() {
           <div className="lg:col-span-2 bg-white/60 backdrop-blur-xl border border-white/60 rounded-2xl p-5 shadow-sm">
             {/* Month Nav */}
             <div className="flex items-center justify-between mb-4">
-              <button onClick={prevMonth} className="p-2 hover:bg-gray-100 rounded-xl transition-colors">
+              <button type="button" onClick={prevMonth} className="p-2 hover:bg-gray-100 rounded-xl transition-colors">
                 <ChevronLeft size={18} />
               </button>
               <h2 className="text-lg font-black text-gray-900">
                 {MONTHS[focusedMonth]} {focusedYear}
               </h2>
-              <button onClick={nextMonth} className="p-2 hover:bg-gray-100 rounded-xl transition-colors">
+              <button type="button" onClick={nextMonth} className="p-2 hover:bg-gray-100 rounded-xl transition-colors">
                 <ChevronRight size={18} />
               </button>
             </div>
@@ -174,7 +174,7 @@ export default function ProviderCalendarPage() {
                 const count = getCountForDay(day);
 
                 return (
-                  <button
+                  <button type="button"
                     key={i}
                     onClick={() => setSelectedDate(cellDate)}
                     className={`relative p-2 rounded-xl text-sm font-bold transition-all min-h-[48px] flex flex-col items-center justify-center gap-0.5

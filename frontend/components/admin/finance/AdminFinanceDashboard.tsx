@@ -2,14 +2,11 @@
 
 import React, { useState, useEffect } from "react";
 import { QrCode, Banknote, ShieldAlert, AlertTriangle, ArrowUpRight, RefreshCw, CheckCircle2, Search, Filter } from "lucide-react";
-import axios from "axios";
-import { API_URL } from "@/config/api";
+import { apiClient } from "@/config/api";
+import { API_BASE } from "@/utils/apiBase";
+import { authHeaders } from "@/utils/sessionToken";
 
-interface AdminFinanceDashboardProps {
-  token?: string;
-}
-
-export default function AdminFinanceDashboard({ token }: AdminFinanceDashboardProps) {
+export default function AdminFinanceDashboard() {
   const [metrics, setMetrics] = useState<any>({
     totalProviderCollections: 0,
     providerUpiCollections: 0,
@@ -24,47 +21,35 @@ export default function AdminFinanceDashboard({ token }: AdminFinanceDashboardPr
   const [searchTerm, setSearchTerm] = useState("");
   const [methodFilter, setMethodFilter] = useState("");
 
-  const PAYMENT_API = process.env.NEXT_PUBLIC_PAYMENT_SERVICE_URL || "http://localhost:5005";
 
-  const getAuthHeaders = () => {
-    const authToken = token || (typeof window !== "undefined" ? localStorage.getItem("token") || localStorage.getItem("adminToken") || localStorage.getItem("jwt") : null);
-    if (authToken && authToken !== "null" && authToken !== "undefined") {
-      return { Authorization: `Bearer ${authToken}` };
-    }
-    return {};
-  };
+  // The browser session is the httpOnly cookie. The in-memory token is only
+  // attached when this page still holds one.
+  const getAuthHeaders = () => authHeaders();
 
   const fetchDashboardData = async () => {
     try {
       setLoading(true);
       const headers = getAuthHeaders();
 
-      // Try API Gateway endpoint first, then direct payment service URL as fallback
+      // One gateway call per endpoint. The old code tried the gateway and then
+      // "the direct payment service URL", but both have resolved to the same
+      // /api path since client-side service URLs were removed, so a failure just
+      // re-issued the identical request.
       let metricsData = null;
       let collectionsData = null;
 
       try {
-        const metricsRes = await axios.get(`${API_URL}/payments/admin/dashboard-metrics`, { headers });
+        const metricsRes = await apiClient.get(`${API_BASE}/payments/admin/dashboard-metrics`, { headers, withCredentials: true });
         metricsData = metricsRes.data?.data?.metrics || metricsRes.data?.metrics;
-      } catch (e) {
-        try {
-          const fallbackMetricsRes = await axios.get(`${PAYMENT_API}/api/payments/admin/dashboard-metrics`, { headers });
-          metricsData = fallbackMetricsRes.data?.data?.metrics || fallbackMetricsRes.data?.metrics;
-        } catch (err) {
-          console.warn("Metrics fetch warning:", err);
-        }
+      } catch (err) {
+        console.warn("Metrics fetch warning:", err);
       }
 
       try {
-        const collectionsRes = await axios.get(`${API_URL}/payments/admin/provider-collections?search=${searchTerm}&method=${methodFilter}`, { headers });
+        const collectionsRes = await apiClient.get(`${API_BASE}/payments/admin/provider-collections?search=${searchTerm}&method=${methodFilter}`, { headers, withCredentials: true });
         collectionsData = collectionsRes.data?.data?.collections || collectionsRes.data?.collections;
-      } catch (e) {
-        try {
-          const fallbackColRes = await axios.get(`${PAYMENT_API}/api/payments/admin/provider-collections?search=${searchTerm}&method=${methodFilter}`, { headers });
-          collectionsData = fallbackColRes.data?.data?.collections || fallbackColRes.data?.collections;
-        } catch (err) {
-          console.warn("Collections fetch warning:", err);
-        }
+      } catch (err) {
+        console.warn("Collections fetch warning:", err);
       }
 
       if (metricsData) {
@@ -82,7 +67,7 @@ export default function AdminFinanceDashboard({ token }: AdminFinanceDashboardPr
 
   useEffect(() => {
     fetchDashboardData();
-  }, [searchTerm, methodFilter, token]);
+  }, [searchTerm, methodFilter]);
 
   return (
     // ponytail: Anti-blank Admin Finance Console with fallback metrics and token auto-auth
@@ -97,7 +82,7 @@ export default function AdminFinanceDashboard({ token }: AdminFinanceDashboardPr
         </div>
 
         <div className="flex items-center gap-2">
-          <button
+          <button type="button"
             onClick={fetchDashboardData}
             className="p-2 bg-white border border-gray-200 hover:border-gray-300 rounded-xl text-gray-600 shadow-2xs transition-all mr-1"
             title="Refresh Finance Metrics"
@@ -105,7 +90,7 @@ export default function AdminFinanceDashboard({ token }: AdminFinanceDashboardPr
             <RefreshCw size={15} className={loading ? "animate-spin text-blue-600" : ""} />
           </button>
           <div className="flex items-center gap-1 p-1 bg-gray-100 rounded-xl">
-            <button
+            <button type="button"
               onClick={() => setActiveTab("METRICS")}
               className={`px-3.5 py-1.5 rounded-lg text-xs font-black uppercase tracking-wider transition-all ${
                 activeTab === "METRICS" ? "bg-white text-blue-600 shadow-2xs" : "text-gray-500 hover:text-gray-800"
@@ -113,7 +98,7 @@ export default function AdminFinanceDashboard({ token }: AdminFinanceDashboardPr
             >
               Metrics Overview
             </button>
-            <button
+            <button type="button"
               onClick={() => setActiveTab("COLLECTIONS")}
               className={`px-3.5 py-1.5 rounded-lg text-xs font-black uppercase tracking-wider transition-all ${
                 activeTab === "COLLECTIONS" ? "bg-white text-blue-600 shadow-2xs" : "text-gray-500 hover:text-gray-800"
@@ -178,7 +163,7 @@ export default function AdminFinanceDashboard({ token }: AdminFinanceDashboardPr
           <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
             <div className="relative w-full sm:w-72">
               <Search className="w-3.5 h-3.5 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2" />
-              <input
+              <input aria-label="Search UTR, Ref, or UPI handle"
                 type="text"
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}

@@ -5,10 +5,12 @@ import { useRouter } from "next/navigation";
 import { motion } from "framer-motion";
 import { ArrowRight, ChevronDown, AlertCircle, Eye, EyeOff, Lock, Phone, Mail, KeyRound, X, Check } from "lucide-react";
 import { API_URL } from '@/config/api';
+import { otpDeliveryFailure } from '@/utils/otpDelivery';
 
 import { validateName, validateEmail, validatePhone, validatePassword } from "@/utils/validation";
 import { useAuth } from "@/context/AuthContext";
 import { setAuthState } from "@/utils/auth";
+import { authHeaders, getSessionToken, hasStoredSession } from "@/utils/sessionToken";
 
 export default function CustomerProfileForm() {
   const router = useRouter();
@@ -76,12 +78,12 @@ export default function CustomerProfileForm() {
   useEffect(() => {
     // Load existing user data from login/registration
     const storedUserStr = localStorage.getItem("user");
-    const storedToken = localStorage.getItem("token");
+    const storedToken = getSessionToken();
     
-    if (storedUserStr && storedToken) {
+    if (storedUserStr && hasStoredSession()) {
       const user = JSON.parse(storedUserStr);
       setUserId(user.id || user._id);
-      setToken(storedToken);
+      setToken(storedToken ?? "");
       setRole(user.role || "customer");
       
       setFormData(prev => ({
@@ -150,7 +152,7 @@ export default function CustomerProfileForm() {
       }
     }
 
-    const isExistingUser = Boolean(token && userId);
+    const isExistingUser = Boolean(hasStoredSession() && userId);
 
     if (isExistingUser) {
       if (formData.password) {
@@ -181,10 +183,10 @@ export default function CustomerProfileForm() {
     
     setLoading(true);
     try {
-      const storedToken = localStorage.getItem("token") || token;
+      const storedToken = getSessionToken() || token;
       let userPayload: any;
 
-      if (storedToken && userId) {
+      if (hasStoredSession() && userId) {
         // User already exists and is updating profile
         const updateBody: any = {
           name: formData.name,
@@ -201,7 +203,7 @@ export default function CustomerProfileForm() {
           method: 'PUT',
           headers: { 
             'Content-Type': 'application/json',
-            'Authorization': `Bearer ${storedToken}`
+            ...authHeaders()
           },
           body: JSON.stringify(updateBody),
         });
@@ -271,7 +273,7 @@ export default function CustomerProfileForm() {
 
       sessionStorage.removeItem("provider_profile_temp");
       localStorage.setItem("user", JSON.stringify(userPayload));
-      loginSuccess(storedToken || userPayload.token, userPayload);
+      loginSuccess(storedToken || userPayload.token || userPayload, userPayload);
       
       // Redirect to main user dashboard or next provider step
       if ((userPayload.role || role) === 'provider') {
@@ -318,6 +320,9 @@ export default function CustomerProfileForm() {
 
       const data = await res.json();
       if (!res.ok) throw new Error(data.message || "Failed to send OTP.");
+
+      const deliveryFailure = otpDeliveryFailure(data);
+      if (deliveryFailure) throw new Error(deliveryFailure);
 
       setForgotSuccess(`OTP sent to ${identifier}!`);
       setForgotStep(2);
@@ -440,7 +445,7 @@ export default function CustomerProfileForm() {
           {/* Full Name */}
           <div className="space-y-1">
             <label className="text-[11px] font-bold text-slate-600 pl-0.5">Full Name</label>
-            <input 
+            <input aria-label="Name" 
               type="text"
               name="name"
               value={formData.name}
@@ -458,7 +463,7 @@ export default function CustomerProfileForm() {
           {/* Email */}
           <div className="space-y-1">
             <label className="text-[11px] font-bold text-slate-600 pl-0.5">Email</label>
-            <input 
+            <input aria-label="Email" 
               type="email"
               name="email"
               value={formData.email}
@@ -477,7 +482,7 @@ export default function CustomerProfileForm() {
           {/* Phone */}
           <div className="space-y-1">
             <label className="text-[11px] font-bold text-slate-600 pl-0.5">Phone number</label>
-            <input 
+            <input aria-label="Phone" 
               type="tel"
               name="phone"
               value={formData.phone}
@@ -521,7 +526,7 @@ export default function CustomerProfileForm() {
                   Current (Old) Password <span className="text-slate-400 font-normal">(Required only if changing)</span>
                 </label>
                 <div className="relative">
-                  <input
+                  <input aria-label="Current Password"
                     type={showCurrentPassword ? "text" : "password"}
                     name="currentPassword"
                     value={formData.currentPassword}
@@ -549,7 +554,7 @@ export default function CustomerProfileForm() {
                 <div className="space-y-1">
                   <label className="text-[11px] font-bold text-slate-600 pl-0.5">New Password</label>
                   <div className="relative">
-                    <input
+                    <input aria-label="Password"
                       type={showPassword ? "text" : "password"}
                       name="password"
                       value={formData.password}
@@ -576,7 +581,7 @@ export default function CustomerProfileForm() {
                 <div className="space-y-1">
                   <label className="text-[11px] font-bold text-slate-600 pl-0.5">Confirm New Password</label>
                   <div className="relative">
-                    <input
+                    <input aria-label="Confirm Password"
                       type={showConfirmPassword ? "text" : "password"}
                       name="confirmPassword"
                       value={formData.confirmPassword}
@@ -606,7 +611,7 @@ export default function CustomerProfileForm() {
               <div className="space-y-1">
                 <label className="text-[11px] font-bold text-slate-600 pl-0.5">Password</label>
                 <div className="relative">
-                  <input 
+                  <input aria-label="Password" 
                     type={showPassword ? "text" : "password"}
                     name="password"
                     value={formData.password}
@@ -632,7 +637,7 @@ export default function CustomerProfileForm() {
               <div className="space-y-1">
                 <label className="text-[11px] font-bold text-slate-600 pl-0.5">Confirm Password</label>
                 <div className="relative">
-                  <input 
+                  <input aria-label="Confirm Password" 
                     type={showConfirmPassword ? "text" : "password"}
                     name="confirmPassword"
                     value={formData.confirmPassword}
@@ -665,7 +670,7 @@ export default function CustomerProfileForm() {
               <label className="text-[11px] font-bold text-slate-600 pl-0.5">
                 Date of Birth {role === 'provider' && <span className="text-red-500">* (18+)</span>}
               </label>
-              <input 
+              <input aria-label="Date of birth" 
                 type="date"
                 name="date_of_birth"
                 value={formData.date_of_birth}
@@ -892,7 +897,7 @@ export default function CustomerProfileForm() {
               <div className="space-y-3">
                 <div className="space-y-1">
                   <label className="text-[11px] font-bold text-slate-600">New Password</label>
-                  <input
+                  <input aria-label="Min 6 characters"
                     type="password"
                     value={forgotNewPass}
                     onChange={(e) => setForgotNewPass(e.target.value)}
@@ -902,7 +907,7 @@ export default function CustomerProfileForm() {
                 </div>
                 <div className="space-y-1">
                   <label className="text-[11px] font-bold text-slate-600">Confirm New Password</label>
-                  <input
+                  <input aria-label="Confirm new password"
                     type="password"
                     value={forgotConfirmPass}
                     onChange={(e) => setForgotConfirmPass(e.target.value)}

@@ -2,13 +2,14 @@
 
 import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import axios from 'axios';
+import { apiClient } from '@/config/api';
+import { API_BASE as API_URL } from '@/utils/apiBase';
 import {
   Plus, Edit2, Trash2, Clock, ToggleLeft, ToggleRight,
   X, Save, AlertTriangle, ChevronRight, Tag, Zap, Play, ShieldAlert, Sliders, CheckCircle2
 } from 'lucide-react';
+import { authHeaders } from "@/utils/sessionToken";
 
-const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000/api';
 
 export type PricingType = 'FIXED_SURCHARGE' | 'PERCENTAGE_SURCHARGE' | 'FIXED_DISCOUNT' | 'PERCENTAGE_DISCOUNT';
 
@@ -91,15 +92,14 @@ export default function TimeslotManager() {
   const [simResult, setSimResult] = useState<any>(null);
   const [simLoading, setSimLoading] = useState(false);
 
-  const token = typeof window !== 'undefined'
-    ? (localStorage.getItem('token') || localStorage.getItem('adminToken'))
-    : '';
-  const headers = { Authorization: `Bearer ${token}` };
+  // The browser session is the httpOnly cookie. The in-memory token is only
+  // attached when this page still holds one.
+  const getAuthHeaders = () => authHeaders();
 
   const fetchRules = async () => {
     try {
       setIsLoading(true);
-      const res = await axios.get(`${API_URL}/timeslot-rules`, { headers });
+      const res = await apiClient.get(`${API_URL}/timeslot-rules`, { headers: getAuthHeaders(), withCredentials: true });
       setRules(res.data);
     } catch (e) {
       console.error(e);
@@ -110,7 +110,7 @@ export default function TimeslotManager() {
 
   const fetchCategories = async () => {
     try {
-      const res = await axios.get(`${API_URL}/categories`, { headers });
+      const res = await apiClient.get(`${API_URL}/categories`, { headers: getAuthHeaders(), withCredentials: true });
       setCategories(res.data);
     } catch (e) {
       console.error(e);
@@ -153,9 +153,9 @@ export default function TimeslotManager() {
     try {
       setIsSaving(true);
       if (editingRule?._id) {
-        await axios.put(`${API_URL}/timeslot-rules/${editingRule._id}`, form, { headers });
+        await apiClient.put(`${API_URL}/timeslot-rules/${editingRule._id}`, form, { headers: getAuthHeaders(), withCredentials: true });
       } else {
-        await axios.post(`${API_URL}/timeslot-rules`, form, { headers });
+        await apiClient.post(`${API_URL}/timeslot-rules`, form, { headers: getAuthHeaders(), withCredentials: true });
       }
       setIsModalOpen(false);
       fetchRules();
@@ -169,7 +169,7 @@ export default function TimeslotManager() {
   const handleDelete = async () => {
     if (!deletingId) return;
     try {
-      await axios.delete(`${API_URL}/timeslot-rules/${deletingId}`, { headers });
+      await apiClient.delete(`${API_URL}/timeslot-rules/${deletingId}`, { headers: getAuthHeaders(), withCredentials: true });
       setIsDeleteOpen(false);
       fetchRules();
     } catch (e: any) {
@@ -179,7 +179,7 @@ export default function TimeslotManager() {
 
   const handleToggle = async (rule: TimeSlotRule) => {
     try {
-      await axios.patch(`${API_URL}/timeslot-rules/${rule._id}/toggle`, {}, { headers });
+      await apiClient.patch(`${API_URL}/timeslot-rules/${rule._id}/toggle`, {}, { headers: getAuthHeaders(), withCredentials: true });
       fetchRules();
     } catch (e) {
       console.error(e);
@@ -189,7 +189,7 @@ export default function TimeslotManager() {
   const runSimulation = async () => {
     try {
       setSimLoading(true);
-      const res = await axios.post(`${API_URL}/timeslot-rules/admin/simulate`, simForm, { headers });
+      const res = await apiClient.post(`${API_URL}/timeslot-rules/admin/simulate`, simForm, { headers: getAuthHeaders(), withCredentials: true });
       setSimResult(res.data);
     } catch (e: any) {
       alert('Simulation failed: ' + (e.response?.data?.message || e.message));
@@ -255,13 +255,13 @@ export default function TimeslotManager() {
         </div>
 
         <div className="flex items-center gap-3">
-          <button
+          <button type="button"
             onClick={() => setIsSimulatorOpen(true)}
             className="px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-xs rounded-xl transition flex items-center gap-2 shadow-sm"
           >
             <Play size={14} className="text-blue-600" /> Rule Simulator
           </button>
-          <button
+          <button type="button"
             onClick={openAdd}
             className="px-5 py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs rounded-xl transition flex items-center gap-2 shadow-lg shadow-blue-600/25"
           >
@@ -278,7 +278,7 @@ export default function TimeslotManager() {
           <Clock size={40} className="mx-auto text-slate-300" />
           <h3 className="text-base font-black text-slate-800">No Pricing Rules Configured</h3>
           <p className="text-xs text-slate-400 max-w-sm mx-auto">Create rules for peak evening hours or morning deals to optimize capacity and revenue.</p>
-          <button onClick={openAdd} className="px-4 py-2 bg-blue-600 text-white font-bold text-xs rounded-xl">Create First Rule</button>
+          <button type="button" onClick={openAdd} className="px-4 py-2 bg-blue-600 text-white font-bold text-xs rounded-xl">Create First Rule</button>
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
@@ -291,7 +291,7 @@ export default function TimeslotManager() {
                   </span>
                   <h3 className="text-base font-black text-slate-900 mt-1">{rule.ruleName}</h3>
                 </div>
-                <button
+                <button type="button"
                   onClick={() => handleToggle(rule)}
                   className={`px-2.5 py-1 rounded-full text-[10px] font-black uppercase tracking-wider ${rule.isActive ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-slate-100 text-slate-400'}`}
                 >
@@ -317,8 +317,8 @@ export default function TimeslotManager() {
               <div className="flex items-center justify-between text-xs text-slate-500 pt-1">
                 <span>Priority: <strong className="text-slate-800">{rule.priority || 50}</strong></span>
                 <div className="flex items-center gap-2">
-                  <button onClick={() => openEdit(rule)} className="p-1.5 hover:bg-slate-100 rounded-lg text-slate-600"><Edit2 size={14} /></button>
-                  <button onClick={() => { setDeletingId(rule._id!); setIsDeleteOpen(true); }} className="p-1.5 hover:bg-red-50 rounded-lg text-red-500"><Trash2 size={14} /></button>
+                  <button type="button" onClick={() => openEdit(rule)} className="p-1.5 hover:bg-slate-100 rounded-lg text-slate-600"><Edit2 size={14} /></button>
+                  <button type="button" onClick={() => { setDeletingId(rule._id!); setIsDeleteOpen(true); }} className="p-1.5 hover:bg-red-50 rounded-lg text-red-500"><Trash2 size={14} /></button>
                 </div>
               </div>
             </div>
@@ -338,7 +338,7 @@ export default function TimeslotManager() {
                   <h2 className="text-base font-black">{editingRule ? 'Edit Pricing Rule' : 'Create Enterprise Pricing Rule'}</h2>
                   <p className="text-xs text-slate-400">Define dynamic surcharges, percentage rules, priorities & preview pricing</p>
                 </div>
-                <button onClick={() => setIsModalOpen(false)} className="text-slate-400 hover:text-white"><X size={20} /></button>
+                <button type="button" onClick={() => setIsModalOpen(false)} className="text-slate-400 hover:text-white"><X size={20} /></button>
               </div>
 
               {/* Body */}
@@ -356,7 +356,7 @@ export default function TimeslotManager() {
                     </div>
                     <div>
                       <label className="block text-xs font-bold text-slate-700 mb-1">Rule Name *</label>
-                      <input type="text" value={form.ruleName} onChange={e => setForm(f => ({ ...f, ruleName: e.target.value }))} placeholder="e.g. Peak Evening Charge" className="w-full p-2.5 bg-slate-50 border rounded-xl text-xs font-bold" />
+                      <input aria-label="e.g. Peak Evening Charge" type="text" value={form.ruleName} onChange={e => setForm(f => ({ ...f, ruleName: e.target.value }))} placeholder="e.g. Peak Evening Charge" className="w-full p-2.5 bg-slate-50 border rounded-xl text-xs font-bold" />
                     </div>
                   </div>
                 </div>
@@ -398,7 +398,7 @@ export default function TimeslotManager() {
                     {form.pricingType.includes('PERCENTAGE') && (
                       <div>
                         <label className="block text-xs font-bold text-slate-700 mb-1">Maximum Charge Cap (₹)</label>
-                        <input
+                        <input aria-label="e.g. 250"
                           type="number"
                           value={form.maxExtraCharge || ''}
                           onChange={e => setForm(f => ({ ...f, maxExtraCharge: Number(e.target.value) }))}
@@ -481,8 +481,8 @@ export default function TimeslotManager() {
 
               {/* Footer */}
               <div className="px-6 py-4 bg-slate-50 border-t flex justify-end gap-3">
-                <button onClick={() => setIsModalOpen(false)} className="px-4 py-2 text-xs font-bold text-slate-600">Cancel</button>
-                <button onClick={handleSave} disabled={isSaving || !form.ruleName} className="px-5 py-2 bg-blue-600 text-white text-xs font-bold rounded-xl hover:bg-blue-700">
+                <button type="button" onClick={() => setIsModalOpen(false)} className="px-4 py-2 text-xs font-bold text-slate-600">Cancel</button>
+                <button type="button" onClick={handleSave} disabled={isSaving || !form.ruleName} className="px-5 py-2 bg-blue-600 text-white text-xs font-bold rounded-xl hover:bg-blue-700">
                   {isSaving ? 'Saving...' : editingRule ? 'Update Rule' : 'Save Rule'}
                 </button>
               </div>
@@ -499,13 +499,13 @@ export default function TimeslotManager() {
             <motion.div initial={{ opacity: 0, scale: 0.95 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.95 }} className="relative bg-white rounded-3xl shadow-2xl w-full max-w-xl z-10 p-6 space-y-5">
               <div className="flex items-center justify-between border-b pb-4">
                 <h3 className="text-base font-black text-slate-900 flex items-center gap-2"><Play className="text-blue-600" size={18} /> Pricing Engine Sandbox Simulator</h3>
-                <button onClick={() => setIsSimulatorOpen(false)} className="text-slate-400 hover:text-slate-700"><X size={18} /></button>
+                <button type="button" onClick={() => setIsSimulatorOpen(false)} className="text-slate-400 hover:text-slate-700"><X size={18} /></button>
               </div>
 
               <div className="grid grid-cols-2 gap-3 text-xs">
                 <div>
                   <label className="block font-bold text-slate-600 mb-1">Time Slot</label>
-                  <input type="text" value={simForm.slotTime} onChange={e => setSimForm(s => ({ ...s, slotTime: e.target.value }))} placeholder="e.g. 18:30" className="w-full p-2 bg-slate-50 border rounded-xl font-bold" />
+                  <input aria-label="e.g. 18:30" type="text" value={simForm.slotTime} onChange={e => setSimForm(s => ({ ...s, slotTime: e.target.value }))} placeholder="e.g. 18:30" className="w-full p-2 bg-slate-50 border rounded-xl font-bold" />
                 </div>
                 <div>
                   <label className="block font-bold text-slate-600 mb-1">Base Price (₹)</label>
@@ -513,7 +513,7 @@ export default function TimeslotManager() {
                 </div>
               </div>
 
-              <button onClick={runSimulation} disabled={simLoading} className="w-full py-2.5 bg-blue-600 text-white font-bold text-xs rounded-xl shadow">
+              <button type="button" onClick={runSimulation} disabled={simLoading} className="w-full py-2.5 bg-blue-600 text-white font-bold text-xs rounded-xl shadow">
                 {simLoading ? 'Simulating...' : 'Run Simulation'}
               </button>
 
@@ -540,8 +540,8 @@ export default function TimeslotManager() {
               <AlertTriangle size={32} className="mx-auto text-red-500" />
               <h3 className="text-base font-black">Archive Rule?</h3>
               <div className="flex gap-2">
-                <button onClick={() => setIsDeleteOpen(false)} className="flex-1 py-2 text-xs font-bold bg-slate-100 rounded-xl">Cancel</button>
-                <button onClick={handleDelete} className="flex-1 py-2 text-xs font-bold bg-red-600 text-white rounded-xl">Archive</button>
+                <button type="button" onClick={() => setIsDeleteOpen(false)} className="flex-1 py-2 text-xs font-bold bg-slate-100 rounded-xl">Cancel</button>
+                <button type="button" onClick={handleDelete} className="flex-1 py-2 text-xs font-bold bg-red-600 text-white rounded-xl">Archive</button>
               </div>
             </motion.div>
           </div>

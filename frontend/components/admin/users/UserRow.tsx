@@ -55,7 +55,7 @@ const UserRow: React.FC<UserRowProps> = ({ user, onView, onEdit, onBlock, onDele
       </td>
       <td className="px-6 py-3">
         <div className="flex items-center justify-center gap-1.5">
-          <button
+          <button type="button"
             onClick={() => onEdit(user)}
             className="p-1 px-2 text-amber-600 hover:bg-amber-50 rounded-lg transition-all border border-transparent hover:border-amber-100 active:scale-95"
             title="Refine User"
@@ -63,7 +63,7 @@ const UserRow: React.FC<UserRowProps> = ({ user, onView, onEdit, onBlock, onDele
             <Edit size={14} />
           </button>
 
-          <button
+          <button type="button"
             onClick={() => onDelete?.(user)}
             className="p-1 px-2 text-red-600 hover:bg-red-50 rounded-lg transition-all border border-transparent hover:border-red-100 active:scale-95"
             title="Remove Permanent"

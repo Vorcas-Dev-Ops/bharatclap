@@ -22,10 +22,13 @@ export default function AdminLayout({ children, title }: { children: React.React
       const role = user?.role?.toLowerCase();
       const isAdmin = role === 'admin' || role === 'super_admin';
       if (!isAuthenticated || !isAdmin) {
-        window.location.replace('/admin/login?relogin=true');
+        // Carry the page they asked for, so signing in returns them there instead
+        // of dropping them on the dashboard. Same param name as middleware.ts.
+        const redirect = encodeURIComponent(pathname || '/admin/dashboard');
+        window.location.replace(`/admin/login?relogin=true&redirect=${redirect}`);
       }
     }
-  }, [isLoading, isReconnecting, isAuthenticated, user, isLoginPage]);
+  }, [isLoading, isReconnecting, isAuthenticated, user, isLoginPage, pathname]);
 
   // Admin login page renders without sidebar/layout
   if (isLoginPage) {
@@ -39,7 +42,7 @@ export default function AdminLayout({ children, title }: { children: React.React
         <h2 className="text-lg font-bold text-slate-800">Backend Unavailable</h2>
         <p className="text-sm text-slate-500 max-w-sm">Reconnecting to server... Please wait while we restore your session.</p>
         <div className="flex items-center gap-3 mt-2">
-          <button
+          <button type="button"
             onClick={() => window.location.reload()}
             className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-semibold text-xs rounded-xl transition"
           >

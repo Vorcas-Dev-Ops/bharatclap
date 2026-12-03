@@ -160,7 +160,7 @@ export default function BannerSlot({ placement, className = "" }: BannerSlotProp
   };
 
   return (
-    <section className={`bg-white py-6 sm:py-10 relative overflow-hidden ${className}`}>
+    <section className={`bg-transparent py-6 sm:py-10 relative overflow-hidden ${className}`}>
       <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 relative">
         <div className="relative w-full h-[380px] sm:h-[460px]">
           <AnimatePresence mode="wait">
@@ -487,7 +487,7 @@ export default function BannerSlot({ placement, className = "" }: BannerSlotProp
         {slotBanners.length > 1 && (
           <div className="mt-4 flex items-center justify-center gap-2">
             {slotBanners.map((_, idx) => (
-              <button
+              <button type="button"
                 key={idx}
                 onClick={() => setActiveIndex(idx)}
                 className={`transition-all duration-300 rounded-full ${

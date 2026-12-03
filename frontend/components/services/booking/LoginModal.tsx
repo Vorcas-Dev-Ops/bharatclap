@@ -28,7 +28,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({ onClose }) => {
           </p>
 
           <div className="space-y-3">
-            <button
+            <button type="button"
               onClick={() => router.push("/login")}
               className="w-full h-14 bg-indigo-600 text-white font-bold rounded-2xl hover:bg-indigo-700 transition-all active:scale-95 flex items-center justify-center gap-3 shadow-lg shadow-indigo-600/20"
             >
@@ -36,7 +36,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({ onClose }) => {
               Log In Now
             </button>
             
-            <button
+            <button type="button"
               onClick={onClose}
               className="w-full h-14 bg-gray-50 text-gray-600 font-bold rounded-2xl hover:bg-gray-100 transition-all active:scale-95"
             >
@@ -45,7 +45,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({ onClose }) => {
           </div>
         </div>
         
-        <button 
+        <button type="button" 
           onClick={onClose}
           className="absolute top-6 right-6 p-2 bg-gray-100 rounded-full text-gray-500 hover:bg-gray-200 transition-colors"
         >

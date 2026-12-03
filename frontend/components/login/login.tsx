@@ -18,6 +18,7 @@ import 'react-phone-number-input/style.css';
 import { setAuthState } from '@/utils/auth';
 import { useAuth } from '@/context/AuthContext';
 import { validatePhone } from "@/utils/validation";
+import { otpDeliveryFailure } from "@/utils/otpDelivery";
 
 interface LoginFormProps {
     isModal?: boolean;
@@ -81,6 +82,11 @@ const LoginFormContent: React.FC<LoginFormProps> = ({ isModal, onSuccess }) => {
                 const errMsg = data.errors?.[0]?.message || data.message || "Failed to send OTP";
                 throw new Error(errMsg);
             }
+
+            // MSG91 may have refused the send. Asking the user to wait for a code
+            // that is never coming is worse than saying the send failed.
+            const deliveryFailure = otpDeliveryFailure(data);
+            if (deliveryFailure) throw new Error(deliveryFailure);
 
             setTimeout(() => message?.success("OTP sent successfully!"), 0);
             setOtpSent(true);

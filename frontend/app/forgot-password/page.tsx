@@ -1,10 +1,13 @@
 import ForgotPasswordForm from '@/components/login/ForgotPasswordForm';
 import { App } from 'antd';
+import { createMetadata } from '@/utils/seo';
 
-export const metadata = {
-  title: 'Forgot Password - ServiceApp',
-  description: 'Reset your ServiceApp account password securely via email OTP.',
-};
+export const metadata = createMetadata({
+  title: 'Reset Password — BharatClap',
+  description: 'Reset your BharatClap account password securely.',
+  path: '/forgot-password',
+  noIndex: true,
+});
 
 export default function ForgotPasswordPage() {
   return (

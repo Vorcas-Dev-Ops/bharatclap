@@ -1,8 +1,8 @@
 "use client";
 
 import React, { useState, useEffect } from 'react';
-import axios from 'axios';
-import { API_URL } from '@/config/api';
+
+import { API_URL, apiClient } from '@/config/api';
 import {
   Send,
   CheckCircle2,
@@ -15,6 +15,7 @@ import {
   BarChart2,
   ArrowUpRight
 } from 'lucide-react';
+import { authHeaders } from "@/utils/sessionToken";
 
 interface CampaignHistoryItem {
   id: string;
@@ -46,9 +47,9 @@ export default function SentHistoryTab() {
   const fetchHistory = async () => {
     try {
       setLoading(true);
-      const token = localStorage.getItem('token');
-      const res = await axios.get(`${API_URL}/notifications/campaigns`, {
-        headers: { Authorization: `Bearer ${token}` }
+
+      const res = await apiClient.get(`${API_URL}/notifications/campaigns`, {
+        headers: { ...authHeaders() }
       });
       // Filter campaigns that are sent or completed
       const sentCampaigns = (res.data || []).filter(
@@ -119,7 +120,7 @@ export default function SentHistoryTab() {
             <span className="text-xs font-semibold uppercase text-slate-500 tracking-wider">Delivered</span>
             <div className="text-2xl font-black text-slate-900 mt-1">{totalDelivered.toLocaleString()}</div>
             <span className="text-[11px] text-emerald-600 font-semibold mt-1">
-              {totalSent > 0 ? `${((totalDelivered / totalSent) * 100).toFixed(1)}% delivery` : '100%'}
+              {totalSent > 0 ? `${((totalDelivered / totalSent) * 100).toFixed(1)}% delivery` : 'No sends yet'}
             </span>
           </div>
           <div className="w-12 h-12 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center">
@@ -143,7 +144,7 @@ export default function SentHistoryTab() {
       <div className="bg-white rounded-2xl p-4 border border-slate-200 shadow-sm flex flex-col sm:flex-row items-center justify-between gap-3">
         <div className="relative w-full sm:w-80">
           <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-          <input
+          <input aria-label="Search campaigns by title or text"
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
@@ -158,7 +159,7 @@ export default function SentHistoryTab() {
             App:
           </span>
           {(['all', 'customer', 'partner'] as const).map((app) => (
-            <button
+            <button type="button"
               key={app}
               onClick={() => setAppFilter(app)}
               className={`px-3 py-1.5 rounded-lg text-xs font-semibold capitalize transition ${
@@ -170,7 +171,7 @@ export default function SentHistoryTab() {
               {app === 'all' ? 'All Apps' : `${app} App`}
             </button>
           ))}
-          <button
+          <button type="button"
             onClick={fetchHistory}
             className="p-2 text-slate-500 hover:text-slate-800 hover:bg-slate-100 rounded-lg transition ml-1"
             title="Refresh history"

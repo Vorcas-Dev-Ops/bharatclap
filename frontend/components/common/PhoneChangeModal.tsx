@@ -4,6 +4,7 @@ import React, { useState, useEffect, useRef, useCallback } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { X, Smartphone, ShieldCheck, AlertTriangle, CheckCircle2, Loader2 } from "lucide-react";
 import { apiClient } from "@/config/api";
+import { otpDeliveryFailure } from "@/utils/otpDelivery";
 
 interface PhoneChangeModalProps {
   isOpen: boolean;
@@ -78,6 +79,11 @@ const PhoneChangeModal: React.FC<PhoneChangeModalProps> = ({ isOpen, onClose, cu
     setLoading(true);
     try {
       const res = await apiClient.post("/users/phone/change/request-otp", { new_phone: newPhone });
+      const deliveryFailure = otpDeliveryFailure(res.data);
+      if (deliveryFailure) {
+        setError(deliveryFailure);
+        return;
+      }
       setStep("otp");
       setCooldown(60);
     } catch (err: any) {
@@ -93,7 +99,12 @@ const PhoneChangeModal: React.FC<PhoneChangeModalProps> = ({ isOpen, onClose, cu
     setError("");
     setLoading(true);
     try {
-      await apiClient.post("/users/phone/change/request-otp", { new_phone: newPhone });
+      const res = await apiClient.post("/users/phone/change/request-otp", { new_phone: newPhone });
+      const deliveryFailure = otpDeliveryFailure(res.data);
+      if (deliveryFailure) {
+        setError(deliveryFailure);
+        return;
+      }
       setCooldown(60);
       setOtp(["", "", "", "", "", ""]);
     } catch (err: any) {
@@ -149,7 +160,7 @@ const PhoneChangeModal: React.FC<PhoneChangeModalProps> = ({ isOpen, onClose, cu
             <div className="w-12 h-12 rounded-2xl bg-blue-50 flex items-center justify-center text-[#1D2B83]">
               <Smartphone size={24} />
             </div>
-            <button onClick={onClose} className="p-2 hover:bg-slate-50 rounded-xl text-slate-400 transition-colors">
+            <button type="button" onClick={onClose} className="p-2 hover:bg-slate-50 rounded-xl text-slate-400 transition-colors">
               <X size={20} />
             </button>
           </div>
@@ -170,7 +181,7 @@ const PhoneChangeModal: React.FC<PhoneChangeModalProps> = ({ isOpen, onClose, cu
                 You&apos;ve reached today&apos;s phone number change limit ({changesToday}/{maxChanges}).
                 <br />Please try again tomorrow.
               </p>
-              <button
+              <button type="button"
                 onClick={onClose}
                 className="w-full py-3.5 bg-slate-100 text-slate-700 font-bold rounded-2xl hover:bg-slate-200 transition-all mt-2"
               >
@@ -188,7 +199,7 @@ const PhoneChangeModal: React.FC<PhoneChangeModalProps> = ({ isOpen, onClose, cu
                 Your phone number has been changed to<br />
                 <span className="font-black text-slate-900">{maskedResult}</span>
               </p>
-              <button
+              <button type="button"
                 onClick={onClose}
                 className="w-full py-3.5 bg-[#1D2B83] text-white font-black rounded-2xl shadow-lg shadow-blue-900/20 hover:opacity-90 transition-all mt-2"
               >
@@ -225,7 +236,7 @@ const PhoneChangeModal: React.FC<PhoneChangeModalProps> = ({ isOpen, onClose, cu
                 <p className="text-xs text-red-500 font-bold px-1">{error}</p>
               )}
 
-              <button
+              <button type="button"
                 onClick={handleVerifyOtp}
                 disabled={loading || otp.some(d => !d)}
                 className="w-full py-4 bg-[#1D2B83] text-white font-black rounded-2xl shadow-lg shadow-blue-900/20 hover:opacity-90 disabled:opacity-50 transition-all flex items-center justify-center gap-2"
@@ -233,7 +244,7 @@ const PhoneChangeModal: React.FC<PhoneChangeModalProps> = ({ isOpen, onClose, cu
                 {loading ? <><Loader2 className="w-4 h-4 animate-spin" /> Verifying...</> : "Verify & Change"}
               </button>
 
-              <button
+              <button type="button"
                 onClick={handleResend}
                 disabled={cooldown > 0 || loading}
                 className="text-xs font-black text-[#1D2B83] hover:opacity-70 uppercase tracking-widest disabled:opacity-40"
@@ -264,7 +275,7 @@ const PhoneChangeModal: React.FC<PhoneChangeModalProps> = ({ isOpen, onClose, cu
               <div className="space-y-2">
                 <div className="relative">
                   <Smartphone className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400 w-4 h-4" />
-                  <input
+                  <input aria-label="New phone number (e.g. +919876543210)"
                     type="tel"
                     placeholder="New phone number (e.g. +919876543210)"
                     value={newPhone}
@@ -279,7 +290,7 @@ const PhoneChangeModal: React.FC<PhoneChangeModalProps> = ({ isOpen, onClose, cu
                 {changesToday}/{maxChanges} changes used today
               </p>
 
-              <button
+              <button type="button"
                 onClick={handleRequestOtp}
                 disabled={loading || !newPhone.trim()}
                 className="w-full py-4 bg-[#1D2B83] text-white font-black rounded-2xl shadow-lg shadow-blue-900/20 hover:opacity-90 disabled:opacity-50 transition-all flex items-center justify-center gap-2"

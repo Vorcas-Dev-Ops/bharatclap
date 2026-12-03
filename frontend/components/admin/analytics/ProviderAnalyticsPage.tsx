@@ -4,16 +4,17 @@ import React, { useState, useEffect } from 'react';
 import {
   BarChart2, Award, Star, CheckCircle2, Clock, IndianRupee, Users, ShieldCheck, Zap
 } from 'lucide-react';
-import axios from 'axios';
-import { API_URL } from '@/config/api';
+
+import { API_URL, apiClient } from '@/config/api';
 import Table from '../common/Table';
+import { authHeaders } from "@/utils/sessionToken";
 
 const ProviderAnalyticsPage: React.FC = () => {
   const [data, setData] = useState<any>({
     totalProviders: 0,
-    dispatchSuccessRate: 98,
-    averageAcceptanceTimeSeconds: 45,
-    averageCompletionTimeMinutes: 38,
+    dispatchSuccessRate: null,
+    averageAcceptanceTimeSeconds: null,
+    averageCompletionTimeMinutes: null,
     totalPackageRevenue: 0,
     topProviders: []
   });
@@ -23,9 +24,9 @@ const ProviderAnalyticsPage: React.FC = () => {
   const fetchAnalytics = async () => {
     try {
       setLoading(true);
-      const token = localStorage.getItem('token');
-      const res = await axios.get(`${API_URL}/providers/admin/performance-analytics`, {
-        headers: { Authorization: `Bearer ${token}` }
+
+      const res = await apiClient.get(`${API_URL}/providers/admin/performance-analytics`, {
+        headers: { ...authHeaders() }
       });
       setData(res.data || {});
     } catch (err) {
@@ -72,7 +73,7 @@ const ProviderAnalyticsPage: React.FC = () => {
             <span className="text-[10px] font-black uppercase tracking-wider">Dispatch Success</span>
             <CheckCircle2 size={16} className="text-emerald-500" />
           </div>
-          <p className="text-2xl font-black text-emerald-600 mt-2">{data.dispatchSuccessRate || 98}%</p>
+          <p className="text-2xl font-black text-emerald-600 mt-2">{data.dispatchSuccessRate != null ? `${data.dispatchSuccessRate}%` : '—'}</p>
         </div>
 
         <div className="p-5 bg-white rounded-3xl border border-gray-100 shadow-sm flex flex-col justify-between">
@@ -80,7 +81,7 @@ const ProviderAnalyticsPage: React.FC = () => {
             <span className="text-[10px] font-black uppercase tracking-wider">Avg Acceptance Time</span>
             <Clock size={16} className="text-amber-500" />
           </div>
-          <p className="text-2xl font-black text-amber-600 mt-2">{data.averageAcceptanceTimeSeconds || 45}s</p>
+          <p className="text-2xl font-black text-amber-600 mt-2">{data.averageAcceptanceTimeSeconds != null ? `${data.averageAcceptanceTimeSeconds}s` : '—'}</p>
         </div>
 
         <div className="p-5 bg-white rounded-3xl border border-gray-100 shadow-sm flex flex-col justify-between">
@@ -88,7 +89,7 @@ const ProviderAnalyticsPage: React.FC = () => {
             <span className="text-[10px] font-black uppercase tracking-wider">Avg Completion Time</span>
             <Zap size={16} className="text-indigo-500" />
           </div>
-          <p className="text-2xl font-black text-indigo-600 mt-2">{data.averageCompletionTimeMinutes || 38}m</p>
+          <p className="text-2xl font-black text-indigo-600 mt-2">{data.averageCompletionTimeMinutes != null ? `${data.averageCompletionTimeMinutes}m` : '—'}</p>
         </div>
 
         <div className="p-5 bg-white rounded-3xl border border-gray-100 shadow-sm flex flex-col justify-between col-span-2 md:col-span-1">

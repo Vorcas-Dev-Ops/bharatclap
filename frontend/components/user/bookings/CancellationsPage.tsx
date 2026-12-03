@@ -1,7 +1,9 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
-import { API_URL, BACKEND_URL } from "@/config/api";
+import { API_URL } from "@/config/api";
+import { catalogImageUrl } from "@/utils/catalogImage";
+import { authHeaders, hasStoredSession } from "@/utils/sessionToken";
 import Navbar from "@/components/common/Navbar";
 import { Tabs, Button } from "antd";
 import {
@@ -55,24 +57,27 @@ const CancellationsPage = () => {
 
   const fetchPolicy = async () => {
     try {
-      const res = await fetch(`${API_URL}/admin/refund-policy`);
+      // The ACTIVE grace policy the server actually prices cancellations from
+      // (GET /api/bookings/cancellation-policy). Replaces the retired slot-based
+      // refund_policies model that was never enforced anywhere.
+      const res = await fetch(`${API_URL}/bookings/cancellation-policy`);
       if (res.ok) {
         const data = await res.json();
-        setPolicy(data);
+        setPolicy(data?.available ? data : null);
       }
     } catch (err) {
-      console.error("Failed to fetch refund policy", err);
+      console.error("Failed to fetch cancellation policy", err);
     }
   };
 
   const fetchCancellations = async () => {
-    const token = localStorage.getItem("token");
-    if (!token) return;
+    if (!hasStoredSession()) return;
 
     try {
       setLoading(true);
       const res = await fetch(`${API_URL}/bookings/my`, {
-        headers: { Authorization: `Bearer ${token}` }
+        headers: authHeaders(),
+        credentials: "include"
       });
       const data = await res.json();
 
@@ -177,7 +182,7 @@ const CancellationsPage = () => {
   return (
     <div className="h-screen bg-slate-50/50 flex flex-col overflow-hidden">
       {contextHolder}
-      <Navbar />
+      <Navbar/>
 
       <div className="flex-1 max-w-[1500px] w-full mx-auto px-4 lg:px-8 pt-[30px] pb-4 flex flex-col lg:flex-row gap-8 lg:gap-12 overflow-hidden">
 
@@ -230,7 +235,7 @@ const CancellationsPage = () => {
               <div className="space-y-6">
                 {getFilteredBookings().map((booking) => {
                   const subservice = booking.subservice_id || booking.service_id;
-                  const imageUrl = subservice?.image ? (subservice.image.startsWith('http') ? subservice.image : `${BACKEND_URL}${subservice.image}`) : null;
+                  const imageUrl = catalogImageUrl(subservice?.image) || null;
                   const paidAmt = booking.payable_amount || booking.service_price || booking.total_amount || 0;
                   const refundAmount = booking.refund_amount || Math.max(0, paidAmt - 30);
 
@@ -398,44 +403,54 @@ const CancellationsPage = () => {
                       <Clock size={12} className="text-emerald-500 shrink-0" />
                       <div className="flex flex-col">
                         <p className="text-[10px] font-bold text-slate-800 leading-none mb-1">Before Provider Assignment</p>
-                        <p className="text-[9px] text-slate-500 font-medium leading-none">Full refund will be provided.</p>
+                        <p className="text-[9px] text-slate-500 font-medium leading-none">Free cancellation — full refund.</p>
                       </div>
                     </div>
                     <div className="flex gap-2.5 px-3 py-2 bg-blue-50/50 rounded-xl border border-blue-50 items-center">
                       <Clock size={12} className="text-blue-500 shrink-0" />
                       <div className="flex flex-col">
-                        <p className="text-[10px] font-bold text-slate-800 leading-none mb-1">More than {policy.cancelWithinBookingHours} Hours Before Slot</p>
-                        <p className="text-[9px] text-slate-500 font-medium leading-none">100% refund of the service amount.</p>
+                        <p className="text-[10px] font-bold text-slate-800 leading-none mb-1">Within {policy.free_cancel_minutes} Mins of Booking</p>
+                        <p className="text-[9px] text-slate-500 font-medium leading-none">No cancellation fee — full refund.</p>
                       </div>
                     </div>
                     <div className="flex gap-2.5 px-3 py-2 bg-amber-50/50 rounded-xl border border-amber-50 items-center">
                       <Clock size={12} className="text-amber-500 shrink-0" />
                       <div className="flex flex-col">
-                        <p className="text-[10px] font-bold text-slate-800 leading-none mb-1">Between {policy.lastMinuteHours} to {policy.cancelWithinBookingHours} Hours</p>
-                        <p className="text-[9px] text-slate-500 font-medium leading-none">Refund after deducting ₹{policy.bookingCancellationFee} cancellation fee.</p>
-                      </div>
-                    </div>
-                    <div className="flex gap-2.5 px-3 py-2 bg-rose-50/50 rounded-xl border border-rose-50 items-center">
-                      <Clock size={12} className="text-rose-500 shrink-0" />
-                      <div className="flex flex-col">
-                        <p className="text-[10px] font-bold text-slate-800 leading-none mb-1">Less than {policy.lastMinuteHours} Hours</p>
-                        <p className="text-[9px] text-slate-500 font-medium leading-none">Refund after deducting ₹{policy.lastMinuteCancellationFee} cancellation fee.</p>
+                        <p className="text-[10px] font-bold text-slate-800 leading-none mb-1">After the Free Window, Provider Assigned/On the Way</p>
+                        <p className="text-[9px] text-slate-500 font-medium leading-none">₹{policy.cancel_fee} cancellation fee is deducted from the refund.</p>
                       </div>
                     </div>
                     <div className="flex gap-2.5 px-3 py-2 bg-rose-50/80 rounded-xl border border-rose-100 items-center">
                       <XCircle size={12} className="text-rose-600 shrink-0" />
                       <div className="flex flex-col">
-                        <p className="text-[10px] font-bold text-slate-800 leading-none mb-1">After Provider On the Way</p>
-                        <p className="text-[9px] text-slate-500 font-medium leading-none">{policy.allowCancellationAfterProviderAssigned ? "Standard cancellation fees apply." : "No refund applicable."}</p>
+                        <p className="text-[10px] font-bold text-slate-800 leading-none mb-1">After Provider Arrives / Service Started</p>
+                        <p className="text-[9px] text-slate-500 font-medium leading-none">Cancellation request goes to admin review — refund decided case by case.</p>
                       </div>
                     </div>
+                    <Link href="/refund-policy" className="flex items-center justify-center gap-1 text-[10px] font-bold text-blue-600 mt-1 hover:text-blue-700">
+                      Read the full Refund &amp; Cancellation Policy <ChevronRight size={10} />
+                    </Link>
                   </>
                 ) : (
-                  <div className="animate-pulse space-y-2">
-                    {[1, 2, 3, 4, 5].map((i) => (
-                      <div key={i} className="h-[46px] bg-slate-100 rounded-xl w-full"></div>
-                    ))}
-                  </div>
+                  <>
+                    <div className="flex gap-2.5 px-3 py-2 bg-emerald-50/50 rounded-xl border border-emerald-50 items-center">
+                      <Clock size={12} className="text-emerald-500 shrink-0" />
+                      <div className="flex flex-col">
+                        <p className="text-[10px] font-bold text-slate-800 leading-none mb-1">Before Provider Assignment</p>
+                        <p className="text-[9px] text-slate-500 font-medium leading-none">Free cancellation — full refund.</p>
+                      </div>
+                    </div>
+                    <div className="flex gap-2.5 px-3 py-2 bg-amber-50/50 rounded-xl border border-amber-50 items-center">
+                      <Clock size={12} className="text-amber-500 shrink-0" />
+                      <div className="flex flex-col">
+                        <p className="text-[10px] font-bold text-slate-800 leading-none mb-1">After Provider Assignment</p>
+                        <p className="text-[9px] text-slate-500 font-medium leading-none">A cancellation fee may apply — the exact amount is shown before you confirm.</p>
+                      </div>
+                    </div>
+                    <Link href="/refund-policy" className="flex items-center justify-center gap-1 text-[10px] font-bold text-blue-600 mt-1 hover:text-blue-700">
+                      Read the full Refund &amp; Cancellation Policy <ChevronRight size={10} />
+                    </Link>
+                  </>
                 )}
               </div>
             </div>

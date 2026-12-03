@@ -62,7 +62,7 @@ const Table: React.FC<TableProps> = ({
             Showing <span className="font-semibold text-gray-700">{pagination.showingFrom}</span> to <span className="font-semibold text-gray-700">{pagination.showingTo}</span> of <span className="font-semibold text-gray-700">{pagination.total}</span> entries
           </p>
           <div className="flex gap-1">
-            <button 
+            <button type="button" 
               onClick={pagination.onPrev}
               className="px-3 py-1.5 bg-white border border-gray-200 text-gray-500 rounded-lg text-xs hover:bg-gray-50 transition-colors disabled:opacity-50 font-medium"
             >
@@ -73,7 +73,7 @@ const Table: React.FC<TableProps> = ({
             >
               1
             </button>
-            <button 
+            <button type="button" 
               onClick={pagination.onNext}
               className="px-3 py-1.5 bg-white border border-gray-200 text-gray-500 rounded-lg text-xs hover:bg-gray-50 transition-colors disabled:opacity-50 font-medium"
             >

@@ -154,7 +154,7 @@ export const SubServiceList: React.FC<SubServiceListProps> = ({
                         ADDED
                       </button>
                     ) : (
-                      <button
+                      <button type="button"
                         onClick={(e) => {
                           e.stopPropagation();
                           onUpdateQuantity(sub.id, 1);

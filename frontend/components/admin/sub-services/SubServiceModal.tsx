@@ -5,14 +5,23 @@ import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   X, Layers, Save, Tag, Activity, Palette, DollarSign,
-  Clock, ImageIcon, ShieldCheck, Package, Plus, ChevronDown, ChevronUp, Trash2, Upload
+  Clock, ImageIcon, ShieldCheck, Package, Plus, ChevronDown, ChevronUp, Trash2, Upload,
+  Hourglass, ListChecks, Sparkles, Info
 } from 'lucide-react';
+import { apiClient } from '@/config/api';
+import { entityId, accessoryName } from '@/utils/entity';
 import { fileToOptimizedDataUrl, optimizeDataUrl } from '@/utils/imageCompressor';
+import DescriptionField from '../common/DescriptionField';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
 interface Variant { name: string; price: string; duration: string; }
 interface PkgForm { name: string; base_price: string; duration: string; variants: Variant[]; }
+
+type PricingModel = 'fixed_package' | 'time_block';
+interface Choice { id?: string; label: string; price_delta: string; extra_minutes: string; }
+interface OptionGroup { id?: string; name: string; required: boolean; choices: Choice[]; }
+interface AddonRef { accessory_id: string; name: string; price: string | number; extra_minutes: string; enabled: boolean; }
 
 interface SubServiceModalProps {
   isOpen: boolean;
@@ -26,6 +35,12 @@ interface SubServiceModalProps {
 
 const emptyVariant = (): Variant => ({ name: '', price: '', duration: '' });
 const emptyPackage = (): PkgForm => ({ name: '', base_price: '', duration: '', variants: [] });
+const emptyChoice = (): Choice => ({ label: '', price_delta: '', extra_minutes: '' });
+const emptyOptionGroup = (): OptionGroup => ({ name: '', required: true, choices: [emptyChoice(), emptyChoice()] });
+const num = (v: any, fallback = 0): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : fallback;
+};
 
 const pkgColors = [
   'from-violet-500 to-purple-600',
@@ -40,8 +55,17 @@ const pkgColors = [
 const SubServiceModal: React.FC<SubServiceModalProps> = ({ isOpen, onClose, subService, service, onSave }) => {
   const [mounted, setMounted] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const [activeTab, setActiveTab] = useState<'basic' | 'packages'>('basic');
+  const accessoriesFetched = useRef(false);
+  const [activeTab, setActiveTab] = useState<'basic' | 'packages' | 'model'>('basic');
   const [activePkgIdx, setActivePkgIdx] = useState(0);
+
+  // ── 064 pricing-model state ──────────────────────────────────────────────
+  const [pricingModel, setPricingModel] = useState<PricingModel>('fixed_package');
+  const [tbConfig, setTbConfig] = useState({ rate_per_hour: '', min_minutes: '', max_minutes: '' });
+  const [optionGroups, setOptionGroups] = useState<OptionGroup[]>([]);
+  const [addons, setAddons] = useState<AddonRef[]>([]);
+  const [availableAccessories, setAvailableAccessories] = useState<any[]>([]);
+  const [accessoriesLoading, setAccessoriesLoading] = useState(false);
 
   const [formData, setFormData] = useState({
     subservice_name: '',
@@ -63,6 +87,45 @@ const SubServiceModal: React.FC<SubServiceModalProps> = ({ isOpen, onClose, subS
     document.body.style.overflow = 'hidden';
     setActiveTab('basic');
     setActivePkgIdx(0);
+
+    // Reset 064 model state, then hydrate from the subservice when editing.
+    setPricingModel(subService?.pricing_model_type === 'time_block' ? 'time_block' : 'fixed_package');
+    const cfg = subService?.pricing_config || {};
+    setTbConfig({
+      rate_per_hour: cfg.rate_per_hour != null ? String(cfg.rate_per_hour) : '',
+      min_minutes: cfg.min_minutes != null ? String(cfg.min_minutes) : '',
+      max_minutes: cfg.max_minutes != null ? String(cfg.max_minutes) : '',
+    });
+    setOptionGroups(((subService?.option_groups || []) as any[]).map(g => ({
+      id: g.id,
+      name: g.name || '',
+      required: g.required !== false,
+      choices: (g.choices || []).map((c: any) => ({
+        id: c.id,
+        label: c.label || '',
+        price_delta: c.price_delta != null && Number(c.price_delta) !== 0 ? String(c.price_delta) : '',
+        extra_minutes: c.extra_minutes != null && Number(c.extra_minutes) !== 0 ? String(c.extra_minutes) : '',
+      })),
+    })));
+    setAddons(((subService?.addons || []) as any[]).map(a => ({
+      accessory_id: String(a.accessory_id ?? a.id),
+      name: a.name || '',
+      price: a.price ?? '',
+      extra_minutes: a.extra_minutes != null ? String(a.extra_minutes) : '',
+      enabled: true,
+    })));
+
+    if (!accessoriesFetched.current) {
+      setAccessoriesLoading(true);
+      apiClient.get('/accessories')
+        .then(res => {
+          const list = Array.isArray(res.data) ? res.data : (res.data?.data || []);
+          setAvailableAccessories(list.filter((a: any) => a.status !== 'inactive'));
+          accessoriesFetched.current = true;
+        })
+        .catch(() => setAvailableAccessories([]))
+        .finally(() => setAccessoriesLoading(false));
+    }
 
     if (subService) {
       setFormData({
@@ -109,6 +172,19 @@ const SubServiceModal: React.FC<SubServiceModalProps> = ({ isOpen, onClose, subS
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
 
+    // Hourly model guard — mirror the DB CHECK so admins get an inline error
+    // instead of a 500 from catalog.
+    if (pricingModel === 'time_block') {
+      const rate = num(tbConfig.rate_per_hour);
+      const min = num(tbConfig.min_minutes);
+      const max = num(tbConfig.max_minutes);
+      if (!(rate > 0) || !(min >= 1) || !(max >= min)) {
+        setActiveTab('model');
+        alert('Hourly pricing needs a rate above ₹0, a minimum of at least 1 minute, and a maximum ≥ the minimum.');
+        return;
+      }
+    }
+
     let optimizedImage = formData.image;
     if (optimizedImage && optimizedImage.startsWith('data:image/')) {
       optimizedImage = await optimizeDataUrl(optimizedImage, 1000, 1000, 0.85);
@@ -129,7 +205,7 @@ const SubServiceModal: React.FC<SubServiceModalProps> = ({ isOpen, onClose, subS
     onSave({
       ...formData,
       image: optimizedImage,
-      service_id: service.id || service._id,
+      service_id: entityId(service),
       // Flat fields
       base_price: firstPkg?.base_price,
       duration: firstPkg?.duration,
@@ -138,6 +214,28 @@ const SubServiceModal: React.FC<SubServiceModalProps> = ({ isOpen, onClose, subS
       packages: formData.hasPackages ? builtPackages : [],
       service_preparations: formData.service_preparations,
       hasPackages: formData.hasPackages,
+      // ── 064 pricing model ──
+      pricing_model_type: pricingModel,
+      pricing_config: pricingModel === 'time_block'
+        ? {
+            rate_per_hour: num(tbConfig.rate_per_hour),
+            min_minutes: num(tbConfig.min_minutes),
+            max_minutes: num(tbConfig.max_minutes),
+          }
+        : {},
+      option_groups: optionGroups
+        .filter(g => g.name.trim())
+        .map(g => ({
+          id: g.id,
+          name: g.name.trim(),
+          required: g.required,
+          choices: g.choices
+            .filter(c => c.label.trim())
+            .map(c => ({ id: c.id, label: c.label.trim(), price_delta: num(c.price_delta), extra_minutes: num(c.extra_minutes) })),
+        })),
+      addons: addons
+        .filter(a => a.enabled)
+        .map(a => ({ accessory_id: a.accessory_id, extra_minutes: num(a.extra_minutes) })),
     });
   };
 
@@ -195,6 +293,36 @@ const SubServiceModal: React.FC<SubServiceModalProps> = ({ isOpen, onClose, subS
     ...f, service_preparations: f.service_preparations.filter((_, i) => i !== idx),
   }));
 
+  // ── Pricing-model (064) helpers ──────────────────────────────────────────
+  const updateTb = (field: keyof typeof tbConfig, value: string) =>
+    setTbConfig(prev => ({ ...prev, [field]: value }));
+
+  const addOptionGroup = () => setOptionGroups(g => [...g, emptyOptionGroup()]);
+  const updateOptionGroup = (idx: number, field: 'name' | 'required', value: any) =>
+    setOptionGroups(g => g.map((x, i) => i === idx ? { ...x, [field]: value } : x));
+  const removeOptionGroup = (idx: number) => setOptionGroups(g => g.filter((_, i) => i !== idx));
+  const addChoice = (idx: number) =>
+    setOptionGroups(g => g.map((x, i) => i === idx ? { ...x, choices: [...x.choices, emptyChoice()] } : x));
+  const updateChoice = (gIdx: number, cIdx: number, field: keyof Choice, value: string) =>
+    setOptionGroups(g => g.map((grp, i) => i !== gIdx ? grp : {
+      ...grp, choices: grp.choices.map((c, ci) => ci === cIdx ? { ...c, [field]: value } : c),
+    }));
+  const removeChoice = (gIdx: number, cIdx: number) =>
+    setOptionGroups(g => g.map((grp, i) => i !== gIdx ? grp : {
+      ...grp, choices: grp.choices.filter((_, ci) => ci !== cIdx),
+    }));
+
+  const addonKey = (acc: any) => entityId(acc);
+  const isAddonEnabled = (acc: any) => addons.some(a => a.accessory_id === addonKey(acc));
+  const toggleAddon = (acc: any) => {
+    const id = addonKey(acc);
+    setAddons(prev => prev.some(a => a.accessory_id === id)
+      ? prev.filter(a => a.accessory_id !== id)
+      : [...prev, { accessory_id: id, name: accessoryName(acc) || 'Add-on', price: acc.price ?? '', extra_minutes: '', enabled: true }]);
+  };
+  const setAddonMinutes = (id: string, val: string) =>
+    setAddons(prev => prev.map(a => a.accessory_id === id ? { ...a, extra_minutes: val } : a));
+
   // ── Render ─────────────────────────────────────────────────────────────────
   if (!mounted || !isOpen) return null;
 
@@ -217,10 +345,10 @@ const SubServiceModal: React.FC<SubServiceModalProps> = ({ isOpen, onClose, subS
           initial={{ opacity: 0, scale: 0.92, y: 24 }}
           animate={{ opacity: 1, scale: 1, y: 0 }}
           exit={{ opacity: 0, scale: 0.92, y: 24 }}
-          className="relative w-full max-w-2xl bg-white rounded-[2.5rem] shadow-2xl overflow-hidden z-[9999] border border-white/20 pointer-events-auto max-h-[92vh] flex flex-col"
+          className="relative w-full max-w-2xl bg-white rounded-[1.5rem] sm:rounded-[2.5rem] shadow-2xl overflow-hidden z-[9999] border border-white/20 pointer-events-auto max-h-[92dvh] flex flex-col"
         >
           {/* Header */}
-          <div className="px-8 pt-6 pb-4 flex justify-between items-center flex-shrink-0 border-b border-gray-50">
+          <div className="px-5 sm:px-8 pt-5 sm:pt-6 pb-4 flex justify-between items-center flex-shrink-0 border-b border-gray-50">
             <div>
               <h2 className="text-xl font-black text-gray-900 tracking-tight uppercase tracking-[0.08em]">
                 {subService ? 'Edit Sub-Service' : 'New Sub-Service'}
@@ -229,42 +357,42 @@ const SubServiceModal: React.FC<SubServiceModalProps> = ({ isOpen, onClose, subS
                 Under {service?.service_name}
               </p>
             </div>
-            <button onClick={onClose} className="p-2 hover:bg-gray-100 rounded-full transition-colors">
+            <button type="button" onClick={onClose} className="p-2 hover:bg-gray-100 rounded-full transition-colors">
               <X size={20} className="text-gray-400" />
             </button>
           </div>
 
           {/* Tab Bar */}
-          <div className="flex gap-1 px-8 pt-4 flex-shrink-0">
-            {(['basic', 'packages'] as const).map(tab => (
+          <div className="flex gap-1 px-4 sm:px-8 pt-4 flex-shrink-0 overflow-x-auto custom-scrollbar">
+            {(['basic', 'packages', 'model'] as const).map(tab => (
               <button
                 key={tab}
                 type="button"
                 onClick={() => setActiveTab(tab)}
-                className={`px-5 py-2 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all ${
+                className={`px-3.5 sm:px-5 py-2 whitespace-nowrap rounded-xl text-[10px] font-black uppercase tracking-widest transition-all ${
                   activeTab === tab
                     ? 'bg-blue-600 text-white shadow-md shadow-blue-200'
                     : 'text-gray-400 hover:bg-gray-50'
                 }`}
               >
-                {tab === 'basic' ? '① Basic Info' : `② Pricing`}
+                {tab === 'basic' ? '① Basic Info' : tab === 'packages' ? '② Pricing' : '③ Model & Add-ons'}
               </button>
             ))}
           </div>
 
           <form onSubmit={handleSubmit} className="flex-1 overflow-hidden flex flex-col">
-            <div className="flex-1 overflow-y-auto px-8 py-5 space-y-4 custom-scrollbar">
+            <div className="flex-1 overflow-y-auto px-4 sm:px-8 py-5 space-y-4 custom-scrollbar">
 
               {/* ─── BASIC TAB ──────────────────────────────────────────── */}
               {activeTab === 'basic' && (
-                <div className="bg-[#F8FAFC] border border-gray-100 p-6 rounded-[2rem] space-y-4">
+                <div className="bg-[#F8FAFC] border border-gray-100 p-4 sm:p-6 rounded-[1.25rem] sm:rounded-[2rem] space-y-4">
 
                   {/* Name */}
                   <div className="space-y-1">
                     <label className="text-[10px] font-black text-gray-400 tracking-widest ml-1 flex items-center gap-2">
                       <Tag size={12} className="text-blue-500" /> Sub-Service Name
                     </label>
-                    <input
+                    <input aria-label="e.g. Full Home Cleaning"
                       type="text" required
                       placeholder="e.g. Full Home Cleaning"
                       value={formData.subservice_name}
@@ -274,23 +402,17 @@ const SubServiceModal: React.FC<SubServiceModalProps> = ({ isOpen, onClose, subS
                   </div>
 
                   {/* Description */}
-                  <div className="space-y-1">
-                    <label className="text-[10px] font-black text-gray-400 tracking-widest ml-1 flex items-center gap-2">
-                      <Layers size={12} className="text-blue-500" /> Description
-                    </label>
-                    <textarea
-                      required rows={2}
-                      value={formData.description}
-                      onChange={e => setFormData(f => ({ ...f, description: e.target.value }))}
-                      className="w-full px-4 py-3 bg-white border border-gray-100 rounded-2xl text-xs font-bold text-gray-700 focus:outline-none focus:ring-4 focus:ring-blue-500/10 focus:border-blue-200 transition-all resize-none"
-                    />
-                  </div>
+                  <DescriptionField
+                    scope="subservice"
+                    value={formData.description}
+                    onChange={next => setFormData(f => ({ ...f, description: next }))}
+                  />
 
                   {/* Service Preparations */}
                   <div className="space-y-2">
                     <div className="flex justify-between items-center px-1">
                       <label className="text-[10px] font-black text-gray-400 tracking-widest flex items-center gap-2">
-                        <ShieldCheck size={12} className="text-blue-500" /> Preparation Instructions
+                        <ShieldCheck size={12} className="text-blue-500" /> What the customer should arrange
                       </label>
                       <button type="button" onClick={addPrep}
                         className="text-[8px] font-black text-blue-600 uppercase tracking-widest hover:underline">
@@ -299,7 +421,7 @@ const SubServiceModal: React.FC<SubServiceModalProps> = ({ isOpen, onClose, subS
                     </div>
                     {formData.service_preparations.map((p, idx) => (
                       <div key={idx} className="flex gap-2 items-center bg-white p-3 rounded-2xl border border-gray-50 shadow-sm group/prep">
-                        <input
+                        <input aria-label="e.g. Power supply must be available"
                           type="text" required
                           placeholder="e.g. Power supply must be available"
                           value={p.title}
@@ -365,7 +487,7 @@ const SubServiceModal: React.FC<SubServiceModalProps> = ({ isOpen, onClose, subS
                         <Upload size={14} /> Upload from Device
                       </button>
 
-                      <input
+                      <input aria-label="Or paste image URL (https://...)"
                         type="text"
                         placeholder="Or paste image URL (https://...)"
                         value={formData.image}
@@ -415,11 +537,11 @@ const SubServiceModal: React.FC<SubServiceModalProps> = ({ isOpen, onClose, subS
               {activeTab === 'packages' && (
                 <div className="space-y-4">
                   {/* Pricing Type Toggle */}
-                  <div className="bg-[#F8FAFC] border border-gray-100 p-4 rounded-[2rem] flex flex-col gap-2">
+                  <div className="bg-[#F8FAFC] border border-gray-100 p-4 rounded-[1.25rem] sm:rounded-[2rem] flex flex-col gap-2">
                     <label className="text-[10px] font-black text-gray-400 tracking-widest ml-1 uppercase">
                       Pricing Type
                     </label>
-                    <div className="flex gap-4">
+                    <div className="flex flex-col sm:flex-row gap-2 sm:gap-4">
                       <label className="flex items-center gap-2 cursor-pointer">
                         <input
                           type="radio"
@@ -480,7 +602,7 @@ const SubServiceModal: React.FC<SubServiceModalProps> = ({ isOpen, onClose, subS
 
                   {/* Active Package Editor */}
                   {activePkg && (
-                    <div className="bg-[#F8FAFC] border border-gray-100 p-6 rounded-[2rem] space-y-4">
+                    <div className="bg-[#F8FAFC] border border-gray-100 p-4 sm:p-6 rounded-[1.25rem] sm:rounded-[2rem] space-y-4">
                       
                       {formData.hasPackages && (
                         <>
@@ -504,7 +626,7 @@ const SubServiceModal: React.FC<SubServiceModalProps> = ({ isOpen, onClose, subS
                             <label className="text-[10px] font-black text-gray-400 tracking-widest ml-1 flex items-center gap-2">
                               <Package size={12} className="text-blue-500" /> Package Name
                             </label>
-                            <input
+                            <input aria-label="e.g. Prime, Luxury, Premium"
                               type="text" required={formData.hasPackages}
                               placeholder="e.g. Prime, Luxury, Premium"
                               value={activePkg.name}
@@ -565,7 +687,7 @@ const SubServiceModal: React.FC<SubServiceModalProps> = ({ isOpen, onClose, subS
                           {activePkg.variants.map((v, vIdx) => (
                             <div key={vIdx} className="flex gap-2 items-start bg-white p-3 rounded-2xl border border-gray-50 shadow-sm relative group/variant">
                               <div className="flex-1 space-y-2">
-                                <input
+                                <input aria-label="Variant name (e.g. 2 BHK)"
                                   type="text"
                                   placeholder="Variant name (e.g. 2 BHK)"
                                   value={v.name}
@@ -573,13 +695,13 @@ const SubServiceModal: React.FC<SubServiceModalProps> = ({ isOpen, onClose, subS
                                   className="w-full px-3 py-2 bg-gray-50/50 border border-transparent rounded-xl text-[10px] font-bold focus:bg-white focus:border-blue-100 transition-all"
                                 />
                                 <div className="flex gap-2">
-                                  <input
+                                  <input aria-label="Price (₹)"
                                     type="number" placeholder="Price (₹)" min="0"
                                     value={v.price}
                                     onChange={e => updateVariant(activePkgIdx, vIdx, 'price', e.target.value)}
                                     className="flex-1 px-3 py-2 bg-gray-50/50 border border-transparent rounded-xl text-[10px] font-bold focus:bg-white focus:border-blue-100 transition-all"
                                   />
-                                  <input
+                                  <input aria-label="Mins"
                                     type="number" placeholder="Mins" min="1"
                                     value={v.duration}
                                     onChange={e => updateVariant(activePkgIdx, vIdx, 'duration', e.target.value)}
@@ -601,10 +723,197 @@ const SubServiceModal: React.FC<SubServiceModalProps> = ({ isOpen, onClose, subS
                   )}
                 </div>
               )}
+
+              {/* ─── MODEL & ADD-ONS TAB ───────────────────────────── */}
+              {activeTab === 'model' && (
+                <div className="space-y-4">
+
+                  {/* Pricing model selector */}
+                  <div className="bg-[#F8FAFC] border border-gray-100 p-4 sm:p-6 rounded-[1.25rem] sm:rounded-[2rem] space-y-4">
+                    <label className="text-[10px] font-black text-gray-400 tracking-widest ml-1 uppercase flex items-center gap-2">
+                      <Sparkles size={12} className="text-blue-500" /> Pricing Model
+                    </label>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      {([
+                        { key: 'fixed_package' as PricingModel, icon: <Tag size={16} />, title: 'Fixed / Package', desc: 'Flat price or packages set in the Pricing tab.' },
+                        { key: 'time_block' as PricingModel, icon: <Hourglass size={16} />, title: 'Hourly (Time Block)', desc: 'Charge per hour. Price is resolved server-side from the rate.' },
+                      ]).map(opt => (
+                        <button
+                          key={opt.key}
+                          type="button"
+                          onClick={() => setPricingModel(opt.key)}
+                          className={`text-left p-4 rounded-2xl border-2 transition-all ${
+                            pricingModel === opt.key
+                              ? 'border-blue-500 bg-blue-50/60 shadow-sm'
+                              : 'border-gray-100 bg-white hover:border-blue-200'
+                          }`}
+                        >
+                          <div className={`flex items-center gap-2 mb-1 ${pricingModel === opt.key ? 'text-blue-600' : 'text-gray-500'}`}>
+                            {opt.icon}
+                            <span className="text-xs font-black text-gray-800">{opt.title}</span>
+                          </div>
+                          <p className="text-[10px] text-gray-500 leading-snug">{opt.desc}</p>
+                        </button>
+                      ))}
+                    </div>
+
+                    {pricingModel === 'time_block' ? (
+                      <div className="space-y-4 pt-1">
+                        <div className="grid grid-cols-3 gap-2 sm:gap-3">
+                          <div className="space-y-1">
+                            <label className="text-[9px] font-black text-gray-400 tracking-widest ml-1">RATE / HOUR (₹)</label>
+                            <input aria-label="e.g. 600" type="number" min="1" value={tbConfig.rate_per_hour}
+                              onChange={e => updateTb('rate_per_hour', e.target.value)}
+                              placeholder="e.g. 600"
+                              className="w-full px-3 py-2.5 bg-white border border-gray-100 rounded-xl text-xs font-bold focus:outline-none focus:ring-4 focus:ring-blue-500/10 focus:border-blue-200 transition-all" />
+                          </div>
+                          <div className="space-y-1">
+                            <label className="text-[9px] font-black text-gray-400 tracking-widest ml-1">MIN (MINS)</label>
+                            <input aria-label="e.g. 60" type="number" min="1" value={tbConfig.min_minutes}
+                              onChange={e => updateTb('min_minutes', e.target.value)}
+                              placeholder="e.g. 60"
+                              className="w-full px-3 py-2.5 bg-white border border-gray-100 rounded-xl text-xs font-bold focus:outline-none focus:ring-4 focus:ring-blue-500/10 focus:border-blue-200 transition-all" />
+                          </div>
+                          <div className="space-y-1">
+                            <label className="text-[9px] font-black text-gray-400 tracking-widest ml-1">MAX (MINS)</label>
+                            <input aria-label="e.g. 240" type="number" min="1" value={tbConfig.max_minutes}
+                              onChange={e => updateTb('max_minutes', e.target.value)}
+                              placeholder="e.g. 240"
+                              className="w-full px-3 py-2.5 bg-white border border-gray-100 rounded-xl text-xs font-bold focus:outline-none focus:ring-4 focus:ring-blue-500/10 focus:border-blue-200 transition-all" />
+                          </div>
+                        </div>
+                        {(() => {
+                          const rate = num(tbConfig.rate_per_hour);
+                          const mn = num(tbConfig.min_minutes);
+                          const mx = num(tbConfig.max_minutes);
+                          const sample = Math.max(1, Math.round((mn && mx ? (mn + mx) / 2 : mn || 60)));
+                          const base = rate > 0 ? Math.ceil((rate * sample) / 60) : 0;
+                          const valid = rate > 0 && mn >= 1 && mx >= mn;
+                          return (
+                            <div className={`text-[10px] font-bold px-4 py-3 rounded-xl flex items-start gap-2 ${valid ? 'bg-blue-50 text-blue-700' : 'bg-amber-50 text-amber-700'}`}>
+                              <Info size={13} className="mt-0.5 shrink-0" />
+                              <span>
+                                {valid
+                                  ? `Preview: a ${sample}-min visit ≈ ₹${base} before options, add-ons and taxes.`
+                                  : 'Enter a rate above ₹0 and min/max minutes (max ≥ min) to preview.'}
+                              </span>
+                            </div>
+                          );
+                        })()}
+                      </div>
+                    ) : (
+                      <div className="text-[10px] font-bold px-4 py-3 rounded-xl bg-gray-50 text-gray-500 flex items-start gap-2">
+                        <Info size={13} className="mt-0.5 shrink-0" />
+                        <span>Customers are charged the fixed price / packages set in the Pricing tab. Option groups and add-ons below still apply.</span>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Option groups */}
+                  <div className="bg-white border border-gray-100 p-4 sm:p-6 rounded-[1.25rem] sm:rounded-[2rem] space-y-3 shadow-sm">
+                    <div className="flex justify-between items-center">
+                      <label className="text-[10px] font-black text-gray-400 tracking-widest flex items-center gap-2">
+                        <ListChecks size={12} className="text-blue-500" /> Option Groups
+                      </label>
+                      <button type="button" onClick={addOptionGroup}
+                        className="text-[8px] font-black text-blue-600 uppercase tracking-widest hover:underline flex items-center gap-1">
+                        <Plus size={10} /> Add Group
+                      </button>
+                    </div>
+                    {optionGroups.length === 0 && (
+                      <p className="text-[9px] text-gray-400 text-center py-3 font-bold">No option groups — customers won’t see any required choices.</p>
+                    )}
+                    {optionGroups.map((grp, gIdx) => (
+                      <div key={gIdx} className="bg-[#F8FAFC] border border-gray-100 rounded-2xl p-4 space-y-3">
+                        <div className="flex flex-wrap items-center gap-2 sm:gap-3">
+                          <input aria-label="Group name (e.g. Oil type)" type="text" placeholder="Group name (e.g. Oil type)" value={grp.name}
+                            onChange={e => updateOptionGroup(gIdx, 'name', e.target.value)}
+                            className="flex-1 min-w-[140px] px-3 py-2 bg-white border border-gray-100 rounded-xl text-[11px] font-bold focus:outline-none focus:border-blue-200" />
+                          <label className="flex items-center gap-1.5 cursor-pointer shrink-0">
+                            <input type="checkbox" checked={grp.required}
+                              onChange={e => updateOptionGroup(gIdx, 'required', e.target.checked)}
+                              className="w-3.5 h-3.5 accent-blue-600" />
+                            <span className="text-[8px] font-black text-gray-400 uppercase tracking-widest">Required</span>
+                          </label>
+                          <button type="button" onClick={() => removeOptionGroup(gIdx)}
+                            className="p-2 text-red-400 hover:bg-red-50 rounded-xl transition-colors">
+                            <Trash2 size={13} />
+                          </button>
+                        </div>
+                        <div className="space-y-2">
+                          {grp.choices.map((c, cIdx) => (
+                            <div key={cIdx} className="flex gap-2 items-center flex-wrap">
+                              <input aria-label="Choice label" type="text" placeholder="Choice label" value={c.label}
+                                onChange={e => updateChoice(gIdx, cIdx, 'label', e.target.value)}
+                                className="flex-[2] px-3 py-2 bg-white border border-gray-100 rounded-xl text-[10px] font-bold focus:outline-none focus:border-blue-200" />
+                              <div className="relative flex-1">
+                                <input aria-label="+₹" type="number" placeholder="+₹" value={c.price_delta}
+                                  onChange={e => updateChoice(gIdx, cIdx, 'price_delta', e.target.value)}
+                                  className="w-full px-3 py-2 bg-white border border-gray-100 rounded-xl text-[10px] font-bold focus:outline-none focus:border-blue-200" />
+                              </div>
+                              <input aria-label="+min" type="number" placeholder="+min" value={c.extra_minutes}
+                                onChange={e => updateChoice(gIdx, cIdx, 'extra_minutes', e.target.value)}
+                                className="w-16 px-3 py-2 bg-white border border-gray-100 rounded-xl text-[10px] font-bold focus:outline-none focus:border-blue-200" />
+                              <button type="button" onClick={() => removeChoice(gIdx, cIdx)}
+                                className="p-2 text-gray-400 hover:bg-red-50 hover:text-red-500 rounded-lg transition-colors shrink-0">
+                                <X size={13} />
+                              </button>
+                            </div>
+                          ))}
+                          <button type="button" onClick={() => addChoice(gIdx)}
+                            className="text-[8px] font-black text-blue-600 uppercase tracking-widest hover:underline flex items-center gap-1">
+                            <Plus size={10} /> Add Choice
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+
+                  {/* Add-ons */}
+                  <div className="bg-white border border-gray-100 p-4 sm:p-6 rounded-[1.25rem] sm:rounded-[2rem] space-y-3 shadow-sm">
+                    <label className="text-[10px] font-black text-gray-400 tracking-widest flex items-center gap-2">
+                      <Package size={12} className="text-blue-500" /> Add-ons (from Accessories)
+                    </label>
+                    {accessoriesLoading ? (
+                      <p className="text-[10px] text-gray-400 font-bold py-2 text-center">Loading add-ons…</p>
+                    ) : availableAccessories.length === 0 ? (
+                      <p className="text-[9px] text-gray-400 text-center py-3 font-bold">No active accessories found. Add them under Admin → Accessories to reference them here.</p>
+                    ) : (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        {availableAccessories.map(acc => {
+                          const enabled = isAddonEnabled(acc);
+                          const id = addonKey(acc);
+                          return (
+                            <div key={id} className={`flex items-center gap-3 p-3 rounded-2xl border transition-all flex-wrap ${enabled ? 'border-blue-200 bg-blue-50/50' : 'border-gray-100 bg-white'}`}>
+                              <label className="flex items-center gap-2 cursor-pointer flex-1 min-w-0">
+                                <input type="checkbox" checked={enabled}
+                                  onChange={() => toggleAddon(acc)}
+                                  className="w-4 h-4 accent-blue-600 shrink-0" />
+                                <div className="min-w-0">
+                                  <p className="text-[11px] font-black text-gray-800 truncate capitalize">{accessoryName(acc)}</p>
+                                  <p className="text-[9px] text-gray-500">₹{num(acc.price)}</p>
+                                </div>
+                              </label>
+                              {enabled && (
+                                <div className="flex items-center gap-1 shrink-0">
+                                  <input aria-label="+min" type="number" min="0" placeholder="+min" value={addons.find(a => a.accessory_id === id)?.extra_minutes ?? ''}
+                                    onChange={e => setAddonMinutes(id, e.target.value)}
+                                    className="w-16 px-2 py-1.5 bg-white border border-blue-100 rounded-lg text-[10px] font-bold focus:outline-none" />
+                                  <span className="text-[8px] font-black text-gray-400 uppercase">extra</span>
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
             </div>
 
             {/* Footer */}
-            <div className="flex-shrink-0 px-8 pb-8 pt-4 bg-white border-t border-gray-100 flex gap-3">
+            <div className="flex-shrink-0 px-4 sm:px-8 pb-5 sm:pb-8 pt-4 bg-white border-t border-gray-100 flex gap-3">
               {activeTab === 'basic' ? (
                 <>
                   <button type="button" onClick={onClose}
@@ -613,12 +922,23 @@ const SubServiceModal: React.FC<SubServiceModalProps> = ({ isOpen, onClose, subS
                   </button>
                   <button type="button" onClick={() => setActiveTab('packages')}
                     className="flex-[2] py-4 bg-blue-600 text-white rounded-2xl text-[10px] font-black tracking-widest uppercase shadow-lg shadow-blue-200 hover:scale-105 transition-all">
-                    Next → Packages
+                    Next → Pricing
+                  </button>
+                </>
+              ) : activeTab === 'packages' ? (
+                <>
+                  <button type="button" onClick={() => setActiveTab('basic')}
+                    className="flex-1 py-4 bg-[#F1F5F9] text-gray-600 rounded-2xl text-[10px] font-black tracking-widest uppercase hover:bg-gray-200">
+                    ← Back
+                  </button>
+                  <button type="button" onClick={() => setActiveTab('model')}
+                    className="flex-[2] py-4 bg-blue-600 text-white rounded-2xl text-[10px] font-black tracking-widest uppercase shadow-lg shadow-blue-200 hover:scale-105 transition-all">
+                    Next → Model & Add-ons
                   </button>
                 </>
               ) : (
                 <>
-                  <button type="button" onClick={() => setActiveTab('basic')}
+                  <button type="button" onClick={() => setActiveTab('packages')}
                     className="flex-1 py-4 bg-[#F1F5F9] text-gray-600 rounded-2xl text-[10px] font-black tracking-widest uppercase hover:bg-gray-200">
                     ← Back
                   </button>

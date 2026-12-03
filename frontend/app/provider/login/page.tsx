@@ -21,6 +21,7 @@ import {
 import { API_URL } from "@/config/api";
 import { useAuth } from "@/context/AuthContext";
 import { setAuthState } from "@/utils/auth";
+import { otpDeliveryFailure } from "@/utils/otpDelivery";
 
 const formatIndianMobile = (raw: string): string | null => {
   const digits = raw.trim().replace(/\D/g, "");
@@ -154,6 +155,9 @@ export default function ProviderLoginPage() {
       if (!res.ok) {
         throw new Error(data.message || "Failed to send OTP.");
       }
+
+      const deliveryFailure = otpDeliveryFailure(data);
+      if (deliveryFailure) throw new Error(deliveryFailure);
 
       setOtpSent(true);
       setResendTimer(45);
@@ -344,7 +348,7 @@ export default function ProviderLoginPage() {
                 </label>
                 <div className="relative">
                   <User size={16} className="absolute left-3.5 top-3.5 text-slate-500" />
-                  <input
+                  <input aria-label="Enter email or 10-digit mobile"
                     type="text"
                     required
                     placeholder="Enter email or 10-digit mobile"
@@ -369,7 +373,7 @@ export default function ProviderLoginPage() {
                 </div>
                 <div className="relative">
                   <Lock size={16} className="absolute left-3.5 top-3.5 text-slate-500" />
-                  <input
+                  <input aria-label="Enter password"
                     type={showPassword ? "text" : "password"}
                     required
                     placeholder="Enter password"
@@ -411,7 +415,7 @@ export default function ProviderLoginPage() {
                       <span className="absolute inset-y-0 left-0 pl-3.5 flex items-center text-slate-400 font-bold text-xs">
                         +91
                       </span>
-                      <input
+                      <input aria-label="9876543210"
                         type="tel"
                         maxLength={10}
                         required

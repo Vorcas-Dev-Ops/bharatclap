@@ -1,10 +1,13 @@
+"use client";
+
 import React, { useState, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import { X, MapPin, Briefcase, Tag, Layers, ChevronRight, AlertCircle, RefreshCcw } from 'lucide-react';
 import { Provider } from '../types';
-import axios from 'axios';
-import { API_URL } from '@/config/api';
+
+import { API_URL, apiClient } from '@/config/api';
+import { authHeaders } from "@/utils/sessionToken";
 
 interface ProviderServicesModalProps {
   isOpen: boolean;
@@ -52,14 +55,14 @@ const ProviderServicesModal: React.FC<ProviderServicesModalProps> = ({
       setLoading(true);
       setError(null);
 
-      const token = localStorage.getItem('token') || localStorage.getItem('adminToken') || localStorage.getItem('jwt');
+
 
       const [psRes, locRes] = await Promise.all([
-        axios.get(`${API_URL}/provider-services/${providerId}`, {
-          headers: { Authorization: `Bearer ${token}` }
+        apiClient.get(`${API_URL}/provider-services/${providerId}`, {
+          headers: { ...authHeaders() }
         }),
-        axios.get(`${API_URL}/locations`, {
-          headers: { Authorization: `Bearer ${token}` }
+        apiClient.get(`${API_URL}/locations`, {
+          headers: { ...authHeaders() }
         }).catch(() => ({ data: [] }))
       ]);
 
@@ -236,7 +239,7 @@ const ProviderServicesModal: React.FC<ProviderServicesModalProps> = ({
                   </p>
                 </div>
               </div>
-              <button
+              <button type="button"
                 onClick={onClose}
                 className="p-2 text-gray-400 hover:text-gray-600 hover:bg-gray-100 rounded-xl transition-all"
               >
@@ -282,7 +285,7 @@ const ProviderServicesModal: React.FC<ProviderServicesModalProps> = ({
                     Unable to Load Portfolio
                   </h3>
                   <p className="text-xs text-red-600 mt-1 font-medium max-w-md mx-auto">{error}</p>
-                  <button
+                  <button type="button"
                     onClick={() => fetchProviderServices(String(provider._id))}
                     className="mt-4 inline-flex items-center gap-2 px-4 py-2 bg-red-600 hover:bg-red-700 text-white rounded-xl text-xs font-black uppercase tracking-wider transition-all shadow-sm"
                   >
@@ -370,7 +373,7 @@ const ProviderServicesModal: React.FC<ProviderServicesModalProps> = ({
 
             {/* Footer */}
             <div className="p-5 border-t border-gray-100 bg-gray-50/50 flex justify-end">
-              <button
+              <button type="button"
                 onClick={onClose}
                 className="px-6 py-2.5 bg-gray-900 hover:bg-gray-700 text-white text-xs font-black uppercase tracking-widest rounded-xl transition-all"
               >

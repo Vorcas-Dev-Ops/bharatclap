@@ -8,8 +8,9 @@ import Button from '../common/Button';
 import { User } from '../types';
 import { Mail, Phone, Calendar, Shield, History, MessageSquare, AlertCircle, ExternalLink, User as UserIcon, X, RefreshCcw } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
-import axios from 'axios';
-import { API_URL } from '@/config/api';
+
+import { API_URL, apiClient } from '@/config/api';
+import { authHeaders } from "@/utils/sessionToken";
 
 interface UserDetailsModalProps {
   user: any;
@@ -37,16 +38,16 @@ const UserDetailsModal: React.FC<UserDetailsModalProps> = ({ user, isOpen, onClo
   const fetchUserHistory = async () => {
     try {
       setLoading(true);
-      const token = localStorage.getItem('token');
+
       const config = {
-        headers: { Authorization: `Bearer ${token}` }
+        headers: { ...authHeaders() }
       };
 
       // Sequentially fetch for better stability and debugging
-      const bRes = await axios.get(`${API_URL}/bookings/user/${user.id}`, config);
+      const bRes = await apiClient.get(`${API_URL}/bookings/user/${user.id}`, config);
       setBookings(bRes.data);
 
-      const cRes = await axios.get(`${API_URL}/complaints/user/${user.id}`, config);
+      const cRes = await apiClient.get(`${API_URL}/complaints/user/${user.id}`, config);
       setComplaints(cRes.data);
     } catch (error: any) {
       console.error('BUREAU ERROR:', error);
@@ -90,7 +91,7 @@ const UserDetailsModal: React.FC<UserDetailsModalProps> = ({ user, isOpen, onClo
           {/* Header */}
           <div className="px-8 pt-4 pb-1 flex justify-between items-center">
             <h2 className="text-xl font-black text-gray-900 tracking-tight uppercase tracking-[0.1em]">User Portfolio Bureau</h2>
-            <button onClick={onClose} className="p-2 hover:bg-gray-100 rounded-full transition-colors">
+            <button type="button" onClick={onClose} className="p-2 hover:bg-gray-100 rounded-full transition-colors">
               <X size={20} className="text-gray-400" />
             </button>
           </div>
@@ -134,7 +135,7 @@ const UserDetailsModal: React.FC<UserDetailsModalProps> = ({ user, isOpen, onClo
                 { id: 'bookings', label: 'History Warehouse', icon: History },
                 { id: 'complaints', label: 'Issue Tracker', icon: AlertCircle },
               ].map(tab => (
-                <button
+                <button type="button"
                   key={tab.id}
                   onClick={() => setActiveTab(tab.id as any)}
                   className={`flex-1 flex items-center justify-center gap-2 py-3 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all ${activeTab === tab.id
@@ -272,7 +273,7 @@ const UserDetailsModal: React.FC<UserDetailsModalProps> = ({ user, isOpen, onClo
 
             {/* Operational Controls */}
             <div className="flex gap-3 pt-4 border-t border-gray-100">
-              {/* <button onClick={onClose} className="flex-1 py-4 bg-[#F1F5F9] text-gray-600 rounded-2xl text-[10px] font-black uppercase tracking-widest hover:bg-gray-200 transition-all">Close Pipeline</button>
+              {/* <button type="button" onClick={onClose} className="flex-1 py-4 bg-[#F1F5F9] text-gray-600 rounded-2xl text-[10px] font-black uppercase tracking-widest hover:bg-gray-200 transition-all">Close Pipeline</button>
               <button className="px-8 py-4 bg-red-600 text-white rounded-2xl text-[10px] font-black uppercase tracking-widest shadow-lg shadow-red-200 hover:scale-105 transition-all">Terminate Account</button> */}
               <button className="px-8 py-4 bg-green-600 text-white rounded-2xl text-[10px] font-black uppercase tracking-widest shadow-lg shadow-green-200 hover:scale-105 transition-all">Elevate Access</button>
             </div>

@@ -1,8 +1,8 @@
 "use client";
 
 import React, { useState, useEffect } from 'react';
-import axios from 'axios';
-import { API_URL } from '@/config/api';
+
+import { API_URL, apiClient } from '@/config/api';
 import {
   Smartphone,
   Users,
@@ -25,6 +25,7 @@ import {
 } from 'lucide-react';
 import TestNotificationModal from './TestNotificationModal';
 import ConfirmSendModal from './ConfirmSendModal';
+import { authHeaders } from "@/utils/sessionToken";
 
 const SOUND_OPTIONS = [
   { value: 'default', label: 'Default', desc: 'Standard system chime' },
@@ -124,9 +125,9 @@ export default function NotificationComposer({ initialData, onSuccess }: Notific
   const fetchEstimate = async () => {
     try {
       setEstimating(true);
-      const token = localStorage.getItem('token');
-      const res = await axios.get(`${API_URL}/notifications/campaigns/estimate?app=${app}&audience=${audience}`, {
-        headers: { Authorization: `Bearer ${token}` }
+
+      const res = await apiClient.get(`${API_URL}/notifications/campaigns/estimate?app=${app}&audience=${audience}`, {
+        headers: { ...authHeaders() }
       });
       setEstimate(res.data?.estimated_recipients || 0);
     } catch (err) {
@@ -173,7 +174,7 @@ export default function NotificationComposer({ initialData, onSuccess }: Notific
     }
     try {
       setIsSubmitting(true);
-      const token = localStorage.getItem('token');
+
       const payload = {
         title: title.trim() || 'Untitled Draft',
         message: message.trim() || '',
@@ -189,8 +190,8 @@ export default function NotificationComposer({ initialData, onSuccess }: Notific
         scheduled_at: getScheduledIso()
       };
 
-      await axios.post(`${API_URL}/notifications/campaigns`, payload, {
-        headers: { Authorization: `Bearer ${token}` }
+      await apiClient.post(`${API_URL}/notifications/campaigns`, payload, {
+        headers: { ...authHeaders() }
       });
 
       setFeedback({ type: 'success', message: 'Draft saved successfully!' });
@@ -205,7 +206,7 @@ export default function NotificationComposer({ initialData, onSuccess }: Notific
   const handleBroadcastConfirmed = async () => {
     try {
       setIsSubmitting(true);
-      const token = localStorage.getItem('token');
+
       const payload = {
         title: title.trim(),
         message: message.trim(),
@@ -220,8 +221,8 @@ export default function NotificationComposer({ initialData, onSuccess }: Notific
         scheduled_at: getScheduledIso()
       };
 
-      await axios.post(`${API_URL}/notifications/campaigns`, payload, {
-        headers: { Authorization: `Bearer ${token}` }
+      await apiClient.post(`${API_URL}/notifications/campaigns`, payload, {
+        headers: { ...authHeaders() }
       });
 
       setIsConfirmModalOpen(false);
@@ -263,7 +264,7 @@ export default function NotificationComposer({ initialData, onSuccess }: Notific
               <AlertCircle className="w-5 h-5 flex-shrink-0 text-red-600 mt-0.5" />
             )}
             <div className="flex-1 font-medium">{feedback.message}</div>
-            <button
+            <button type="button"
               onClick={() => setFeedback(null)}
               className="text-xs font-semibold hover:underline ml-2"
             >
@@ -406,7 +407,7 @@ export default function NotificationComposer({ initialData, onSuccess }: Notific
               </label>
               <span className="text-[11px] text-slate-400">{title.length}/65 chars</span>
             </div>
-            <input
+            <input aria-label="e.g. AC Service Offer 🔥 Flat ₹200 OFF"
               type="text"
               value={title}
               onChange={(e) => setTitle(e.target.value)}
@@ -443,7 +444,7 @@ export default function NotificationComposer({ initialData, onSuccess }: Notific
               <span className="text-[11px] text-slate-400">Recommended 1024×512 px (Max 1MB)</span>
             </div>
             <div className="flex space-x-2">
-              <input
+              <input aria-label="https://images.unsplash.com/... or /images/offers/ac.png"
                 type="url"
                 value={imageUrl}
                 onChange={(e) => setImageUrl(e.target.value)}
@@ -505,7 +506,7 @@ export default function NotificationComposer({ initialData, onSuccess }: Notific
                       ? 'e.g. ac-service-repair'
                       : actionType === 'open_category'
                       ? 'e.g. appliance-repair'
-                      : 'https://bharatclap.com/festival'
+                      : 'https://bharatclap.in/festival'
                   }
                   className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white text-slate-900"
                 />

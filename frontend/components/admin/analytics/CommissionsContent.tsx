@@ -5,10 +5,22 @@ import { Table, Button, message, Modal, Form, Select, Input, Popconfirm, Alert }
 import { ChevronRight, Edit3, Trash2, Plus, AlertTriangle, CheckCircle2 } from 'lucide-react';
 import Link from 'next/link';
 import { AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip as RechartsTooltip, ResponsiveContainer } from 'recharts';
-import axios from 'axios';
-import { API_URL } from '@/config/api';
+
+import { API_URL, apiClient } from '@/config/api';
 import ConfirmationModal from '../common/ConfirmationModal';
 import { normalizeError } from '@/utils/errorNormalizer';
+import { useFinanceData } from '../finance/useFinanceData';
+import { RevenueResponse } from '@/lib/finance';
+import { authHeaders } from "@/utils/sessionToken";
+
+const MONTHS_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+// 'YYYY-MM' (from the finance BFF monthly series) -> 'May 25' style label.
+function monthLabel(m: string): string {
+  const match = /^(\d{4})-(\d{2})/.exec(String(m || ''));
+  if (!match) return String(m || '');
+  return `${MONTHS_SHORT[Number(match[2]) - 1]} ${match[1].slice(2)}`;
+}
 
 export default function CommissionsContent() {
   const [isAddModalVisible,  setIsAddModalVisible]  = useState(false);
@@ -31,15 +43,14 @@ export default function CommissionsContent() {
     { label: "Today's Earnings",        value: '₹ 0',    sub: 'Today', color: 'bg-emerald-100 text-emerald-600' },
   ]);
 
-  const earningsTrendData = [
-    { date: '01 May', value: 25000 },
-    { date: '08 May', value: 30000 },
-    { date: '15 May', value: 50000 },
-    { date: '22 May', value: 65000 },
-    { date: '31 May', value: 45000 },
-  ];
-
-  const getToken = () => localStorage.getItem('token');
+  // Real commission trend from the finance BFF (recognized commission per
+  // month over the financial year) — never a static sample. If the source is
+  // unavailable the card shows an explicit state instead of a fake curve.
+  const commissionTrend = useFinanceData<RevenueResponse>('/v1/admin/finance/revenue', { preset: 'fy', tz: 'Asia/Kolkata' });
+  const earningsTrendData = (commissionTrend.data?.revenue?.monthly || []).map((m: any) => ({
+    date: monthLabel(m.month),
+    value: Number(m.commissionRevenue || 0),
+  }));
 
   useEffect(() => {
     fetchCommissions();
@@ -50,8 +61,8 @@ export default function CommissionsContent() {
   const fetchCommissions = async () => {
     try {
       setLoading(true);
-      const res = await axios.get(`${API_URL}/commissions`, {
-        headers: { Authorization: `Bearer ${getToken()}` }
+      const res = await apiClient.get(`${API_URL}/commissions`, {
+        headers: { ...authHeaders() }
       });
       const data = Array.isArray(res.data) ? res.data : (res.data?.data || []);
       setCommissions(data);
@@ -64,7 +75,7 @@ export default function CommissionsContent() {
 
   const fetchCategories = async () => {
     try {
-      const res = await axios.get(`${API_URL}/categories`);
+      const res = await apiClient.get(`${API_URL}/categories`);
       const data = Array.isArray(res.data) ? res.data : (res.data?.data || []);
       setDbCategories(data);
     } catch {
@@ -74,8 +85,8 @@ export default function CommissionsContent() {
 
   const fetchPaymentStats = async () => {
     try {
-      const res = await axios.get(`${API_URL}/payments`, {
-        headers: { Authorization: `Bearer ${getToken()}` }
+      const res = await apiClient.get(`${API_URL}/payments`, {
+        headers: { ...authHeaders() }
       });
       const payments = Array.isArray(res.data) ? res.data : (res.data?.data || []);
       
@@ -132,9 +143,9 @@ export default function CommissionsContent() {
 
   const handleAddCommission = async (category_name: string, rate: number, status: string) => {
     try {
-      await axios.post(`${API_URL}/commissions`,
+      await apiClient.post(`${API_URL}/commissions`,
         { category_name, rate, status },
-        { headers: { Authorization: `Bearer ${getToken()}` } }
+        { headers: { ...authHeaders() } }
       );
       message.success('Commission added successfully');
       setIsAddModalVisible(false);
@@ -151,9 +162,9 @@ export default function CommissionsContent() {
     if (pendingBulkRate === null) return;
     try {
       setBulkLoading(true);
-      const res = await axios.put(`${API_URL}/commissions/bulk-update`,
+      const res = await apiClient.put(`${API_URL}/commissions/bulk-update`,
         { rate: pendingBulkRate },
-        { headers: { Authorization: `Bearer ${getToken()}` } }
+        { headers: { ...authHeaders() } }
       );
       const count = res.data.updatedCount;
       message.success({
@@ -186,9 +197,9 @@ export default function CommissionsContent() {
 
   const handleEditCommission = async (values: any) => {
     try {
-      await axios.put(`${API_URL}/commissions/${editingRecord._id}`,
+      await apiClient.put(`${API_URL}/commissions/${editingRecord._id}`,
         { category_name: values.category, rate: Number(values.rate), status: values.status },
-        { headers: { Authorization: `Bearer ${getToken()}` } }
+        { headers: { ...authHeaders() } }
       );
       message.success('Commission updated successfully');
       setIsEditModalVisible(false);
@@ -205,8 +216,8 @@ export default function CommissionsContent() {
     try {
       // No need to fetch immediately here, it will be done in the wrapper if needed, 
       // but actually we fetch manually so we can leave it.
-      await axios.delete(`${API_URL}/commissions/${id}`, {
-        headers: { Authorization: `Bearer ${getToken()}` }
+      await apiClient.delete(`${API_URL}/commissions/${id}`, {
+        headers: { ...authHeaders() }
       });
       message.success('Commission deleted successfully');
       setCommissionToDelete(null);
@@ -371,6 +382,13 @@ export default function CommissionsContent() {
           <div className="bg-white rounded-xl shadow-sm border border-slate-100 p-6 flex-1">
             <h3 className="text-sm font-bold text-slate-800 mb-6">Commission Earnings Trend</h3>
             <div className="h-[300px]">
+              {commissionTrend.loading ? (
+                <div className="h-full flex items-center justify-center text-xs font-bold text-slate-400">Loading commission trend…</div>
+              ) : commissionTrend.errorStatus ? (
+                <div className="h-full flex items-center justify-center text-xs font-bold text-amber-700 px-6 text-center">Commission trend unavailable — the finance source could not be reached. No figures are shown rather than guessed.</div>
+              ) : earningsTrendData.length === 0 ? (
+                <div className="h-full flex items-center justify-center text-xs font-bold text-slate-400">No commission earnings recorded this financial year.</div>
+              ) : (
               <ResponsiveContainer width="100%" height="100%">
                 <AreaChart data={earningsTrendData} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
                   <XAxis dataKey="date" axisLine={false} tickLine={false} tick={{ fill: '#94a3b8', fontSize: 10 }} />
@@ -380,6 +398,7 @@ export default function CommissionsContent() {
                   <Area type="monotone" dataKey="value" stroke="#3b82f6" strokeWidth={2} fillOpacity={0.08} fill="#3b82f6" />
                 </AreaChart>
               </ResponsiveContainer>
+              )}
             </div>
           </div>
         </div>

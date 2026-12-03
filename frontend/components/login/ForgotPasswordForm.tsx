@@ -22,6 +22,7 @@ import Footer from "@/components/common/Footer";
 import { API_URL } from '@/config/api';
 import { VALIDATION_REGEX, VALIDATION_MESSAGES } from "@/utils/validation";
 import { normalizeError } from "@/utils/errorNormalizer";
+import { otpDeliveryFailure } from "@/utils/otpDelivery";
 
 const ForgotPasswordForm = () => {
     const router = useRouter();
@@ -43,8 +44,14 @@ const ForgotPasswordForm = () => {
 
             const data = await response.json();
             if (response.ok) {
-                message.success("OTP sent to your email!");
-                setStep(2);
+                const deliveryFailure = otpDeliveryFailure(data);
+                if (deliveryFailure) {
+                    // Do not move to the code entry for a code the provider refused.
+                    message.warning(deliveryFailure);
+                } else {
+                    message.success("OTP sent to your email!");
+                    setStep(2);
+                }
             } else {
                 const normalized = normalizeError(data);
                 message.error(normalized.userMessage);
@@ -246,7 +253,7 @@ const ForgotPasswordForm = () => {
                                     </Button>
 
                                     <div className="mt-6 text-center">
-                                        <button 
+                                        <button type="button" 
                                             onClick={() => setStep(1)}
                                             className="text-xs font-bold text-slate-500 hover:text-[#1D2B83]"
                                         >

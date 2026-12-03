@@ -1,32 +1,17 @@
 "use client";
 
-import React, { useState, useMemo, useEffect, useRef } from "react";
-import { useSearchParams, useRouter } from "next/navigation";
-import Image from "next/image";
-import Link from "next/link";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import { motion, AnimatePresence } from "framer-motion";
-import {
-  Search,
-  X,
-  ChevronDown,
-  ChevronUp,
-  Star,
-  Plus,
-  Minus,
-  Sparkles,
-  Layers,
-  ArrowRight,
-  AlertTriangle,
-  RefreshCw,
-  Clock,
-  CheckCircle2,
-} from "lucide-react";
-import { API_URL, BACKEND_URL } from "@/config/api";
+import { ChevronDown, Search, X } from "lucide-react";
+import { API_URL } from "@/config/api";
+import { catalogImageUrl } from "@/utils/catalogImage";
 import { useCart } from "@/context/CartContext";
 import { LoginModal } from "@/components/services/booking/LoginModal";
 import TimeSlotModal from "@/components/services/booking/TimeSlotModal";
-import CategoryIcon from "@/components/common/CategoryIcon";
+import CategoryArt from "@/components/landing/CategoryArt";
 import ServiceCard from "@/components/services/ServiceCard";
+import { hasStoredSession } from "@/utils/sessionToken";
 
 interface CategoryItem {
   id: string;
@@ -63,15 +48,7 @@ const mapSubServiceItem = (item: any): SubServiceItem => {
     item.category_icon ||
     item.images?.[0];
 
-  let imageUrl = "";
-  if (rawImg) {
-    imageUrl =
-      rawImg.startsWith("http") || rawImg.startsWith("data:")
-        ? rawImg
-        : rawImg.startsWith("/")
-        ? `${BACKEND_URL}${rawImg}`
-        : rawImg;
-  }
+  const imageUrl = catalogImageUrl(rawImg);
 
   const basePrice = item.packages?.[0]?.base_price ?? item.base_price ?? 0;
 
@@ -81,10 +58,12 @@ const mapSubServiceItem = (item: any): SubServiceItem => {
     serviceName: serviceObj?.service_name || serviceObj?.name || "",
     image: imageUrl,
     title: item.subservice_name || item.name || "Service",
-    rating: item.avg_rating || item.rating || 4.8,
+    // Absent figures stay absent: a card with no rating shows no rating rather
+    // than a number nobody gave it.
+    rating: Number(item.avg_rating ?? item.rating ?? 0) || 0,
     price: basePrice > 0 ? `₹${basePrice}` : "Price on request",
     priceValue: basePrice,
-    duration: item.duration || 30,
+    duration: Number(item.duration ?? 0) || 0,
     description: item.description || "",
     category:
       serviceObj?.category_id?.category_name?.toLowerCase().replace(/ /g, "-") ||
@@ -92,9 +71,51 @@ const mapSubServiceItem = (item: any): SubServiceItem => {
   };
 };
 
+/** Shared easing for every transition on this page. */
+const EASE: [number, number, number, number] = [0.22, 1, 0.36, 1];
+
+/** A section rule: the same height, type and hairline everywhere on the page. */
+const SectionHeading = ({
+  title,
+  meta,
+  action,
+}: {
+  title: string;
+  meta?: string;
+  action?: React.ReactNode;
+}) => (
+  <div className="flex items-baseline justify-between gap-4 border-b border-[var(--home-line)] pb-3">
+    <h2 className="text-[15px] font-medium text-[var(--home-ink)]">{title}</h2>
+    {(meta || action) && (
+      <span className="flex shrink-0 items-baseline gap-4">
+        {meta && <span className="home-tnum text-[12px] text-[var(--home-ink-3)]">{meta}</span>}
+        {action}
+      </span>
+    )}
+  </div>
+);
+
+const CardGridSkeleton = ({ count = 4 }: { count?: number }) => (
+  <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
+    {[...Array(count)].map((_, i) => (
+      <div
+        key={i}
+        className="flex items-start gap-4 rounded-2xl border border-[var(--home-line)] bg-[var(--home-raised)] p-4"
+      >
+        <div className="min-w-0 flex-1 space-y-2">
+          <div className="h-3.5 w-3/4 animate-pulse rounded bg-[#F1E9DD]" />
+          <div className="h-3 w-1/3 animate-pulse rounded bg-[#F1E9DD]" />
+          <div className="h-3 w-1/2 animate-pulse rounded bg-[#F1E9DD]" />
+          <div className="mt-3 h-3 w-full animate-pulse rounded bg-[#F1E9DD]" />
+        </div>
+        <div className="h-[88px] w-[88px] shrink-0 animate-pulse rounded-[10px] bg-[#F1E9DD] sm:h-[112px] sm:w-[112px]" />
+      </div>
+    ))}
+  </div>
+);
+
 const ServicesListing = () => {
   const searchParams = useSearchParams();
-  const router = useRouter();
 
   const [categories, setCategories] = useState<CategoryItem[]>([]);
   const [popularServices, setPopularServices] = useState<SubServiceItem[]>([]);
@@ -131,8 +152,43 @@ const ServicesListing = () => {
     return record;
   }, [contextCart]);
 
+  // Fetch the sub-services of one category, once.
+  const loadCategorySubServices = useCallback(async (categoryId: string) => {
+    setLoadingCategoryIds((prev) => ({ ...prev, [categoryId]: true }));
+    try {
+      const res = await fetch(`${API_URL}/sub-services?category_id=${categoryId}`, {
+        cache: "no-store",
+      });
+      const data = res.ok ? await res.json() : [];
+      const list = Array.isArray(data) ? data : (data as any)?.data || [];
+      setCategorySubServices((prev) => ({ ...prev, [categoryId]: list.map(mapSubServiceItem) }));
+    } catch (err) {
+      console.error(`Error fetching subservices for category ${categoryId}:`, err);
+      setCategorySubServices((prev) => ({ ...prev, [categoryId]: [] }));
+    } finally {
+      setLoadingCategoryIds((prev) => ({ ...prev, [categoryId]: false }));
+    }
+  }, []);
+
+  // Expand / collapse a category row, loading its jobs on first open.
+  const toggleCategory = useCallback(
+    (categoryId: string, forceOpen?: boolean) => {
+      let willBeOpen = false;
+      setExpandedCategoryIds((prev) => {
+        const currentlyOpen = !!prev[categoryId];
+        willBeOpen = forceOpen !== undefined ? forceOpen : !currentlyOpen;
+        return { ...prev, [categoryId]: willBeOpen };
+      });
+
+      if (willBeOpen && !categorySubServices[categoryId] && !loadingCategoryIds[categoryId]) {
+        void loadCategorySubServices(categoryId);
+      }
+    },
+    [categorySubServices, loadingCategoryIds, loadCategorySubServices],
+  );
+
   // Initial load: Fetch categories and popular services
-  const loadInitialData = async () => {
+  const loadInitialData = useCallback(async () => {
     setInitialLoading(true);
     try {
       const [catsRes, popularRes] = await Promise.all([
@@ -156,7 +212,7 @@ const ServicesListing = () => {
         // If URL has a category parameter, pre-select and expand it
         const paramCat = searchParams.get("category");
         if (paramCat && paramCat !== "all") {
-          const matched = mappedCats.find(c => c.slug === paramCat || c.id === paramCat);
+          const matched = mappedCats.find((c) => c.slug === paramCat || c.id === paramCat);
           if (matched) {
             setSelectedCategorySlug(matched.slug);
             toggleCategory(matched.id, true);
@@ -174,56 +230,33 @@ const ServicesListing = () => {
     } finally {
       setInitialLoading(false);
     }
-  };
+  }, [searchParams, toggleCategory]);
 
   useEffect(() => {
-    loadInitialData();
+    void loadInitialData();
+    // The payload is fetched once per mount; searchParams is read inside it.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Fetch sub-services for a category on demand
-  const toggleCategory = async (categoryId: string, forceOpen?: boolean) => {
-    setExpandedCategoryIds(prev => {
-      const currentlyOpen = !!prev[categoryId];
-      const willBeOpen = forceOpen !== undefined ? forceOpen : !currentlyOpen;
-      return { ...prev, [categoryId]: willBeOpen };
-    });
-
-    // If sub-services for this category aren't in state yet, load on demand
-    if (!categorySubServices[categoryId] && !loadingCategoryIds[categoryId]) {
-      setLoadingCategoryIds(prev => ({ ...prev, [categoryId]: true }));
-      try {
-        const res = await fetch(`${API_URL}/sub-services?category_id=${categoryId}`, {
-          cache: "no-store",
-        });
-        if (res.ok) {
-          const data = await res.json();
-          const list = Array.isArray(data) ? data : data.data || [];
-          setCategorySubServices(prev => ({
-            ...prev,
-            [categoryId]: list.map(mapSubServiceItem),
-          }));
-        } else {
-          setCategorySubServices(prev => ({ ...prev, [categoryId]: [] }));
-        }
-      } catch (err) {
-        console.error(`Error fetching subservices for category ${categoryId}:`, err);
-        setCategorySubServices(prev => ({ ...prev, [categoryId]: [] }));
-      } finally {
-        setLoadingCategoryIds(prev => ({ ...prev, [categoryId]: false }));
-      }
-    }
-  };
-
-  // Filter categories by search query
-  const filteredCategories = useMemo(() => {
+  // Search narrows the category set; the chip below then narrows it to one.
+  const searchedCategories = useMemo(() => {
     if (!searchQuery.trim()) return categories;
     const q = searchQuery.toLowerCase().trim();
-    return categories.filter(c =>
-      c.name.toLowerCase().includes(q) || c.description?.toLowerCase().includes(q)
+    return categories.filter(
+      (c) => c.name.toLowerCase().includes(q) || c.description?.toLowerCase().includes(q),
     );
   }, [categories, searchQuery]);
 
-  // Handle clicking a category chip from the top Categories section
+  const visibleCategories = useMemo(() => {
+    if (selectedCategorySlug === "all") return searchedCategories;
+    return searchedCategories.filter((c) => c.slug === selectedCategorySlug);
+  }, [searchedCategories, selectedCategorySlug]);
+
+  const isNarrowed =
+    selectedCategorySlug !== "all" || searchedCategories.length !== categories.length;
+
+  // Handle clicking a category chip: it filters the list below to that one
+  // category and opens it, so the click lands somewhere useful.
   const handleCategoryChipClick = (cat: CategoryItem | "all") => {
     if (cat === "all") {
       setSelectedCategorySlug("all");
@@ -237,16 +270,14 @@ const ServicesListing = () => {
     // Scroll smoothly to that category
     setTimeout(() => {
       const el = categorySectionRefs.current[cat.id];
-      if (el) {
-        el.scrollIntoView({ behavior: "smooth", block: "start" });
-      }
+      if (el) el.scrollIntoView({ behavior: "smooth", block: "start" });
     }, 100);
   };
 
   // Cart operations
   const handleUpdateQuantity = async (subserviceId: string, delta: number) => {
-    const token = typeof window !== "undefined" ? localStorage.getItem("token") : null;
-    if (!token || token === "null" || token === "undefined") {
+
+    if (!hasStoredSession()) {
       setShowLoginModal(true);
       return;
     }
@@ -289,9 +320,7 @@ const ServicesListing = () => {
     const result = await addToCart(slotModal.subserviceId, 1, date, slot);
     if (result && result.error === "NO_PROVIDER_AVAILABLE") {
       const locationName =
-        typeof window !== "undefined"
-          ? localStorage.getItem("userLocation") || "your area"
-          : "your area";
+        typeof window !== "undefined" ? localStorage.getItem("userLocation") || "your area" : "your area";
       setNoProviderModal({
         open: true,
         serviceName: slotModal.serviceName,
@@ -300,36 +329,46 @@ const ServicesListing = () => {
     }
   };
 
-  return (
-    <div className="min-h-screen bg-slate-50/50 pb-20">
-      {/* ── Top Header & Search ───────────────────────────────────── */}
-      <section className="bg-white border-b border-slate-200/80 pt-10 pb-10 shadow-sm">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="text-center max-w-2xl mx-auto">
-            <h1 className="text-3xl sm:text-4xl font-black text-slate-900 tracking-tight uppercase">
-              SERVICES
-            </h1>
-            <p className="mt-2 text-sm sm:text-base text-slate-500 font-medium">
-              Explore trusted home services, repair specialists, and pampering at your doorstep.
-            </p>
+  const query = searchQuery.trim();
 
-            {/* Search Bar */}
-            <div className="mt-6 relative max-w-xl mx-auto">
-              <div className="relative flex items-center bg-slate-100/90 rounded-2xl border border-slate-200/80 px-4 py-3 shadow-inner focus-within:ring-2 focus-within:ring-[#1D2B83] focus-within:bg-white transition-all">
-                <Search className="w-5 h-5 text-slate-400 shrink-0 mr-3" />
+  return (
+    <div className="pb-20">
+      {/* ── Page header ───────────────────────────────────────────── */}
+      <section className="border-b border-[var(--home-line)]">
+        <div className="mx-auto max-w-7xl px-5 py-12 sm:px-8 sm:py-16">
+          <div className="flex flex-col gap-10 lg:flex-row lg:items-end lg:justify-between lg:gap-16">
+            <div className="max-w-[44ch]">
+              <p className="home-kicker">BharatClap</p>
+              <h1 className="home-display home-title mt-3">Services</h1>
+              <p className="mt-4 text-[15px] leading-relaxed text-[var(--home-ink-2)]">
+                Verified professionals for repairs, installation and cleaning — booked in a
+                few taps, priced before you confirm.
+              </p>
+            </div>
+
+            <div className="w-full lg:max-w-[320px]">
+              <label htmlFor="service-search" className="sr-only">
+                Search services
+              </label>
+              <div className="flex h-10 items-center gap-2 rounded-[10px] border border-[var(--home-line)] bg-[var(--home-raised)] px-3 transition-colors duration-150 focus-within:border-[var(--home-line-strong)]">
+                <Search size={16} strokeWidth={1.5} className="shrink-0 text-[var(--home-ink-3)]" aria-hidden />
                 <input
+                  id="service-search"
                   type="text"
-                  placeholder="Search services (e.g. AC Repair, Cleaning, Electrician)..."
+                  autoComplete="off"
+                  placeholder="Search services"
                   value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  className="w-full bg-transparent text-sm sm:text-base text-slate-800 placeholder-slate-400 font-medium focus:outline-none"
+                  onChange={(event) => setSearchQuery(event.target.value)}
+                  className="w-full bg-transparent text-[14px] text-[var(--home-ink)] placeholder-[var(--home-ink-3)] focus:outline-none"
                 />
                 {searchQuery && (
                   <button
+                    type="button"
+                    aria-label="Clear search"
                     onClick={() => setSearchQuery("")}
-                    className="p-1 hover:bg-slate-200/60 rounded-full text-slate-400 hover:text-slate-600 transition-colors"
+                    className="grid h-6 w-6 shrink-0 place-items-center rounded-[6px] text-[var(--home-ink-3)] transition-colors duration-150 hover:bg-[var(--home-plinth)] hover:text-[var(--home-ink)]"
                   >
-                    <X className="w-4 h-4" />
+                    <X size={14} strokeWidth={1.5} />
                   </button>
                 )}
               </div>
@@ -338,70 +377,61 @@ const ServicesListing = () => {
         </div>
       </section>
 
-      <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 pt-10 space-y-12">
-        {/* ── 1. Categories Section ─────────────────────────────────── */}
+      <div className="mx-auto max-w-7xl space-y-12 px-5 pt-10 sm:px-8 sm:pt-12">
+        {/* ── 1. Categories ───────────────────────────────────────── */}
         <section>
-          <div className="flex items-center justify-between pb-3 border-b border-slate-200">
-            <div className="flex items-center gap-2">
-              <Layers className="w-5 h-5 text-[#1D2B83]" />
-              <h2 className="text-lg sm:text-xl font-extrabold text-slate-900 tracking-tight">
-                Categories
-              </h2>
-            </div>
-            {selectedCategorySlug !== "all" && (
-              <button
-                onClick={() => handleCategoryChipClick("all")}
-                className="text-xs font-bold text-[#1D2B83] hover:underline"
-              >
-                Clear filter
-              </button>
-            )}
-          </div>
+          <SectionHeading
+            title="Categories"
+            meta={initialLoading || !isNarrowed ? undefined : `${visibleCategories.length} of ${categories.length}`} 
+            action={
+              selectedCategorySlug !== "all" ? (
+                <button
+                  type="button"
+                  onClick={() => handleCategoryChipClick("all")}
+                  className="home-link text-[12px] font-medium"
+                >
+                  Clear filter
+                </button>
+              ) : undefined
+            }
+          />
 
           {initialLoading ? (
-            <div className="flex gap-3 overflow-x-auto py-4 no-scrollbar animate-pulse">
+            <div className="flex flex-wrap gap-2 py-4">
               {[...Array(6)].map((_, i) => (
-                <div
-                  key={i}
-                  className="h-11 w-32 bg-slate-200/70 rounded-2xl shrink-0"
-                />
+                <div key={i} className="h-9 w-32 animate-pulse rounded-[10px] bg-[#F1E9DD]" />
               ))}
             </div>
           ) : (
-            <div className="flex flex-wrap items-center gap-2.5 sm:gap-3 pt-4">
+            <div className="flex flex-wrap gap-2 py-4">
               <button
+                type="button"
                 onClick={() => handleCategoryChipClick("all")}
-                className={`flex items-center gap-2 px-4 py-2.5 rounded-2xl text-xs sm:text-sm font-bold transition-all cursor-pointer ${
-                  selectedCategorySlug === "all"
-                    ? "bg-[#1D2B83] text-white shadow-md shadow-[#1D2B83]/20"
-                    : "bg-white text-slate-700 border border-slate-200 hover:border-slate-300 hover:bg-slate-50"
+                className={`h-9 shrink-0 rounded-[10px] border px-3 text-[13px] font-medium transition-colors duration-150 ${
+                  selectedCategorySlug === "all" && !query
+                    ? "border-[var(--home-line-strong)] bg-[var(--home-plinth)] text-[var(--home-ink)]"
+                    : "border-[var(--home-line)] text-[var(--home-ink-2)] hover:border-[var(--home-line-strong)] hover:text-[var(--home-ink)]"
                 }`}
               >
-                <span>All Categories</span>
+                All
               </button>
 
-              {filteredCategories.map((cat) => {
+              {searchedCategories.map((cat) => {
                 const isActive = selectedCategorySlug === cat.slug;
                 return (
                   <button
                     key={cat.id}
+                    type="button"
                     onClick={() => handleCategoryChipClick(cat)}
-                    className={`flex items-center gap-2.5 px-4 py-2 rounded-2xl text-xs sm:text-sm font-bold transition-all cursor-pointer ${
+                    aria-pressed={isActive}
+                    title={cat.name}
+                    className={`h-9 max-w-full shrink-0 truncate rounded-[10px] border px-3 text-[13px] font-medium transition-colors duration-150 ${
                       isActive
-                        ? "bg-[#1D2B83] text-white shadow-md shadow-[#1D2B83]/20"
-                        : "bg-white text-slate-700 border border-slate-200 hover:border-slate-300 hover:bg-slate-50"
+                        ? "border-[var(--home-line-strong)] bg-[var(--home-plinth)] text-[var(--home-ink)]"
+                        : "border-[var(--home-line)] text-[var(--home-ink-2)] hover:border-[var(--home-line-strong)] hover:text-[var(--home-ink)]"
                     }`}
                   >
-                    <div className="w-5 h-5 flex items-center justify-center shrink-0">
-                      <CategoryIcon
-                        icon={cat.icon}
-                        name={cat.name}
-                        className={`w-full h-full object-contain ${
-                          isActive ? "brightness-0 invert" : ""
-                        }`}
-                      />
-                    </div>
-                    <span>{cat.name}</span>
+                    {cat.name}
                   </button>
                 );
               })}
@@ -409,31 +439,16 @@ const ServicesListing = () => {
           )}
         </section>
 
-        {/* ── 2. Popular Services Section ───────────────────────────── */}
-        {!searchQuery && (
+        {/* ── 2. Newest catalog jobs ──────────────────────────────── */}
+        {!query && (
           <section>
-            <div className="flex items-center gap-2 pb-3 border-b border-slate-200 mb-6">
-              <Sparkles className="w-5 h-5 text-amber-500" />
-              <h2 className="text-lg sm:text-xl font-extrabold text-slate-900 tracking-tight">
-                Popular Services
-              </h2>
-            </div>
-
+            <SectionHeading title="Recently added" />
             {initialLoading ? (
-              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-6 animate-pulse">
-                {[...Array(4)].map((_, i) => (
-                  <div
-                    key={i}
-                    className="h-72 bg-white rounded-3xl border border-slate-100 p-4"
-                  >
-                    <div className="h-44 bg-slate-200/70 rounded-2xl mb-4" />
-                    <div className="h-4 bg-slate-200/70 rounded-full w-3/4 mb-2" />
-                    <div className="h-4 bg-slate-200/70 rounded-full w-1/3" />
-                  </div>
-                ))}
+              <div className="pt-4">
+                <CardGridSkeleton />
               </div>
             ) : popularServices.length > 0 ? (
-              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-5 sm:gap-6">
+              <div className="grid grid-cols-1 gap-4 pt-4 md:grid-cols-2 lg:grid-cols-3">
                 {popularServices.slice(0, 4).map((service) => (
                   <ServiceCard
                     key={service.id}
@@ -443,6 +458,8 @@ const ServicesListing = () => {
                     title={service.title}
                     rating={service.rating}
                     price={service.price}
+                    duration={service.duration}
+                    description={service.description}
                     category={service.category}
                     onAddToCart={handleUpdateQuantity}
                     cartQuantity={cartMap[service.id]}
@@ -450,46 +467,49 @@ const ServicesListing = () => {
                 ))}
               </div>
             ) : (
-              <p className="text-sm text-slate-400 italic">No popular services listed.</p>
+              <p className="pt-4 text-[14px] text-[var(--home-ink-2)]">
+                Nothing new in the catalog right now — browse the full list below.
+              </p>
             )}
           </section>
         )}
 
-        {/* ── 3. All Services (Hierarchical On-Demand Category Loading) ── */}
+        {/* ── 3. All services, by category ────────────────────────── */}
         <section>
-          <div className="flex items-center justify-between pb-3 border-b border-slate-200 mb-6">
-            <h2 className="text-lg sm:text-xl font-extrabold text-slate-900 tracking-tight">
-              All Services
-            </h2>
-            <span className="text-xs font-semibold text-slate-500">
-              {filteredCategories.length} {filteredCategories.length === 1 ? "category" : "categories"}
-            </span>
-          </div>
+          <SectionHeading
+            title="All services"
+            meta={`${visibleCategories.length} ${visibleCategories.length === 1 ? "category" : "categories"}`}
+          />
 
           {initialLoading ? (
-            <div className="space-y-4 animate-pulse">
+            <div className="space-y-3 pt-4">
               {[...Array(4)].map((_, i) => (
-                <div key={i} className="h-24 bg-white rounded-3xl border border-slate-100 p-6" />
+                <div
+                  key={i}
+                  className="h-[150px] animate-pulse rounded-2xl border border-[var(--home-line)] bg-[var(--home-raised)]"
+                />
               ))}
             </div>
-          ) : filteredCategories.length === 0 ? (
-            <div className="text-center py-16 bg-white rounded-3xl border border-slate-200 p-8">
-              <AlertTriangle className="w-10 h-10 text-amber-500 mx-auto mb-3" />
-              <p className="text-slate-800 font-bold text-base">No services found</p>
-              <p className="text-slate-400 text-xs mt-1">Try searching for a different keyword or reset filters.</p>
+          ) : visibleCategories.length === 0 ? (
+            <div className="mt-4 rounded-2xl border border-[var(--home-line)] bg-[var(--home-raised)] p-8 text-center sm:p-12">
+              <p className="text-[15px] font-medium text-[var(--home-ink)]">
+                No category matches “{query}”
+              </p>
               <button
+                type="button"
                 onClick={() => setSearchQuery("")}
-                className="mt-4 px-4 py-2 bg-[#1D2B83] text-white text-xs font-bold rounded-xl"
+                className="home-link mt-3 text-[13.5px] font-medium"
               >
                 Clear search
               </button>
             </div>
           ) : (
-            <div className="space-y-5">
-              {filteredCategories.map((cat) => {
+            <div className="space-y-3 pt-4">
+              {visibleCategories.map((cat) => {
                 const isExpanded = !!expandedCategoryIds[cat.id];
                 const isLoadingSub = !!loadingCategoryIds[cat.id];
-                const subServices = categorySubServices[cat.id] || [];
+                const loaded = categorySubServices[cat.id];
+                const subServices = loaded || [];
 
                 return (
                   <div
@@ -497,80 +517,60 @@ const ServicesListing = () => {
                     ref={(el) => {
                       categorySectionRefs.current[cat.id] = el;
                     }}
-                    className={`bg-white rounded-3xl border transition-all duration-300 overflow-hidden shadow-sm ${
-                      isExpanded
-                        ? "border-[#1D2B83]/30 shadow-md ring-1 ring-[#1D2B83]/10"
-                        : "border-slate-200/80 hover:border-slate-300"
-                    }`}
+                    className="scroll-mt-24 overflow-hidden rounded-2xl border border-[var(--home-line)] bg-[var(--home-raised)]"
                   >
-                    {/* Category Header Bar — Click to expand / collapse */}
                     <button
+                      type="button"
                       onClick={() => toggleCategory(cat.id)}
-                      className="w-full px-6 py-5 flex items-center justify-between gap-4 text-left transition-colors hover:bg-slate-50/80 focus:outline-none cursor-pointer"
+                      aria-expanded={isExpanded}
+                      className="flex w-full items-center gap-4 px-4 py-4 text-left transition-colors duration-150 hover:bg-[var(--home-plinth)] focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--home-accent)] sm:gap-5 sm:px-6"
                     >
-                      <div className="flex items-center gap-4 min-w-0">
-                        {/* Category Icon */}
-                        <div className="w-12 h-12 sm:w-14 sm:h-14 rounded-2xl bg-slate-100 flex items-center justify-center p-2.5 shrink-0">
-                          <CategoryIcon
-                            icon={cat.icon}
-                            name={cat.name}
-                            className="w-full h-full object-contain"
-                          />
-                        </div>
+                      <span className="grid h-[72px] w-[88px] shrink-0 place-items-center rounded-[10px] bg-[#F1E9DD]">
+                        <CategoryArt icon={cat.icon} size="sm" />
+                      </span>
 
-                        <div className="min-w-0">
-                          <h3 className="text-base sm:text-lg font-bold text-slate-900 truncate">
-                            {cat.name}
-                          </h3>
-                          <p className="text-xs text-slate-500 font-medium truncate mt-0.5 max-w-md">
-                            {cat.description || "Browse available sub-services & repairs"}
-                          </p>
-                        </div>
-                      </div>
-
-                      <div className="flex items-center gap-3 shrink-0">
-                        <span className="hidden sm:inline text-xs font-bold text-[#1D2B83]">
-                          {isExpanded ? "Hide Sub-services" : "View Sub-services"}
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-[15px] font-medium text-[var(--home-ink)]">
+                          {cat.name}
                         </span>
-                        <div
-                          className={`w-9 h-9 rounded-full flex items-center justify-center transition-all ${
-                            isExpanded ? "bg-[#1D2B83] text-white" : "bg-slate-100 text-slate-600"
-                          }`}
-                        >
-                          {isExpanded ? (
-                            <ChevronUp className="w-5 h-5" />
-                          ) : (
-                            <ChevronDown className="w-5 h-5" />
-                          )}
-                        </div>
-                      </div>
+                        {cat.description && (
+                          <span className="mt-1 block truncate text-[13px] text-[var(--home-ink-2)]">
+                            {cat.description}
+                          </span>
+                        )}
+                      </span>
+
+                      {loaded && (
+                        <span className="home-tnum hidden shrink-0 text-[12px] text-[var(--home-ink-3)] sm:block">
+                          {loaded.length} {loaded.length === 1 ? "service" : "services"}
+                        </span>
+                      )}
+
+                      <span
+                        className={`grid h-8 w-8 shrink-0 place-items-center rounded-[8px] border transition-[transform,border-color,background-color] duration-150 ${
+                          isExpanded
+                            ? "rotate-180 border-[var(--home-line-strong)] bg-[var(--home-plinth)] text-[var(--home-ink)]"
+                            : "border-[var(--home-line)] text-[var(--home-ink-2)]"
+                        }`}
+                      >
+                        <ChevronDown size={16} strokeWidth={1.5} aria-hidden />
+                      </span>
                     </button>
 
-                    {/* Sub-services Accordion Content — Loaded on Demand */}
-                    <AnimatePresence>
+                    <AnimatePresence initial={false}>
                       {isExpanded && (
                         <motion.div
-                          initial={{ opacity: 0, height: 0 }}
-                          animate={{ opacity: 1, height: "auto" }}
-                          exit={{ opacity: 0, height: 0 }}
-                          transition={{ duration: 0.3 }}
-                          className="border-t border-slate-100 bg-slate-50/60 p-6 sm:p-7"
+                          key="body"
+                          initial={{ opacity: 0 }}
+                          animate={{ opacity: 1 }}
+                          exit={{ opacity: 0 }}
+                          transition={{ duration: 0.18, ease: EASE }}
+                          className="border-t border-[var(--home-line)] p-4 sm:p-6"
                         >
                           {isLoadingSub ? (
-                            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-5 animate-pulse">
-                              {[...Array(4)].map((_, i) => (
-                                <div
-                                  key={i}
-                                  className="h-64 bg-white rounded-3xl border border-slate-100 p-4"
-                                >
-                                  <div className="h-36 bg-slate-200/70 rounded-2xl mb-4" />
-                                  <div className="h-4 bg-slate-200/70 rounded-full w-3/4 mb-2" />
-                                  <div className="h-4 bg-slate-200/70 rounded-full w-1/3" />
-                                </div>
-                              ))}
-                            </div>
+                            <CardGridSkeleton count={3} />
                           ) : subServices.length > 0 ? (
-                            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-5">
+                            <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
                               {subServices.map((sub) => (
                                 <ServiceCard
                                   key={sub.id}
@@ -580,6 +580,8 @@ const ServicesListing = () => {
                                   title={sub.title}
                                   rating={sub.rating}
                                   price={sub.price}
+                                  duration={sub.duration}
+                                  description={sub.description}
                                   category={sub.category || cat.name}
                                   onAddToCart={handleUpdateQuantity}
                                   cartQuantity={cartMap[sub.id]}
@@ -587,14 +589,9 @@ const ServicesListing = () => {
                               ))}
                             </div>
                           ) : (
-                            <div className="text-center py-10 bg-white rounded-2xl border border-slate-100 p-6">
-                              <p className="text-slate-500 font-bold text-sm">
-                                No sub-services currently available for {cat.name}.
-                              </p>
-                              <p className="text-slate-400 text-xs mt-1">
-                                Check back soon as our catalog is continuously updated.
-                              </p>
-                            </div>
+                            <p className="text-[14px] text-[var(--home-ink-2)]">
+                              Nothing is listed under {cat.name} yet.
+                            </p>
                           )}
                         </motion.div>
                       )}
@@ -608,11 +605,8 @@ const ServicesListing = () => {
       </div>
 
       {/* ── Modals ────────────────────────────────────────────────── */}
-      {showLoginModal && (
-        <LoginModal onClose={() => setShowLoginModal(false)} />
-      )}
+      {showLoginModal && <LoginModal onClose={() => setShowLoginModal(false)} />}
 
-      {/* No Provider Available Modal */}
       <AnimatePresence>
         {noProviderModal?.open && (
           <>
@@ -620,50 +614,41 @@ const ServicesListing = () => {
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
+              transition={{ duration: 0.18, ease: EASE }}
               onClick={() => setNoProviderModal(null)}
-              className="fixed inset-0 bg-black/60 backdrop-blur-sm z-[300]"
+              className="fixed inset-0 z-[300] bg-[rgba(30,24,19,0.45)]"
             />
-            <div className="fixed inset-0 flex items-center justify-center z-[301] p-4">
+            <div className="fixed inset-0 z-[301] flex items-center justify-center p-4">
               <motion.div
-                initial={{ scale: 0.85, opacity: 0, y: 30 }}
-                animate={{ scale: 1, opacity: 1, y: 0 }}
-                exit={{ scale: 0.85, opacity: 0, y: 30 }}
-                transition={{ type: "spring", stiffness: 340, damping: 28 }}
-                className="bg-white rounded-3xl shadow-2xl max-w-sm w-full overflow-hidden"
+                initial={{ opacity: 0, y: 6 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: 6 }}
+                transition={{ duration: 0.2, ease: EASE }}
+                role="dialog"
+                aria-modal="true"
+                aria-label="No providers available"
+                className="w-full max-w-sm rounded-2xl border border-[var(--home-line)] bg-[var(--home-note)] p-6 shadow-[0_8px_24px_rgba(36,28,20,0.10)]"
               >
-                <div className="h-2 bg-gradient-to-r from-amber-400 to-orange-500" />
-                <div className="p-7">
-                  <div className="flex items-center justify-center w-16 h-16 mx-auto mb-5 rounded-2xl bg-amber-50 border border-amber-100">
-                    <AlertTriangle className="w-8 h-8 text-amber-500" />
-                  </div>
-                  <h3 className="text-xl font-black text-slate-800 text-center mb-2">
-                    No Providers Available
-                  </h3>
-                  <p className="text-slate-500 text-sm text-center leading-relaxed">
-                    Sorry,{" "}
-                    <span className="font-bold text-slate-700">
-                      {noProviderModal.serviceName}
-                    </span>{" "}
-                    doesn&apos;t have verified providers serving{" "}
-                    <span className="font-bold text-[#1D2B83]">
-                      {noProviderModal.location}
-                    </span>{" "}
-                    at the moment.
-                  </p>
-                  <button
-                    onClick={() => setNoProviderModal(null)}
-                    className="mt-6 w-full h-12 bg-[#1D2B83] hover:bg-[#162268] text-white font-black text-sm rounded-2xl transition-colors cursor-pointer"
-                  >
-                    Got it
-                  </button>
-                </div>
+                <h3 className="text-[16px] font-medium leading-snug text-[var(--home-note-ink)]">
+                  {noProviderModal.serviceName} isn&apos;t available in{" "}
+                  {noProviderModal.location} yet
+                </h3>
+                <p className="mt-2 text-[14px] leading-relaxed text-[var(--home-ink-2)]">
+                  No verified provider covers this service at your location right now.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setNoProviderModal(null)}
+                  className="home-button mt-6 h-10 w-full rounded-[10px] text-[14px] font-medium"
+                >
+                  Got it
+                </button>
               </motion.div>
             </div>
           </>
         )}
       </AnimatePresence>
 
-      {/* Time Slot Modal */}
       {slotModal && (
         <TimeSlotModal
           isOpen={slotModal.open}

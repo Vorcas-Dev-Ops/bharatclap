@@ -83,7 +83,7 @@ export default function ReviewsPage() {
         </div>
         <h3 className="text-lg font-bold text-slate-900 mb-2">Failed to load reviews</h3>
         <p className="text-slate-500 font-medium text-sm mb-6 leading-relaxed">{error}</p>
-        <button
+        <button type="button"
           onClick={fetchReviews}
           className="px-6 py-3 bg-primary text-white rounded-2xl font-bold text-sm hover:bg-primary/90 transition-colors"
         >

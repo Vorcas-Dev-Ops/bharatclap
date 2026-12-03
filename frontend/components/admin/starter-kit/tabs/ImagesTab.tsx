@@ -103,13 +103,13 @@ export default function ImagesTab() {
         
         {isEditing ? (
           <div className="flex items-center gap-2">
-            <button 
+            <button type="button" 
               onClick={() => { setIsEditing(false); fetchKitData(); }} 
               className="flex items-center gap-2 px-4 py-2 border border-slate-200 text-slate-600 font-bold rounded-xl hover:bg-slate-50 transition-all text-sm"
             >
               <X size={16} /> Cancel
             </button>
-            <button 
+            <button type="button" 
               onClick={handleSave} 
               disabled={saving}
               className="flex items-center gap-2 px-4 py-2 bg-blue-600 text-white font-bold rounded-xl hover:bg-blue-700 transition-all text-sm shadow-md shadow-blue-600/20 disabled:opacity-70"
@@ -118,7 +118,7 @@ export default function ImagesTab() {
             </button>
           </div>
         ) : (
-          <button 
+          <button type="button" 
             onClick={() => setIsEditing(true)} 
             className="flex items-center gap-2 px-4 py-2 bg-slate-900 text-white font-bold rounded-xl hover:bg-slate-800 transition-all text-sm shadow-md shadow-slate-900/20"
           >

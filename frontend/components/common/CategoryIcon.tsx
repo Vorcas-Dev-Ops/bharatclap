@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState } from "react";
 import { Layers } from "lucide-react";
 
 interface CategoryIconProps {
@@ -11,6 +11,41 @@ interface CategoryIconProps {
   size?: number;
 }
 
+/**
+ * Resolve an icon source. A relative path like `uploads/...` stays relative so
+ * Next.js rewrites it on the same origin, avoiding CORS and host mismatches.
+ */
+export const resolveCategoryIconSrc = (icon?: string): string => {
+  const src = icon || "";
+  return src.startsWith("uploads/") ? `/${src}` : src;
+};
+
+export const isCategoryImageSrc = (src: string): boolean =>
+  Boolean(src) &&
+  (src.startsWith("http://") ||
+    src.startsWith("https://") ||
+    src.startsWith("/uploads/") ||
+    src.startsWith("data:") ||
+    /\.(svg|png|jpg|jpeg|webp)$/i.test(src));
+
+/**
+ * How many requests one image gets before the fallback glyph is accepted as
+ * the answer. The retry covers the transient cases - a flaky connection, a
+ * server that was still booting - which are common on a slow network and must
+ * not end in a permanent placeholder.
+ */
+export const CATEGORY_ICON_MAX_ATTEMPTS = 2;
+
+/** Pause before the retry, so a burst of failures does not hammer the origin. */
+export const CATEGORY_ICON_RETRY_DELAY_MS = 700;
+
+/**
+ * How long one request may hang before it counts as failed. A server that
+ * accepts the connection and then goes quiet would otherwise leave the
+ * placeholder spinning forever.
+ */
+export const CATEGORY_ICON_LOAD_TIMEOUT_MS = 15000;
+
 export const CategoryIcon: React.FC<CategoryIconProps> = ({
   icon,
   name,
@@ -19,28 +54,27 @@ export const CategoryIcon: React.FC<CategoryIconProps> = ({
   size,
 }) => {
   const [imgError, setImgError] = useState(false);
+  const [loading, setLoading] = useState(() =>
+    Boolean(icon) && isCategoryImageSrc(resolveCategoryIconSrc(icon))
+  );
+  const [attempt, setAttempt] = useState(0);
+  const [lastIcon, setLastIcon] = useState(icon);
   const displayName = name || categoryName;
 
-  useEffect(() => {
+  // A new source clears the previous failure without an extra effect pass.
+  if (lastIcon !== icon) {
+    setLastIcon(icon);
     setImgError(false);
-  }, [icon]);
-
-  // Resolve image source:
-  // If it's a relative path like /uploads/..., keep it relative so Next.js rewrites it
-  // seamlessly on the same origin (no CORS or 127.0.0.1 vs localhost mismatches).
-  let resolvedSrc = icon || "";
-  if (resolvedSrc.startsWith("uploads/")) {
-    resolvedSrc = `/${resolvedSrc}`;
+    setLoading(Boolean(icon) && isCategoryImageSrc(resolveCategoryIconSrc(icon)));
+    setAttempt(0);
   }
 
+  // Resolve image source: relative /uploads/... paths are kept relative so
+  // Next.js rewrites them on the same origin.
+  const resolvedSrc = resolveCategoryIconSrc(icon);
+
   const isImageFile =
-    resolvedSrc &&
-    !imgError &&
-    (resolvedSrc.startsWith("http://") ||
-      resolvedSrc.startsWith("https://") ||
-      resolvedSrc.startsWith("/uploads/") ||
-      resolvedSrc.startsWith("data:") ||
-      /\.(svg|png|jpg|jpeg|webp)$/i.test(resolvedSrc));
+    Boolean(resolvedSrc) && !imgError && isCategoryImageSrc(resolvedSrc);
 
   if (isImageFile) {
     const fitClass = className.includes("object-") ? "" : "object-contain";
@@ -48,14 +82,29 @@ export const CategoryIcon: React.FC<CategoryIconProps> = ({
 
     return (
       <img
+        key={`${resolvedSrc}#${attempt}`}
         src={resolvedSrc}
         alt={displayName || "Category icon"}
         width={dim}
         height={dim}
         loading="eager"
         decoding="async"
-        className={`${className} ${fitClass}`.trim()}
-        onError={() => setImgError(true)}
+        onLoad={() => setLoading(false)}
+        onError={() => {
+          // One retry before the placeholder: a slow or briefly unhappy server
+          // is the common case and it recovers on the next request.
+          if (attempt + 1 < CATEGORY_ICON_MAX_ATTEMPTS) {
+            setTimeout(() => {
+              setLoading(true);
+              setAttempt((a) => a + 1);
+            }, CATEGORY_ICON_RETRY_DELAY_MS);
+            return;
+          }
+          setLoading(false);
+          setImgError(true);
+        }}
+        style={loading ? { opacity: 0, backgroundColor: "#E2E8F0" } : undefined}
+        className={`${className} ${fitClass} ${loading ? "animate-pulse" : ""}`.trim()}
       />
     );
   }

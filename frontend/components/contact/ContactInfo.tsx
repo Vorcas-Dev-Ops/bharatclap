@@ -21,8 +21,10 @@ const ContactInfo = () => {
     {
       icon: Phone,
       label: 'OFFICIAL HELPLINE (PRIMARY)',
-      lines: [supportPhone, `Status: ${supportStatus.badge} (${supportStatus.expectedResponseTime})`],
-      href: `tel:${supportPhone.replace(/[^0-9+]/g, '')}`,
+      lines: supportPhone
+        ? [supportPhone, `Status: ${supportStatus.badge} (${supportStatus.expectedResponseTime})`]
+        : [`Status: ${supportStatus.badge} (${supportStatus.expectedResponseTime})`],
+      href: supportPhone ? `tel:${supportPhone.replace(/[^0-9+]/g, '')}` : undefined,
       highlight: true,
     },
     {
@@ -38,7 +40,7 @@ const ContactInfo = () => {
     {
       icon: MapPin,
       label: 'HEADQUARTERS ADDRESS',
-      lines: [companyName, companyAddress],
+      lines: [companyName, companyAddress].filter(Boolean),
     },
   ];
 
@@ -81,15 +83,17 @@ const ContactInfo = () => {
         </div>
       ))}
 
-      {/* Emergency Escalation */}
-      <div className="p-6 bg-slate-900 rounded-3xl text-white space-y-2">
-        <div className="flex items-center gap-2 text-emerald-400 text-xs font-black uppercase tracking-wider">
-          <ShieldCheck className="w-4 h-4" /> Emergency Escalation &amp; On-Site Safety
+      {/* Emergency Escalation — only shown once a real escalation number is configured */}
+      {(emergencyContact || supportPhone) && (
+        <div className="p-6 bg-slate-900 rounded-3xl text-white space-y-2">
+          <div className="flex items-center gap-2 text-emerald-400 text-xs font-black uppercase tracking-wider">
+            <ShieldCheck className="w-4 h-4" /> Emergency Escalation &amp; On-Site Safety
+          </div>
+          <p className="text-xs text-slate-300 leading-relaxed">
+            For urgent on-site safety issues or provider conduct escalations during active service execution on {platformName}, dial <a href={`tel:${(emergencyContact || supportPhone).replace(/[^0-9+]/g, '')}`} className="text-white underline font-bold">{emergencyContact || supportPhone}</a> immediately for emergency team dispatch.
+          </p>
         </div>
-        <p className="text-xs text-slate-300 leading-relaxed">
-          For urgent on-site safety issues or provider conduct escalations during active service execution on {platformName}, dial <a href={`tel:${emergencyContact?.replace(/[^0-9+]/g, '')}`} className="text-white underline font-bold">{emergencyContact}</a> immediately for emergency team dispatch.
-        </p>
-      </div>
+      )}
     </div>
   );
 };

@@ -1,10 +1,11 @@
 "use client";
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { X, ShieldCheck, AlertCircle } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { Spin } from 'antd';
 import { API_URL } from '@/config/api';
+import { authHeaders, hasStoredSession } from '@/utils/sessionToken';
 
 declare global {
   interface Window {
@@ -23,6 +24,17 @@ const MembershipPaymentModal: React.FC<PaymentModalProps> = ({ isOpen, onClose, 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  // The payment service requires an idempotency key, so a retry of the same
+  // attempt reuses one key and resolves to one gateway order. The key is
+  // minted when the modal opens, not per request, otherwise a retry would look
+  // like a second purchase.
+  const idempotencyKeyRef = useRef<string>('');
+  useEffect(() => {
+    if (isOpen) {
+      idempotencyKeyRef.current = `pay_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+    }
+  }, [isOpen]);
+
   // Reset state when modal closes/opens
   useEffect(() => {
     if (!isOpen) {
@@ -35,8 +47,7 @@ const MembershipPaymentModal: React.FC<PaymentModalProps> = ({ isOpen, onClose, 
     setLoading(true);
     setError(null);
 
-    const token = typeof window !== "undefined" ? localStorage.getItem("token") : null;
-    if (!token) {
+    if (!hasStoredSession()) {
       setError("Please login to continue");
       setLoading(false);
       return;
@@ -48,8 +59,11 @@ const MembershipPaymentModal: React.FC<PaymentModalProps> = ({ isOpen, onClose, 
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
+          "X-Requested-With": "XMLHttpRequest",
+          "Idempotency-Key": idempotencyKeyRef.current,
+          ...authHeaders()
         },
+        credentials: "include",
         body: JSON.stringify({ amount: plan?.price }),
       });
 
@@ -75,8 +89,10 @@ const MembershipPaymentModal: React.FC<PaymentModalProps> = ({ isOpen, onClose, 
               method: "POST",
               headers: {
                 "Content-Type": "application/json",
-                Authorization: `Bearer ${token}`,
+                "X-Requested-With": "XMLHttpRequest",
+                ...authHeaders()
               },
+              credentials: "include",
               body: JSON.stringify({
                 razorpay_order_id: response.razorpay_order_id,
                 razorpay_payment_id: response.razorpay_payment_id,
@@ -163,7 +179,7 @@ const MembershipPaymentModal: React.FC<PaymentModalProps> = ({ isOpen, onClose, 
             </div>
           </div>
           {!loading && (
-            <button onClick={onClose} className="p-2 hover:bg-slate-50 rounded-full transition-colors">
+            <button type="button" onClick={onClose} className="p-2 hover:bg-slate-50 rounded-full transition-colors">
               <X size={20} className="text-slate-400" />
             </button>
           )}
@@ -199,7 +215,7 @@ const MembershipPaymentModal: React.FC<PaymentModalProps> = ({ isOpen, onClose, 
           </div>
 
           {/* Pay Button */}
-          <button
+          <button type="button"
             disabled={loading}
             onClick={handlePay}
             className="w-full h-14 bg-[#1D2B83] text-white rounded-2xl font-black text-[11px] uppercase tracking-[0.2em] shadow-xl shadow-blue-900/20 transition-all flex items-center justify-center gap-2 hover:bg-blue-800 active:scale-[0.98] disabled:opacity-50 disabled:cursor-not-allowed"

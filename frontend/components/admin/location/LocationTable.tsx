@@ -10,9 +10,10 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { Plus, Pencil, Trash2, ChevronLeft, ChevronRight, Filter, RefreshCw } from 'lucide-react';
 import ConfirmationModal from '../common/ConfirmationModal';
 
-import axios from 'axios';
-import { API_URL } from '@/config/api';
+
+import { API_URL, apiClient } from '@/config/api';
 import { ILocation } from '../types';
+import { authHeaders } from "@/utils/sessionToken";
 
 
 const LocationTable: React.FC = () => {
@@ -31,7 +32,7 @@ const LocationTable: React.FC = () => {
   const fetchLocations = async () => {
     try {
       setLoading(true);
-      const response = await axios.get(`${API_URL}/locations`);
+      const response = await apiClient.get(`${API_URL}/locations`);
       const data = Array.isArray(response.data) ? response.data : (response.data?.data || []);
       setLocations(data);
     } catch (error) {
@@ -44,9 +45,9 @@ const LocationTable: React.FC = () => {
   const handleDelete = async () => {
     if (!locationToDelete) return;
     try {
-      const token = localStorage.getItem('token');
-      await axios.delete(`${API_URL}/locations/${locationToDelete._id}`, {
-        headers: { Authorization: `Bearer ${token}` }
+
+      await apiClient.delete(`${API_URL}/locations/${locationToDelete._id}`, {
+        headers: { ...authHeaders() }
       });
       fetchLocations();
     } catch (error) {
@@ -66,11 +67,11 @@ const LocationTable: React.FC = () => {
 
   const handleToggle = async (location: ILocation, value: boolean) => {
     try {
-      const token = localStorage.getItem('token');
-      await axios.put(`${API_URL}/locations/${location._id}`, {
+
+      await apiClient.put(`${API_URL}/locations/${location._id}`, {
         status: value ? 'active' : 'inactive'
       }, {
-        headers: { Authorization: `Bearer ${token}` }
+        headers: { ...authHeaders() }
       });
       fetchLocations();
     } catch (error) {
@@ -91,12 +92,12 @@ const LocationTable: React.FC = () => {
 
   const handleSave = async (locationData: any) => {
     try {
-        const token = localStorage.getItem('token');
-        const config = { headers: { Authorization: `Bearer ${token}` } };
+
+        const config = { headers: { ...authHeaders() } };
         if (editingLocation) {
-            await axios.put(`${API_URL}/locations/${editingLocation._id}`, locationData, config);
+            await apiClient.put(`${API_URL}/locations/${editingLocation._id}`, locationData, config);
         } else {
-            await axios.post(`${API_URL}/locations`, locationData, config);
+            await apiClient.post(`${API_URL}/locations`, locationData, config);
         }
         fetchLocations();
         setIsModalOpen(false);
@@ -188,7 +189,7 @@ const LocationTable: React.FC = () => {
                           className="absolute top-full right-8 mt-2 w-40 bg-white border border-gray-100 rounded-xl shadow-xl z-50 overflow-hidden"
                       >
                           {['All', 'Active', 'Halted'].map(status => (
-                              <button
+                              <button type="button"
                                   key={status}
                                   onClick={() => { setFilterStatus(status); setIsFilterDropdownOpen(false); setCurrentPage(1); }}
                                   className={`w-full px-4 py-2.5 text-left text-[10px] font-black uppercase tracking-widest hover:bg-blue-50 transition-colors ${filterStatus === status ? 'text-blue-600 bg-blue-50/50' : 'text-gray-500'}`}
@@ -200,7 +201,7 @@ const LocationTable: React.FC = () => {
                   )}
               </AnimatePresence>
 
-              <button
+              <button type="button"
                   onClick={() => { setFilterStatus('All'); setCurrentPage(1); }}
                   className="p-2.5 text-gray-400 hover:text-blue-600 hover:bg-blue-50 rounded-xl transition-all border border-transparent hover:border-blue-100"
                   title="Reset view"
@@ -235,11 +236,11 @@ const LocationTable: React.FC = () => {
                 <td className="px-6 py-3 text-gray-600 font-bold">{Math.floor(Math.random() * 200) + 30}</td>
                 <td className="px-6 py-3">
                   <div className="flex justify-center gap-1">
-                    <button 
+                    <button type="button" 
                        onClick={() => handleOpenEdit(l)}
                        className="p-1 px-2 text-blue-600 hover:bg-blue-50 rounded-lg transition-all border border-transparent hover:border-blue-100 active:scale-95"
                     ><Pencil size={12} /></button>
-                    <button onClick={() => setLocationToDelete(l)} className="p-1 px-2 text-red-600 hover:bg-red-50 rounded-lg transition-all border border-transparent hover:border-red-100 active:scale-95"><Trash2 size={12} /></button>
+                    <button type="button" onClick={() => setLocationToDelete(l)} className="p-1 px-2 text-red-600 hover:bg-red-50 rounded-lg transition-all border border-transparent hover:border-red-100 active:scale-95"><Trash2 size={12} /></button>
                   </div>
                 </td>
               </tr>
@@ -254,7 +255,7 @@ const LocationTable: React.FC = () => {
 
             {/* Navigation Rail */}
             <div className="flex items-center gap-2">
-              <button
+              <button type="button"
                 onClick={handlePrev}
                 disabled={currentPage === 1}
                 className="p-1.5 rounded-lg bg-white border border-gray-100 text-gray-400 hover:text-blue-600 disabled:opacity-30 shadow-sm transition-all"
@@ -264,7 +265,7 @@ const LocationTable: React.FC = () => {
 
               <div className="flex items-center gap-1">
                 {Array.from({ length: totalPages }, (_, i) => i + 1).map((page) => (
-                  <button
+                  <button type="button"
                     key={page}
                     onClick={() => setCurrentPage(page)}
                     className={`min-w-[28px] h-7 px-2 rounded-lg text-[9px] font-black uppercase tracking-widest transition-all duration-300 shadow-sm border ${currentPage === page
@@ -277,7 +278,7 @@ const LocationTable: React.FC = () => {
                 ))}
               </div>
 
-              <button
+              <button type="button"
                 onClick={handleNext}
                 disabled={currentPage === totalPages}
                 className="p-1.5 rounded-lg bg-white border border-gray-100 text-gray-400 hover:text-blue-600 disabled:opacity-30 shadow-sm transition-all"

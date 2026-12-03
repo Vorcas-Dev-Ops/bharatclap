@@ -24,7 +24,7 @@ export default function LocationsPage() {
         </div>
 
         <div className="flex items-center gap-2 bg-slate-100 p-1.5 rounded-2xl">
-          <button
+          <button type="button"
             onClick={() => setActiveTab('registry')}
             className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
               activeTab === 'registry' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-900'
@@ -33,7 +33,7 @@ export default function LocationsPage() {
             <MapPin size={16} /> City & Hub Registry
           </button>
 
-          <button
+          <button type="button"
             onClick={() => setActiveTab('governance')}
             className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
               activeTab === 'governance' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-900'

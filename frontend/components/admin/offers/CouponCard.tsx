@@ -63,13 +63,13 @@ const CouponCard: React.FC<CouponCardProps> = ({ coupon, onEdit, onDelete, onTog
               {coupon.discountType.replace('_', ' ')}
             </span>
             <div className="flex gap-1.5">
-              <button 
+              <button type="button" 
                 onClick={onEdit}
                 className="w-8 h-8 rounded-lg bg-white/20 backdrop-blur-md flex items-center justify-center text-white hover:bg-white/40 transition-colors"
               >
                 <Edit2 size={14} />
               </button>
-              <button 
+              <button type="button" 
                 onClick={onToggle}
                 className={`w-8 h-8 rounded-lg ${coupon.status === 'active' ? 'bg-white/20' : 'bg-red-500/40'} backdrop-blur-md flex items-center justify-center text-white hover:bg-white/40 transition-colors`}
               >
@@ -112,7 +112,7 @@ const CouponCard: React.FC<CouponCardProps> = ({ coupon, onEdit, onDelete, onTog
           <span className="text-sm font-black text-gray-800 tracking-wider">
             {coupon.code}
           </span>
-          <button 
+          <button type="button" 
             onClick={handleCopyCode}
             className="w-8 h-8 rounded-lg bg-white border border-gray-200 flex items-center justify-center text-gray-400 hover:text-blue-600 hover:border-blue-200 shadow-sm transition-all"
           >
@@ -166,14 +166,14 @@ const CouponCard: React.FC<CouponCardProps> = ({ coupon, onEdit, onDelete, onTog
 
         {/* Footer Actions */}
         <div className="mt-auto flex items-center gap-2 pt-4 border-t border-gray-50">
-          <button 
+          <button type="button" 
             onClick={onViewAnalytics}
             className="flex-1 h-10 rounded-xl bg-gray-50 text-gray-600 text-xs font-bold flex items-center justify-center gap-2 hover:bg-blue-50 hover:text-blue-600 transition-all"
           >
             <BarChart2 size={14} />
             ANALYTICS
           </button>
-          <button 
+          <button type="button" 
             onClick={onDelete}
             className="w-10 h-10 rounded-xl bg-gray-50 text-gray-400 flex items-center justify-center hover:bg-red-50 hover:text-red-500 transition-all"
           >

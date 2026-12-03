@@ -1,20 +1,21 @@
 "use client";
 
-import React from 'react';
-import dynamic from 'next/dynamic';
+import { useEffect } from 'react';
+import { useRouter } from 'next/navigation';
 
-const ProviderAnalyticsPage = dynamic(
-  () => import('@/components/admin/analytics/ProviderAnalyticsPage'),
-  {
-    loading: () => (
-      <div className="flex items-center justify-center min-h-[400px]">
-        <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-slate-800"></div>
+export default function ProviderPerformanceRedirectPage() {
+  const router = useRouter();
+
+  useEffect(() => {
+    router.replace('/admin/analytics/provider?tab=performance');
+  }, [router]);
+
+  return (
+    <div className="flex items-center justify-center min-h-[400px]">
+      <div className="text-center space-y-2">
+        <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600 mx-auto"></div>
+        <p className="text-xs font-bold text-gray-500">Redirecting to Provider Analytics &rarr; Performance…</p>
       </div>
-    ),
-    ssr: false,
-  }
-);
-
-export default function ProviderPerformanceAdminPage() {
-  return <ProviderAnalyticsPage />;
+    </div>
+  );
 }

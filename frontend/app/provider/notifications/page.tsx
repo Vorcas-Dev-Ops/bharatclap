@@ -114,7 +114,7 @@ export default function NotificationsPage() {
             <p className="text-slate-500 font-medium">Stay updated with bookings, payments, and account alerts.</p>
           </div>
           <div className="flex items-center gap-3">
-            <button 
+            <button type="button" 
               onClick={markAllAsRead}
               className="text-sm font-bold text-primary hover:text-[#1D2B83] px-4 py-2 hover:bg-primary/5 rounded-xl transition-all"
             >
@@ -159,14 +159,14 @@ export default function NotificationsPage() {
 
                     <div className="flex flex-col gap-2 opacity-0 group-hover:opacity-100 transition-opacity">
                       {!notif.is_read && (
-                        <button 
+                        <button type="button" 
                           onClick={() => markAsRead(notif._id)}
                           className="p-2 bg-primary/10 text-primary rounded-lg hover:bg-primary/20 transition-all"
                         >
                           <Check className="h-4 w-4" />
                         </button>
                       )}
-                      <button 
+                      <button type="button" 
                         onClick={() => deleteNotification(notif._id)}
                         className="p-2 bg-rose-50 text-rose-500 rounded-lg hover:bg-rose-100 transition-all"
                       >

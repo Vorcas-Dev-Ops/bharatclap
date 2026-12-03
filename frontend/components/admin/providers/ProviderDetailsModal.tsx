@@ -3,10 +3,11 @@
 import React, { useState, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'framer-motion';
-import { X, Edit, Mail, Phone, User as UserIcon, Save, RefreshCcw, MapPin, Activity, UserCheck, UserX, Upload, FileText, Eye, Download, QrCode, Copy, Check } from 'lucide-react';
-import axios from 'axios';
-import { API_URL } from '@/config/api';
+import { X, Edit, Mail, Phone, User as UserIcon, Save, RefreshCcw, MapPin, Activity, UserCheck, Upload, FileText, Eye, Download, QrCode, Copy, Check } from 'lucide-react';
+
+import { API_URL, BACKEND_URL, apiClient } from '@/config/api';
 import { lookupRazorpayIfsc } from '@/utils/razorpayIfsc';
+import { authHeaders } from "@/utils/sessionToken";
 
 interface ProviderDetailsModalProps {
    isOpen: boolean;
@@ -36,6 +37,11 @@ const ProviderDetailsModal: React.FC<ProviderDetailsModalProps> = ({ isOpen, onC
       profile_image: ''
    });
    const [imagePreview, setImagePreview] = useState<string | null>(null);
+   // Tracks the profile_image as loaded from the backend so we only re-send it
+   // when the admin actually picks a new photo. Otherwise ordinary edits
+   // (name/email/phone) would re-upload the stored multi-MB base64 avatar and
+   // blow past the request body limit.
+   const [originalProfileImage, setOriginalProfileImage] = useState<string>('');
 
    // Provider Fields
    const [providerForm, setProviderForm] = useState({
@@ -62,7 +68,7 @@ const ProviderDetailsModal: React.FC<ProviderDetailsModalProps> = ({ isOpen, onC
 
    const fetchLocations = async () => {
       try {
-         const response = await axios.get(`${API_URL}/locations`);
+         const response = await apiClient.get(`${API_URL}/locations`);
          const data = Array.isArray(response.data) ? response.data : (response.data?.data || []);
          setLocations(data);
       } catch (error) {
@@ -80,6 +86,7 @@ const ProviderDetailsModal: React.FC<ProviderDetailsModalProps> = ({ isOpen, onC
             phone: u.phone || '',
             profile_image: u.profile_image || ''
          });
+         setOriginalProfileImage(u.profile_image || '');
          setImagePreview(u.profile_image || null);
 
          // Populate Provider
@@ -141,60 +148,36 @@ const ProviderDetailsModal: React.FC<ProviderDetailsModalProps> = ({ isOpen, onC
       return Object.keys(newErrors).length === 0;
    };
 
-   const handleQuickApprove = async () => {
-      setLoading(true);
-      try {
-         const token = localStorage.getItem('token');
-         const config = { headers: { Authorization: `Bearer ${token}` } };
-         await axios.put(`${API_URL}/providers/${provider._id}`, { status: 'verified', is_verified: true }, config);
-         onUpdateComplete();
-         onClose();
-      } catch (error: any) {
-         console.error('Error approving provider:', error);
-         alert(error.response?.data?.message || 'Failed to approve provider');
-      } finally {
-         setLoading(false);
-      }
-   };
-
-   const handleQuickReject = async () => {
-      const reason = window.prompt('Reason for rejection (optional):', 'Documents did not meet verification criteria');
-      if (reason === null) return; // cancelled
-      setLoading(true);
-      try {
-         const token = localStorage.getItem('token');
-         const config = { headers: { Authorization: `Bearer ${token}` } };
-         await axios.put(`${API_URL}/providers/${provider._id}`, { status: 'rejected', is_verified: false, kyc_rejection_reason: reason }, config);
-         onUpdateComplete();
-         onClose();
-      } catch (error: any) {
-         console.error('Error rejecting provider:', error);
-         alert(error.response?.data?.message || 'Failed to reject provider');
-      } finally {
-         setLoading(false);
-      }
-   };
-
    const handleSubmit = async (e: React.FormEvent) => {
       e.preventDefault();
       if (!validate()) return;
 
       setLoading(true);
       try {
-         const token = localStorage.getItem('token');
-         const config = { headers: { Authorization: `Bearer ${token}` } };
 
-         // 1. Update User Details (if we have a user reference)
+         const config = { headers: { ...authHeaders() } };
+
+         // 1. Update User Details (if we have a user reference).
+         //    Only include profile_image when it changed to avoid re-uploading
+         //    the stored base64 avatar on every minor edit.
          if (provider.user_id && provider.user_id._id) {
-            await axios.put(`${API_URL}/users/${provider.user_id._id}`, userForm, config);
+            const userPayload: Record<string, any> = {
+               name: userForm.name,
+               email: userForm.email,
+               phone: userForm.phone,
+            };
+            if (userForm.profile_image !== originalProfileImage) {
+               userPayload.profile_image = userForm.profile_image;
+            }
+            await apiClient.put(`${API_URL}/users/${provider.user_id._id}`, userPayload, config);
          }
 
-         // 2. Update Provider Details (send status parameter expected by backend controller)
+         // 2. Update Provider Details (profile fields only; KYC decisions are
+         //    handled exclusively through the Verification Review component).
          const payload = {
-            ...providerForm,
-            status: providerForm.kyc_status
+            ...providerForm
          };
-         await axios.put(`${API_URL}/providers/${provider._id}`, payload, config);
+         await apiClient.put(`${API_URL}/providers/${provider._id}`, payload, config);
 
          onUpdateComplete();
          onClose();
@@ -207,7 +190,8 @@ const ProviderDetailsModal: React.FC<ProviderDetailsModalProps> = ({ isOpen, onC
    };
 
    const openDocument = (url: string, label = 'document') => {
-      setDocPreviewUrl(url);
+      const full = (url.startsWith('http') || url.startsWith('data:') || url.startsWith('blob:')) ? url : `${BACKEND_URL}${url}`;
+      setDocPreviewUrl(full);
       setDocLabel(label);
       setDocPreviewError(false);
    };
@@ -261,7 +245,7 @@ const ProviderDetailsModal: React.FC<ProviderDetailsModalProps> = ({ isOpen, onC
                      </div>
                   </div>
                   <div className="flex items-center gap-2">
-                     <button
+                     <button type="button"
                         onClick={handleDownload}
                         disabled={downloading}
                         className="flex items-center gap-2 px-4 py-2 bg-green-50 text-green-700 rounded-xl text-xs font-bold hover:bg-green-100 transition-all disabled:opacity-50"
@@ -270,7 +254,7 @@ const ProviderDetailsModal: React.FC<ProviderDetailsModalProps> = ({ isOpen, onC
                         <Download size={14} />
                         {downloading ? 'Downloading...' : 'Download'}
                      </button>
-                     <button
+                     <button type="button"
                         onClick={() => setDocPreviewUrl(null)}
                         className="p-2 hover:bg-gray-100 rounded-xl transition-colors"
                      >
@@ -333,7 +317,7 @@ const ProviderDetailsModal: React.FC<ProviderDetailsModalProps> = ({ isOpen, onC
                {/* Header */}
                <div className="px-8 pt-6 pb-4 flex justify-between items-center bg-white sticky top-0 z-20 border-b border-gray-100">
                   <div className="flex items-center gap-3 flex-wrap">
-                     <h2 className="text-lg font-black text-gray-900 tracking-tight uppercase tracking-[0.05em]">Refine Expert Details</h2>
+                     <h2 className="text-lg font-black text-gray-900 tracking-tight uppercase tracking-[0.05em]">Edit Partner Details</h2>
                      {(() => {
                         const code = provider?.provider_code || `BC-GEN-${String(provider?._id || '').slice(-6).toUpperCase()}`;
                         const qrPayload = JSON.stringify({ providerCode: code, providerId: String(provider?._id || ''), version: 1 });
@@ -366,7 +350,7 @@ const ProviderDetailsModal: React.FC<ProviderDetailsModalProps> = ({ isOpen, onC
                         );
                      })()}
                   </div>
-                  <button onClick={onClose} className="p-2 hover:bg-gray-100 rounded-full transition-colors shrink-0">
+                  <button type="button" onClick={onClose} className="p-2 hover:bg-gray-100 rounded-full transition-colors shrink-0">
                      <X size={20} className="text-gray-400" />
                   </button>
                </div>
@@ -511,15 +495,10 @@ const ProviderDetailsModal: React.FC<ProviderDetailsModalProps> = ({ isOpen, onC
                                  <label className="text-[10px] font-black text-gray-400 tracking-widest ml-1 flex items-center gap-2">
                                     <UserCheck size={12} className="text-blue-500" /> KYC Status
                                  </label>
-                                 <select
-                                    value={providerForm.kyc_status}
-                                    onChange={(e) => setProviderForm({ ...providerForm, kyc_status: e.target.value })}
-                                    className="w-full px-4 py-3 bg-white border border-gray-100 rounded-2xl text-xs font-black uppercase tracking-widest text-gray-700 focus:outline-none focus:ring-4 focus:ring-blue-500/10 focus:border-blue-200 transition-all"
-                                 >
-                                    <option value="pending">Pending</option>
-                                    <option value="verified">Verified</option>
-                                    <option value="rejected">Rejected</option>
-                                 </select>
+                                 <div className={`w-full px-4 py-3 border rounded-2xl text-xs font-black uppercase tracking-widest flex items-center justify-between ${providerForm.kyc_status === 'verified' ? 'bg-green-50 border-green-200 text-green-700' : providerForm.kyc_status === 'rejected' ? 'bg-red-50 border-red-200 text-red-700' : 'bg-amber-50 border-amber-200 text-amber-700'}`}>
+                                    <span>{providerForm.kyc_status}</span>
+                                    <span className="text-[8px] font-bold normal-case tracking-normal opacity-70">Managed in Verification Review</span>
+                                 </div>
                               </div>
                            </div>
 
@@ -528,7 +507,7 @@ const ProviderDetailsModal: React.FC<ProviderDetailsModalProps> = ({ isOpen, onC
                                  <label className="text-[10px] font-black text-gray-400 tracking-widest ml-1 flex items-center gap-2">
                                     <Activity size={12} className="text-blue-500" /> Aadhar ID <span className="text-red-500 font-bold">*</span>
                                  </label>
-                                 <input
+                                 <input aria-label="12 Digit Aadhar Number"
                                     type="text"
                                     value={providerForm.aadhar_id}
                                     maxLength={12}
@@ -627,7 +606,7 @@ const ProviderDetailsModal: React.FC<ProviderDetailsModalProps> = ({ isOpen, onC
                                     <label className="text-[10px] font-black text-gray-400 tracking-widest ml-1">
                                        Account Holder Name <span className="text-red-500 font-bold">*</span>
                                     </label>
-                                    <input
+                                    <input aria-label="Account Holder Name"
                                        type="text"
                                        value={providerForm.bank_details.account_holder_name}
                                        onChange={(e) => setProviderForm({ ...providerForm, bank_details: { ...providerForm.bank_details, account_holder_name: e.target.value } })}
@@ -639,7 +618,7 @@ const ProviderDetailsModal: React.FC<ProviderDetailsModalProps> = ({ isOpen, onC
                                     <label className="text-[10px] font-black text-gray-400 tracking-widest ml-1">
                                        Account Number <span className="text-red-500 font-bold">*</span>
                                     </label>
-                                    <input
+                                    <input aria-label="Account Number"
                                        type="text"
                                        value={providerForm.bank_details.account_number}
                                        onChange={(e) => setProviderForm({ ...providerForm, bank_details: { ...providerForm.bank_details, account_number: e.target.value.replace(/\D/g, '') } })}
@@ -656,7 +635,7 @@ const ProviderDetailsModal: React.FC<ProviderDetailsModalProps> = ({ isOpen, onC
                                     <label className="text-[10px] font-black text-gray-400 tracking-widest ml-1">
                                        IFSC Code <span className="text-red-500 font-bold">*</span>
                                     </label>
-                                    <input
+                                    <input aria-label="e.g. SBIN0000123"
                                        type="text"
                                        value={providerForm.bank_details.ifsc_code}
                                        maxLength={11}
@@ -689,7 +668,7 @@ const ProviderDetailsModal: React.FC<ProviderDetailsModalProps> = ({ isOpen, onC
                                     <label className="text-[10px] font-black text-gray-400 tracking-widest ml-1">
                                        Bank Name <span className="text-red-500 font-bold">*</span>
                                     </label>
-                                    <input
+                                    <input aria-label="Auto-filled via IFSC"
                                        type="text"
                                        value={providerForm.bank_details.bank_name}
                                        onChange={(e) => setProviderForm({ ...providerForm, bank_details: { ...providerForm.bank_details, bank_name: e.target.value } })}
@@ -701,7 +680,7 @@ const ProviderDetailsModal: React.FC<ProviderDetailsModalProps> = ({ isOpen, onC
                                     <label className="text-[10px] font-black text-gray-400 tracking-widest ml-1">
                                        Branch <span className="text-red-500 font-bold">*</span>
                                     </label>
-                                    <input
+                                    <input aria-label="Auto-filled via IFSC"
                                        type="text"
                                        value={providerForm.bank_details.branch}
                                        onChange={(e) => setProviderForm({ ...providerForm, bank_details: { ...providerForm.bank_details, branch: e.target.value } })}
@@ -726,30 +705,6 @@ const ProviderDetailsModal: React.FC<ProviderDetailsModalProps> = ({ isOpen, onC
                    >
                       Close
                    </button>
-
-                   {providerForm.kyc_status !== 'verified' && (
-                      <button
-                         type="button"
-                         onClick={handleQuickApprove}
-                         disabled={loading}
-                         className="flex-1 py-3 bg-emerald-600 text-white rounded-2xl text-[10px] font-black uppercase tracking-widest shadow-lg shadow-emerald-200 hover:bg-emerald-700 hover:scale-[1.02] active:scale-95 transition-all flex items-center justify-center gap-1.5 disabled:opacity-50"
-                      >
-                         <UserCheck size={14} />
-                         Approve Access
-                      </button>
-                   )}
-
-                   {providerForm.kyc_status !== 'rejected' && (
-                      <button
-                         type="button"
-                         onClick={handleQuickReject}
-                         disabled={loading}
-                         className="flex-1 py-3 bg-rose-600 text-white rounded-2xl text-[10px] font-black uppercase tracking-widest shadow-lg shadow-rose-200 hover:bg-rose-700 hover:scale-[1.02] active:scale-95 transition-all flex items-center justify-center gap-1.5 disabled:opacity-50"
-                      >
-                         <UserX size={14} />
-                         Reject Entry
-                      </button>
-                   )}
 
                    <button
                       form="providerUpdateForm"

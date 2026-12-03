@@ -19,7 +19,7 @@ export default function GlobalError({
         <p className="text-sm text-slate-600 max-w-sm mb-6">
           The layout failed to initialize. Click reload to restore the session.
         </p>
-        <button
+        <button type="button"
           onClick={() => reset()}
           className="px-5 py-2.5 bg-indigo-600 text-white font-medium text-sm rounded-xl hover:bg-indigo-700 transition"
         >

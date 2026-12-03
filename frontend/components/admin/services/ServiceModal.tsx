@@ -5,6 +5,7 @@ import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import { X, Layers, Save, Tag, Activity, Palette, DollarSign, Clock, ImageIcon, Users, Upload, Plus, Trash2 } from 'lucide-react';
 import { fileToOptimizedDataUrl, optimizeDataUrl } from '@/utils/imageCompressor';
+import DescriptionField from '../common/DescriptionField';
 
 interface ServiceModalProps {
   isOpen: boolean;
@@ -133,7 +134,7 @@ const ServiceModal: React.FC<ServiceModalProps> = ({ isOpen, onClose, service, c
                 </h2>
                 <p className="text-[9px] font-bold text-blue-600 uppercase tracking-widest mt-0.5">Categorized in {category.category_name}</p>
             </div>
-            <button onClick={onClose} className="p-2 hover:bg-gray-100 rounded-full transition-colors">
+            <button type="button" onClick={onClose} className="p-2 hover:bg-gray-100 rounded-full transition-colors">
               <X size={20} className="text-gray-400" />
             </button>
           </div>
@@ -149,7 +150,7 @@ const ServiceModal: React.FC<ServiceModalProps> = ({ isOpen, onClose, service, c
                     <label className="text-[10px] font-black text-gray-400 tracking-widest ml-1 flex items-center gap-2">
                       <Tag size={12} className="text-blue-500" /> Service Name
                     </label>
-                    <input
+                    <input aria-label="e.g. Premium AC Deep Clean"
                       type="text"
                       required
                       placeholder="e.g. Premium AC Deep Clean"
@@ -168,7 +169,7 @@ const ServiceModal: React.FC<ServiceModalProps> = ({ isOpen, onClose, service, c
                     <label className="text-[10px] font-black text-gray-400 tracking-widest ml-1 flex items-center gap-2">
                       <Tag size={12} className="text-blue-500" /> Slug
                     </label>
-                    <input
+                    <input aria-label="e.g. premium-ac-deep-clean"
                       type="text"
                       required
                       placeholder="e.g. premium-ac-deep-clean"
@@ -186,7 +187,7 @@ const ServiceModal: React.FC<ServiceModalProps> = ({ isOpen, onClose, service, c
                     <label className="text-[10px] font-black text-gray-400 tracking-widest ml-1 flex items-center gap-2">
                         <DollarSign size={12} className="text-blue-500" /> Base Price (₹)
                     </label>
-                    <input
+                    <input aria-label="499"
                         type="number"
                         required
                         placeholder="499"
@@ -201,7 +202,7 @@ const ServiceModal: React.FC<ServiceModalProps> = ({ isOpen, onClose, service, c
                     <label className="text-[10px] font-black text-gray-400 tracking-widest ml-1 flex items-center gap-2">
                         <Clock size={12} className="text-blue-500" /> Duration (Mins)
                     </label>
-                    <input
+                    <input aria-label="60"
                         type="number"
                         required
                         placeholder="60"
@@ -213,19 +214,11 @@ const ServiceModal: React.FC<ServiceModalProps> = ({ isOpen, onClose, service, c
                 </div>
 
                 {/* Description */}
-                <div className="space-y-1">
-                  <label className="text-[10px] font-black text-gray-400 tracking-widest ml-1 flex items-center gap-2">
-                    <Layers size={12} className="text-blue-500" /> Description
-                  </label>
-                  <textarea
-                    required
-                    placeholder="Brief details about the service offering..."
-                    value={formData.description}
-                    onChange={(e) => setFormData({ ...formData, description: e.target.value })}
-                    rows={3}
-                    className="w-full px-4 py-3 bg-white border border-gray-100 rounded-2xl text-xs font-bold text-gray-700 focus:outline-none focus:ring-4 focus:ring-blue-500/10 focus:border-blue-200 transition-all resize-none"
-                  />
-                </div>
+                <DescriptionField
+                  scope="service"
+                  value={formData.description}
+                  onChange={(next) => setFormData({ ...formData, description: next })}
+                />
 
                 {/* Gender Applicability — only shown for gender-aware categories */}
                 {category?.requiresGenderSelection && (
@@ -294,7 +287,7 @@ const ServiceModal: React.FC<ServiceModalProps> = ({ isOpen, onClose, service, c
                     </button>
 
                     <div className="flex flex-1 gap-1.5">
-                      <input
+                      <input aria-label="Paste image URL (https://...)"
                         type="text"
                         placeholder="Paste image URL (https://...)"
                         value={urlInput}

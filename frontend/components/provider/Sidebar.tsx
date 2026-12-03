@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect } from "react";
 import Link from "next/link";
+import { API_BASE } from "@/utils/apiBase";
 import { usePathname } from "next/navigation";
 import {
   LayoutDashboard,
@@ -23,6 +24,7 @@ import {
 import { motion } from "framer-motion";
 import { clearAuthState } from "@/utils/auth";
 import { useSettings } from "@/context/SettingsContext";
+import { authHeaders, hasStoredSession } from "@/utils/sessionToken";
 
 const menuItems = [
   { name: "Dashboard", icon: LayoutDashboard, href: "/provider/dashboard" },
@@ -84,7 +86,7 @@ export default function Sidebar({ isOpen, onClose }: SidebarProps) {
               <span className="text-base font-bold text-white tracking-tight leading-none">{platformName}</span>
             </div>
           </Link>
-          <button
+          <button type="button"
             className="lg:hidden text-gray-400 hover:text-white transition-colors"
             onClick={onClose}
           >
@@ -159,16 +161,16 @@ export default function Sidebar({ isOpen, onClose }: SidebarProps) {
             <Settings size={14} className="text-gray-500 group-hover:text-blue-400 transition-colors shrink-0" />
           </Link>
 
-          <button
+          <button type="button"
             onClick={async () => {
               try {
-                const token = localStorage.getItem("token");
-                if (token) {
-                  await fetch(`${process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000/api"}/providers/availability`, {
+
+                if (hasStoredSession()) {
+                  await fetch(`${API_BASE}/providers/availability`, {
                     method: 'PUT',
                     headers: {
                       'Content-Type': 'application/json',
-                      'Authorization': `Bearer ${token}`
+                      ...authHeaders()
                     },
                     body: JSON.stringify({ status: 'offline' })
                   });

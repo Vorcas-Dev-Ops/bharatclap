@@ -103,6 +103,7 @@ const FieldError = ({ msg }: { msg: string }) =>
 
 /* ══════════════════════════════════════════ */
 import { useAuth } from "@/context/AuthContext";
+import { authHeaders } from "@/utils/sessionToken";
 
 const Header: React.FC<HeaderProps> = ({ onMenuClick }) => {
   const { user, refreshUser } = useAuth();
@@ -140,9 +141,9 @@ const Header: React.FC<HeaderProps> = ({ onMenuClick }) => {
 
   const fetchNotifications = async () => {
     try {
-      const token = localStorage.getItem('token');
+
       const res = await fetch(`${API_URL}/notifications/admin`, {
-        headers: { Authorization: `Bearer ${token}` }
+        headers: { ...authHeaders() }
       });
       if (res.ok) {
         const responseData = await res.json();
@@ -155,10 +156,10 @@ const Header: React.FC<HeaderProps> = ({ onMenuClick }) => {
 
   const markAsRead = async (id: string) => {
     try {
-      const token = localStorage.getItem('token');
+
       await fetch(`${API_URL}/notifications/admin/${id}/read`, {
         method: 'PUT',
-        headers: { Authorization: `Bearer ${token}` }
+        headers: { ...authHeaders() }
       });
       setNotifications(prev => prev.map(n => n._id === id ? { ...n, is_read: true } : n));
     } catch (err) {}
@@ -238,7 +239,7 @@ const Header: React.FC<HeaderProps> = ({ onMenuClick }) => {
     if (!validateAll()) return;
     setSaving(true);
     try {
-      const token = localStorage.getItem("token");
+
       const body: Record<string, string> = {
         name: form.name, email: form.email, phone: form.phone, gender: form.gender,
       };
@@ -247,7 +248,7 @@ const Header: React.FC<HeaderProps> = ({ onMenuClick }) => {
 
       const res = await fetch(`${API_URL}/users/me`, {
         method: "PUT",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+        headers: { "Content-Type": "application/json", ...authHeaders() },
         body: JSON.stringify(body),
       });
 
@@ -290,7 +291,7 @@ const Header: React.FC<HeaderProps> = ({ onMenuClick }) => {
       {/* ── Top Header Bar ── */}
       <header className="h-14 bg-white sticky top-0 z-40 flex items-center justify-between px-8 border-b border-gray-100/50">
         <div className="flex items-center gap-4">
-          <button
+          <button type="button"
             className="p-1 text-gray-500 hover:text-blue-600 hover:bg-blue-50 rounded transition-all lg:hidden"
             onClick={onMenuClick}
           >
@@ -301,7 +302,7 @@ const Header: React.FC<HeaderProps> = ({ onMenuClick }) => {
         <div className="flex items-center gap-5">
           {/* Notifications */}
           <div className="relative" ref={notifRef}>
-            <button 
+            <button type="button" 
               onClick={() => setShowNotifications(!showNotifications)}
               className="relative p-1.5 text-gray-400 hover:text-blue-600 transition-all focus:outline-none"
             >
@@ -425,7 +426,7 @@ const Header: React.FC<HeaderProps> = ({ onMenuClick }) => {
                   </div>
 
                   {/* Close button */}
-                  <button
+                  <button type="button"
                     onClick={closeModal}
                     className="absolute top-4 right-4 w-9 h-9 flex items-center justify-center rounded-full bg-white/20 hover:bg-white/30 backdrop-blur-xl border border-white/20 text-white transition-all duration-300 hover:scale-110 z-20"
                   >
@@ -449,7 +450,7 @@ const Header: React.FC<HeaderProps> = ({ onMenuClick }) => {
                       </div>
                       {/* Camera badge */}
                       {editMode && (
-                        <button
+                        <button type="button"
                           onClick={() => fileInput.current?.click()}
                           className="absolute -top-1 -right-1 w-7 h-7 bg-gradient-to-br from-indigo-600 to-blue-500 rounded-full flex items-center justify-center border-2 border-white shadow hover:scale-110 transition-transform z-30"
                         >
@@ -550,13 +551,13 @@ const Header: React.FC<HeaderProps> = ({ onMenuClick }) => {
                 <div className="px-6 pb-6 pt-1 flex gap-3">
                   {editMode ? (
                     <>
-                      <button
+                      <button type="button"
                         onClick={() => { setEditMode(false); resetForm(); }}
                         className="flex-1 h-12 rounded-2xl border border-slate-200 text-slate-600 text-sm font-bold hover:bg-slate-50 transition-all duration-200 hover:scale-[1.02]"
                       >
                         Cancel
                       </button>
-                      <button
+                      <button type="button"
                         onClick={handleSave}
                         disabled={saving || hasErrors}
                         className="flex-1 h-12 rounded-2xl text-white text-sm font-bold flex items-center justify-center gap-2 transition-all duration-200 hover:scale-[1.02] disabled:opacity-50 disabled:cursor-not-allowed shadow-lg shadow-indigo-500/25"
@@ -568,7 +569,7 @@ const Header: React.FC<HeaderProps> = ({ onMenuClick }) => {
                     </>
                   ) : (
                     <>
-                      <button
+                      <button type="button"
                         onClick={() => setEditMode(true)}
                         className="flex-1 h-12 rounded-2xl text-white text-sm font-bold flex items-center justify-center gap-2 transition-all duration-200 hover:scale-[1.02] shadow-lg shadow-indigo-500/25"
                         style={{ background: "linear-gradient(135deg, #4f46e5 0%, #2563eb 100%)" }}
@@ -576,7 +577,7 @@ const Header: React.FC<HeaderProps> = ({ onMenuClick }) => {
                         <Pencil size={15} />
                         Edit Profile
                       </button>
-                      <button
+                      <button type="button"
                         onClick={closeModal}
                         className="h-12 px-5 rounded-2xl border border-slate-200 text-slate-500 text-sm font-bold flex items-center justify-center gap-2 hover:bg-slate-50 transition-all duration-200 hover:scale-[1.02]"
                       >

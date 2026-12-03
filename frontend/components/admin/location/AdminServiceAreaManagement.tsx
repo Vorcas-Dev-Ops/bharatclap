@@ -64,11 +64,30 @@ export default function AdminServiceAreaManagement() {
   const [relocateRequests, setRelocateRequests] = useState<any[]>([]);
   const [reviewingId, setReviewingId] = useState<string | null>(null);
 
+  // Dispatch Candidate Telemetry State (derived from live provider status)
+  const [providerTelemetry, setProviderTelemetry] = useState<{ total: number; offline: number; busy: number; eligible: number } | null>(null);
+
   useEffect(() => {
     fetchDispatchSettings();
     fetchAuditLogs();
     fetchRelocationRequests();
+    fetchProviderTelemetry();
   }, []);
+
+  const fetchProviderTelemetry = async () => {
+    try {
+      const res = await apiClient.get('/providers/admin/live-providers');
+      const rows = Array.isArray(res.data) ? res.data : (res.data?.data ?? []);
+      const total = rows.length;
+      const offline = rows.filter((r: any) => r.currentStatus === 'offline').length;
+      const busy = rows.filter((r: any) => r.currentStatus === 'on_job').length;
+      const eligible = rows.filter((r: any) => r.currentStatus === 'idle').length;
+      setProviderTelemetry({ total, offline, busy, eligible });
+    } catch (err) {
+      console.error("Failed to fetch provider telemetry", err);
+      setProviderTelemetry(null);
+    }
+  };
 
   const fetchRelocationRequests = async () => {
     try {
@@ -214,7 +233,7 @@ export default function AdminServiceAreaManagement() {
           </div>
 
           <div className="flex items-center gap-2">
-            <button
+            <button type="button"
               onClick={() => {
                 setTargetMode('emergency_override');
                 setOverrideReason("");
@@ -306,28 +325,33 @@ export default function AdminServiceAreaManagement() {
             <BarChart3 className="text-blue-600" size={20} /> Dispatch Candidate Exclusion Funnel
           </h3>
           
-          <div className="space-y-3 max-w-2xl">
-            {[
-              { label: "Total Registered Providers", count: 500, percent: "100%", color: "bg-blue-600" },
-              { label: "Filtered: Wrong Subservice", count: 120, percent: "24%", color: "bg-slate-400" },
-              { label: "Filtered: Area Paused / Out of Schedule", count: 80, percent: "16%", color: "bg-amber-500" },
-              { label: "Filtered: Daily Area Capacity Exceeded", count: 15, percent: "3%", color: "bg-purple-500" },
-              { label: "Filtered: Wallet / Subscription Low", count: 45, percent: "9%", color: "bg-rose-500" },
-              { label: "Filtered: Provider Busy / On Break", count: 85, percent: "17%", color: "bg-orange-500" },
-              { label: "Filtered: Live GPS Radius (>30km)", count: 35, percent: "7%", color: "bg-indigo-500" },
-              { label: "Final Eligible Candidates Pool", count: 120, percent: "24%", color: "bg-emerald-600" },
-            ].map((step, idx) => (
-              <div key={idx} className="space-y-1">
-                <div className="flex justify-between text-xs font-bold text-slate-700">
-                  <span>{step.label}</span>
-                  <span>{step.count} ({step.percent})</span>
-                </div>
-                <div className="w-full h-3 bg-slate-100 rounded-full overflow-hidden">
-                  <div className={`h-full ${step.color}`} style={{ width: step.percent }} />
-                </div>
-              </div>
-            ))}
-          </div>
+          {!providerTelemetry || providerTelemetry.total === 0 ? (
+            <p className="text-xs font-semibold text-slate-400">No live provider telemetry available yet.</p>
+          ) : (
+            <div className="space-y-3 max-w-2xl">
+              {([
+                { label: "Total Registered Providers", count: providerTelemetry.total, color: "bg-blue-600" },
+                { label: "Filtered: Provider Offline", count: providerTelemetry.offline, color: "bg-slate-400" },
+                { label: "Filtered: Provider Busy / On Job", count: providerTelemetry.busy, color: "bg-orange-500" },
+                { label: "Final Eligible Candidates Pool (Idle & Online)", count: providerTelemetry.eligible, color: "bg-emerald-600" },
+              ] as const).map((step, idx) => {
+                const pct = providerTelemetry.total > 0
+                  ? Math.round((step.count / providerTelemetry.total) * 100)
+                  : 0;
+                return (
+                  <div key={idx} className="space-y-1">
+                    <div className="flex justify-between text-xs font-bold text-slate-700">
+                      <span>{step.label}</span>
+                      <span>{step.count} ({pct}%)</span>
+                    </div>
+                    <div className="w-full h-3 bg-slate-100 rounded-full overflow-hidden">
+                      <div className={`h-full ${step.color}`} style={{ width: `${pct}%` }} />
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
       )}
 
@@ -337,7 +361,7 @@ export default function AdminServiceAreaManagement() {
           <div className="flex items-center justify-between gap-4">
             <div className="relative w-72">
               <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" size={16} />
-              <input
+              <input aria-label="Search correlation ID or action"
                 type="text"
                 placeholder="Search correlation ID or action..."
                 value={auditSearch}
@@ -434,14 +458,14 @@ export default function AdminServiceAreaManagement() {
 
                   {req.status === 'pending' && (
                     <div className="flex items-center gap-3 shrink-0">
-                      <button
+                      <button type="button"
                         disabled={reviewingId === req._id}
                         onClick={() => handleReviewRelocation(req._id, 'approved')}
                         className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs uppercase tracking-wider rounded-xl transition-all cursor-pointer shadow-sm disabled:opacity-50"
                       >
                         Approve Move
                       </button>
-                      <button
+                      <button type="button"
                         disabled={reviewingId === req._id}
                         onClick={() => handleReviewRelocation(req._id, 'rejected')}
                         className="px-4 py-2 bg-rose-100 hover:bg-rose-200 text-rose-700 font-extrabold text-xs uppercase tracking-wider rounded-xl transition-all cursor-pointer disabled:opacity-50"

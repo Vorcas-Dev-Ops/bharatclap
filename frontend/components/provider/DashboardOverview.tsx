@@ -20,6 +20,7 @@ import {
   CalendarX2
 } from "lucide-react";
 import { API_URL } from "@/config/api";
+import { authHeaders, hasStoredSession } from "@/utils/sessionToken";
 
 export default function DashboardOverview() {
   const [isAddModalOpen, setIsAddModalOpen] = React.useState(false);
@@ -39,10 +40,10 @@ export default function DashboardOverview() {
 
   const fetchRecentBookings = async () => {
     try {
-      const token = localStorage.getItem("token");
-      if (!token) return;
+
+      if (!hasStoredSession()) return;
       const res = await fetch(`${API_URL}/bookings/my?limit=5&sort=-createdAt`, {
-        headers: { Authorization: `Bearer ${token}` },
+        headers: { ...authHeaders() },
       });
       if (res.ok) {
         const data = await res.json();
@@ -56,12 +57,12 @@ export default function DashboardOverview() {
 
   const fetchProviderProfile = async () => {
     try {
-      const token = localStorage.getItem("token");
-      if (!token) return;
+
+      if (!hasStoredSession()) return;
 
       const response = await fetch(`${API_URL}/providers/me`, {
         headers: {
-          Authorization: `Bearer ${token}`,
+          ...authHeaders(),
         },
       });
       const data = await response.json();
@@ -80,12 +81,12 @@ export default function DashboardOverview() {
     
     const newStatus = providerData.availability_status === 'available' ? 'offline' : 'available';
     try {
-      const token = localStorage.getItem("token");
+
       const response = await fetch(`${API_URL}/providers/availability`, {
         method: 'PUT',
         headers: {
           'Content-Type': 'application/json',
-          'Authorization': `Bearer ${token}`,
+          ...authHeaders(),
         },
         body: JSON.stringify({ status: newStatus }),
       });
@@ -124,7 +125,7 @@ export default function DashboardOverview() {
           <div>
             <div className="flex items-center gap-4">
               <h1 className="text-2xl font-bold text-slate-900">Welcome back, {user?.name?.split(' ')[0] || "Provider"}!</h1>
-              <button 
+              <button type="button" 
                 onClick={() => window.dispatchEvent(new CustomEvent('openProviderProfile'))}
                 className="p-1.5 bg-blue-50 text-blue-600 rounded-lg hover:bg-blue-600 hover:text-white transition-all shadow-sm"
                 title="Edit Profile"

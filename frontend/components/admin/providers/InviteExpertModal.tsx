@@ -4,9 +4,10 @@ import React, { useState, useRef, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import { X, UserPlus, Mail, Phone, Briefcase, User as UserIcon, Save, ShieldCheck, ChevronDown, Plus, Minus, FileText, Loader2 } from 'lucide-react';
-import axios from 'axios';
-import { API_URL } from '@/config/api';
+
+import { API_URL, apiClient } from '@/config/api';
 import { authFetch } from '@/utils/authFetch';
+import { authHeaders } from "@/utils/sessionToken";
 
 interface InviteExpertModalProps {
    isOpen: boolean;
@@ -119,7 +120,7 @@ const InviteExpertModal: React.FC<InviteExpertModalProps> = ({ isOpen, onClose, 
       try {
          setIsLoading(true);
          setApiError(null);
-         const token = localStorage.getItem('token');
+
 
          const payload = {
             name: formData.name,
@@ -130,8 +131,8 @@ const InviteExpertModal: React.FC<InviteExpertModalProps> = ({ isOpen, onClose, 
             profile_image: formData.profile_image
          };
 
-         const response = await axios.post(`${API_URL}/providers`, payload, {
-            headers: { Authorization: `Bearer ${token}` }
+         const response = await apiClient.post(`${API_URL}/providers`, payload, {
+            headers: { ...authHeaders() }
          });
 
          onAdd(response.data);
@@ -170,7 +171,7 @@ const InviteExpertModal: React.FC<InviteExpertModalProps> = ({ isOpen, onClose, 
             >
                <div className="px-8 pt-6 pb-2 flex justify-between items-center">
                   <h2 className="text-xl font-black text-gray-900 tracking-tight uppercase tracking-[0.1em]">Invite Service Expert</h2>
-                  <button onClick={onClose} className="p-2 hover:bg-gray-100 rounded-full transition-colors">
+                  <button type="button" onClick={onClose} className="p-2 hover:bg-gray-100 rounded-full transition-colors">
                      <X size={20} className="text-gray-400" />
                   </button>
                </div>
@@ -220,7 +221,7 @@ const InviteExpertModal: React.FC<InviteExpertModalProps> = ({ isOpen, onClose, 
                            <label className="text-[10px] font-black text-gray-400 tracking-widest ml-1 flex items-center gap-2">
                               <UserIcon size={12} className="text-blue-500" /> Full Name
                            </label>
-                           <input
+                           <input aria-label="e.g. Rahul Sharma"
                               type="text"
                               placeholder="e.g. Rahul Sharma"
                               value={formData.name}
@@ -235,7 +236,7 @@ const InviteExpertModal: React.FC<InviteExpertModalProps> = ({ isOpen, onClose, 
                               <label className="text-[10px] font-black text-gray-400 tracking-widest ml-1 flex items-center gap-2">
                                  <Mail size={12} className="text-blue-500" /> Email Access
                               </label>
-                              <input
+                              <input aria-label="rahul@nexus.com"
                                  type="email"
                                  placeholder="rahul@nexus.com"
                                  value={formData.email}
@@ -248,7 +249,7 @@ const InviteExpertModal: React.FC<InviteExpertModalProps> = ({ isOpen, onClose, 
                               <label className="text-[10px] font-black text-gray-400 tracking-widest ml-1 flex items-center gap-2">
                                  <Phone size={12} className="text-blue-500" /> Contact Link
                               </label>
-                              <input
+                              <input aria-label="+919876543210"
                                  type="tel"
                                  placeholder="+919876543210"
                                  value={formData.phone}
@@ -265,7 +266,7 @@ const InviteExpertModal: React.FC<InviteExpertModalProps> = ({ isOpen, onClose, 
                                  <label className="text-[10px] font-black text-gray-400 tracking-widest ml-1 flex items-center gap-2">
                                     <ShieldCheck size={12} className="text-blue-500" /> Password
                                  </label>
-                                 <input
+                                 <input aria-label="••••••••"
                                     type="password"
                                     placeholder="••••••••"
                                     value={formData.password}

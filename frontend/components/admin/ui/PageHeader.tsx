@@ -49,7 +49,7 @@ export const PageHeader: React.FC<PageHeaderProps> = ({
               <span>{action.label}</span>
             </Link>
           ) : (
-            <button
+            <button type="button"
               onClick={action.onClick}
               className="inline-flex items-center gap-2 px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white font-semibold text-xs rounded-xl shadow-sm transition"
             >

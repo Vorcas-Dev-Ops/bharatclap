@@ -37,6 +37,7 @@ import {
 import { API_URL } from "@/config/api";
 import { lookupRazorpayIfsc } from "@/utils/razorpayIfsc";
 import CategoryIcon from "@/components/common/CategoryIcon";
+import { authHeaders, hasStoredSession } from "@/utils/sessionToken";
 
 interface Category {
   id?: string;
@@ -73,20 +74,9 @@ interface LocationItem {
   state?: string;
 }
 
-const DEFAULT_FALLBACK_LOCATIONS: LocationItem[] = [
-  { id: "blr-kor", name: "Koramangala", city: "Bengaluru", state: "Karnataka" },
-  { id: "blr-ind", name: "Indiranagar", city: "Bengaluru", state: "Karnataka" },
-  { id: "blr-hsr", name: "HSR Layout", city: "Bengaluru", state: "Karnataka" },
-  { id: "blr-wfd", name: "Whitefield", city: "Bengaluru", state: "Karnataka" },
-  { id: "blr-jyn", name: "Jayanagar", city: "Bengaluru", state: "Karnataka" },
-  { id: "blr-jpn", name: "JP Nagar", city: "Bengaluru", state: "Karnataka" },
-  { id: "blr-btm", name: "BTM Layout", city: "Bengaluru", state: "Karnataka" },
-  { id: "blr-ecity", name: "Electronic City", city: "Bengaluru", state: "Karnataka" },
-  { id: "blr-bell", name: "Bellandur", city: "Bengaluru", state: "Karnataka" },
-  { id: "blr-marath", name: "Marathahalli", city: "Bengaluru", state: "Karnataka" },
-  { id: "blr-hebbal", name: "Hebbal", city: "Bengaluru", state: "Karnataka" },
-  { id: "blr-mallesh", name: "Malleshwaram", city: "Bengaluru", state: "Karnataka" },
-];
+// Service areas are admin-configured catalog data (auth.locations). The
+// previous hardcoded Bengaluru fallback used slug ids ("blr-kor", ...) that
+// are not location ids, so onboarding could submit areas the server does not know.
 
 export default function ProviderOnboardingPage() {
   const router = useRouter();
@@ -98,7 +88,6 @@ export default function ProviderOnboardingPage() {
   const [loading, setLoading] = useState<boolean>(true);
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [error, setError] = useState<string>("");
-  const [token, setToken] = useState<string>("");
 
   // Catalog & Location data
   const [categories, setCategories] = useState<Category[]>([]);
@@ -166,14 +155,12 @@ export default function ProviderOnboardingPage() {
   // Initial Load: Auth, Provider Profile, Catalog, Locations
   useEffect(() => {
     const init = async () => {
-      const storedToken = localStorage.getItem("token");
       const storedUser = localStorage.getItem("user");
 
-      if (!storedToken) {
+      if (!hasStoredSession()) {
         router.push("/provider/register");
         return;
       }
-      setToken(storedToken);
 
       try {
         const u = storedUser ? JSON.parse(storedUser) : null;
@@ -186,7 +173,7 @@ export default function ProviderOnboardingPage() {
 
         // Fetch Provider Me profile
         const pRes = await fetch(`${API_URL}/providers/me`, {
-          headers: { Authorization: `Bearer ${storedToken}` },
+          headers: { ...authHeaders() },
         });
 
         if (pRes.ok) {
@@ -260,9 +247,7 @@ export default function ProviderOnboardingPage() {
           const locData = await locRes.json();
           const rawLocs = Array.isArray(locData) ? locData : locData.data || [];
           const blrLocs = rawLocs.filter((l: any) => /^(bengaluru|bangalore)$/i.test(l.city || ""));
-          setAvailableLocations(blrLocs.length > 0 ? blrLocs : DEFAULT_FALLBACK_LOCATIONS);
-        } else {
-          setAvailableLocations(DEFAULT_FALLBACK_LOCATIONS);
+          setAvailableLocations(blrLocs);
         }
       } catch (err: any) {
         console.error("Initialization error:", err);
@@ -333,7 +318,7 @@ export default function ProviderOnboardingPage() {
 
   // Save progress draft helper
   const saveDraft = async (override?: any) => {
-    if (!token) return;
+    if (!hasStoredSession()) return;
     try {
       const draftPayload = {
         full_name: fullName,
@@ -366,7 +351,7 @@ export default function ProviderOnboardingPage() {
         method: "PUT",
         headers: {
           "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
+          ...authHeaders(),
         },
         body: JSON.stringify({
           onboarding_step: currentStep,
@@ -459,7 +444,7 @@ export default function ProviderOnboardingPage() {
     try {
       // 1. Get current provider ID
       const pRes = await fetch(`${API_URL}/providers/me`, {
-        headers: { Authorization: `Bearer ${token}` },
+        headers: { ...authHeaders() },
       });
       const pData = await pRes.json();
       if (!pRes.ok) throw new Error(pData.message || "Failed to find provider profile.");
@@ -470,7 +455,7 @@ export default function ProviderOnboardingPage() {
         method: "PUT",
         headers: {
           "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
+          ...authHeaders(),
         },
         body: JSON.stringify({
           aadhar_id: aadhaarNumber.replace(/\s/g, "") || undefined,
@@ -528,7 +513,7 @@ export default function ProviderOnboardingPage() {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
-            Authorization: `Bearer ${token}`,
+            ...authHeaders(),
           },
           body: JSON.stringify({
             provider_id: providerId,
@@ -547,7 +532,7 @@ export default function ProviderOnboardingPage() {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
+          ...authHeaders(),
         },
       });
 
@@ -719,7 +704,7 @@ export default function ProviderOnboardingPage() {
                   <label className="block text-xs font-bold text-slate-700 mb-1">
                     Full Name <span className="text-red-500">*</span>
                   </label>
-                  <input
+                  <input aria-label="e.g. Rajesh Sharma"
                     type="text"
                     required
                     placeholder="e.g. Rajesh Sharma"
@@ -733,7 +718,7 @@ export default function ProviderOnboardingPage() {
                   <label className="block text-xs font-bold text-slate-700 mb-1">
                     Business / Professional Name
                   </label>
-                  <input
+                  <input aria-label="e.g. Sharma Electricals (or Self-employed)"
                     type="text"
                     placeholder="e.g. Sharma Electricals (or Self-employed)"
                     value={businessName}
@@ -758,7 +743,7 @@ export default function ProviderOnboardingPage() {
                   <label className="block text-xs font-bold text-slate-700 mb-1">
                     Email Address
                   </label>
-                  <input
+                  <input aria-label="rajesh@example.com"
                     type="email"
                     placeholder="rajesh@example.com"
                     value={emailAddress}
@@ -955,6 +940,11 @@ export default function ProviderOnboardingPage() {
                 </p>
 
                 <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 max-h-60 overflow-y-auto p-1.5 border border-slate-200/80 rounded-2xl bg-slate-50/50">
+                  {availableLocations.length === 0 && (
+                    <p className="col-span-full text-[11px] text-slate-400 italic px-1">
+                      No service areas are available yet — they are added by the BharatClap admin under Locations.
+                    </p>
+                  )}
                   {availableLocations.map((loc) => {
                     const lId = loc._id || loc.id || "";
                     const isSelected = selectedLocationIds.includes(lId);
@@ -1035,7 +1025,7 @@ export default function ProviderOnboardingPage() {
                   </label>
                   <div className="relative">
                     <Briefcase size={16} className="absolute left-3.5 top-3.5 text-slate-400" />
-                    <input
+                    <input aria-label="e.g. 5"
                       type="number"
                       min={0}
                       max={50}
@@ -1086,7 +1076,7 @@ export default function ProviderOnboardingPage() {
                   </label>
                   <div className="relative">
                     <Clock size={16} className="absolute left-3.5 top-3.5 text-slate-400" />
-                    <input
+                    <input aria-label="09:00 AM"
                       type="text"
                       placeholder="09:00 AM"
                       value={workingHoursStart}
@@ -1103,7 +1093,7 @@ export default function ProviderOnboardingPage() {
                   </label>
                   <div className="relative">
                     <Clock size={16} className="absolute left-3.5 top-3.5 text-slate-400" />
-                    <input
+                    <input aria-label="08:00 PM"
                       type="text"
                       placeholder="08:00 PM"
                       value={workingHoursEnd}
@@ -1219,7 +1209,7 @@ export default function ProviderOnboardingPage() {
                     <label className="block text-xs font-bold text-slate-700 mb-1">
                       Aadhaar Number (12 Digits) <span className="text-red-500">*</span>
                     </label>
-                    <input
+                    <input aria-label="1234 5678 9012"
                       type="text"
                       maxLength={14}
                       placeholder="1234 5678 9012"
@@ -1233,7 +1223,7 @@ export default function ProviderOnboardingPage() {
                     <label className="block text-xs font-bold text-slate-700 mb-1">
                       PAN Number (10 Characters)
                     </label>
-                    <input
+                    <input aria-label="ABCDE1234F"
                       type="text"
                       maxLength={10}
                       placeholder="ABCDE1234F"
@@ -1308,7 +1298,7 @@ export default function ProviderOnboardingPage() {
                     <label className="block text-xs font-bold text-slate-700 mb-1">
                       Account Holder Name <span className="text-red-500">*</span>
                     </label>
-                    <input
+                    <input aria-label="As per bank passbook"
                       type="text"
                       required
                       placeholder="As per bank passbook"
@@ -1322,7 +1312,7 @@ export default function ProviderOnboardingPage() {
                     <label className="block text-xs font-bold text-slate-700 mb-1">
                       Bank Account Number <span className="text-red-500">*</span>
                     </label>
-                    <input
+                    <input aria-label="Account Number"
                       type="text"
                       required
                       placeholder="Account Number"
@@ -1336,7 +1326,7 @@ export default function ProviderOnboardingPage() {
                     <label className="block text-xs font-bold text-slate-700 mb-1">
                       IFSC Code <span className="text-red-500">*</span>
                     </label>
-                    <input
+                    <input aria-label="e.g. HDFC0001234"
                       type="text"
                       maxLength={11}
                       required
@@ -1357,7 +1347,7 @@ export default function ProviderOnboardingPage() {
                     <label className="block text-xs font-bold text-slate-700 mb-1">
                       UPI ID (Optional)
                     </label>
-                    <input
+                    <input aria-label="e.g. 9876543210@upi"
                       type="text"
                       placeholder="e.g. 9876543210@upi"
                       value={upiId}

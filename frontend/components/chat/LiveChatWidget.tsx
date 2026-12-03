@@ -47,6 +47,8 @@ export default function LiveChatWidget({ embedded = false, defaultRole }: LiveCh
     setIsWidgetOpen,
     widgetRole,
     setWidgetRole,
+    threadsError,
+    fetchThreads,
   } = useChat();
 
   const [inputMessage, setInputMessage] = useState('');
@@ -63,7 +65,57 @@ export default function LiveChatWidget({ embedded = false, defaultRole }: LiveCh
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [activeThread?.messages, activeThread?.isTypingProvider]);
 
-  if (!activeThread) return null;
+  if (!activeThread) {
+    // No conversation to open. If the fetch itself failed (service down /
+    // network), still show the launcher with a sanitized message + retry
+    // instead of vanishing silently; a genuinely empty inbox stays hidden.
+    if (!threadsError) return null;
+    return (
+      <>
+        {!isWidgetOpen && (
+          <motion.button
+            initial={{ scale: 0.8, opacity: 0 }}
+            animate={{ scale: 1, opacity: 1 }}
+            onClick={() => setIsWidgetOpen(true)}
+            className="fixed bottom-6 right-6 z-50 bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-500 hover:to-purple-500 text-white p-4 rounded-full shadow-2xl border border-indigo-400/40 flex items-center gap-2.5 transition transform hover:scale-105"
+          >
+            <MessageSquare className="w-6 h-6" />
+            <span className="text-xs font-bold pr-1 hidden sm:inline">Live Chat & Support</span>
+            <span className="w-2.5 h-2.5 rounded-full bg-amber-400 animate-ping" />
+          </motion.button>
+        )}
+        <AnimatePresence>
+          {isWidgetOpen && (
+            <motion.div
+              initial={{ opacity: 0, y: 30, scale: 0.95 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 30, scale: 0.95 }}
+              className="fixed bottom-6 right-6 z-50 w-full max-w-sm sm:max-w-md h-[320px]"
+            >
+              <div className="flex flex-col h-full bg-slate-900 text-white rounded-2xl shadow-2xl overflow-hidden border border-slate-800">
+                <div className="p-4 bg-slate-950 border-b border-slate-800 flex items-center justify-between">
+                  <span className="text-sm font-bold">Live Chat & Support</span>
+                  <button type="button" onClick={() => setIsWidgetOpen(false)} className="text-slate-400 hover:text-white">
+                    <X className="w-5 h-5" />
+                  </button>
+                </div>
+                <div className="flex-1 flex flex-col items-center justify-center gap-3 p-6 text-center">
+                  <AlertTriangle className="w-9 h-9 text-amber-400" />
+                  <p className="text-sm text-slate-300 max-w-xs">{threadsError}</p>
+                  <button type="button"
+                    onClick={() => fetchThreads()}
+                    className="mt-1 px-4 py-2 bg-indigo-600 hover:bg-indigo-500 rounded-lg text-xs font-bold flex items-center gap-1.5"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" /> Try again
+                  </button>
+                </div>
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </>
+    );
+  }
 
   const handleSend = () => {
     if (!inputMessage.trim() && !selectedMedia) return;
@@ -115,7 +167,7 @@ export default function LiveChatWidget({ embedded = false, defaultRole }: LiveCh
     if (currentRole === 'provider') {
       return [
         'I am on my way to your location.',
-        'Please share the 4-digit start OTP.',
+        'Please share the 6-digit start OTP.',
         'I have reached outside your gate.',
         'Service is completed. Thank you!',
       ];
@@ -223,7 +275,7 @@ export default function LiveChatWidget({ embedded = false, defaultRole }: LiveCh
 
         <div className="flex items-center gap-2">
           {/* Admin Intervention Mode Toggle */}
-          <button
+          <button type="button"
             onClick={() => setIsAdminMode(!isAdminMode)}
             className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition flex items-center gap-1 ${
               isAdminMode
@@ -237,7 +289,7 @@ export default function LiveChatWidget({ embedded = false, defaultRole }: LiveCh
           </button>
 
           {!embedded && (
-            <button
+            <button type="button"
               onClick={() => setIsWidgetOpen(false)}
               className="p-1.5 text-slate-400 hover:text-white hover:bg-slate-800 rounded-lg transition"
             >
@@ -259,19 +311,19 @@ export default function LiveChatWidget({ embedded = false, defaultRole }: LiveCh
         </div>
 
         <div className="flex items-center gap-1">
-          <button
+          <button type="button"
             onClick={() => setWidgetRole('customer')}
             className={`px-2 py-0.5 rounded text-[10px] ${currentRole === 'customer' ? 'bg-indigo-600 text-white' : 'hover:bg-slate-800'}`}
           >
             Customer
           </button>
-          <button
+          <button type="button"
             onClick={() => setWidgetRole('provider')}
             className={`px-2 py-0.5 rounded text-[10px] ${currentRole === 'provider' ? 'bg-emerald-600 text-white' : 'hover:bg-slate-800'}`}
           >
             Provider
           </button>
-          <button
+          <button type="button"
             onClick={() => setWidgetRole('admin')}
             className={`px-2 py-0.5 rounded text-[10px] ${currentRole === 'admin' ? 'bg-purple-600 text-white' : 'hover:bg-slate-800'}`}
           >
@@ -372,7 +424,7 @@ export default function LiveChatWidget({ embedded = false, defaultRole }: LiveCh
 
                     {msg.media.type === 'voice' && (
                       <div className="p-2.5 bg-slate-950/80 rounded-xl border border-slate-700 flex items-center gap-3">
-                        <button
+                        <button type="button"
                           onClick={() => setIsPlayingVoice(!isPlayingVoice)}
                           className="p-2 bg-indigo-600 rounded-full text-white hover:bg-indigo-500 transition"
                         >
@@ -415,7 +467,7 @@ export default function LiveChatWidget({ embedded = false, defaultRole }: LiveCh
                 ) : msg.status === 'failed' ? (
                   <span className="text-rose-400 font-bold flex items-center gap-1">
                     <AlertCircle className="w-3 h-3" /> Failed
-                    <button onClick={() => retryMessage(activeThread.id, msg.id)} className="underline text-indigo-300 ml-1">
+                    <button type="button" onClick={() => retryMessage(activeThread.id, msg.id)} className="underline text-indigo-300 ml-1">
                       Retry
                     </button>
                   </span>
@@ -448,7 +500,7 @@ export default function LiveChatWidget({ embedded = false, defaultRole }: LiveCh
             <Paperclip className="w-3.5 h-3.5 text-indigo-400" />
             <span>Attached: <strong>{selectedMedia.type.toUpperCase()}</strong> ({selectedMedia.name || 'GPS Location'})</span>
           </div>
-          <button onClick={() => setSelectedMedia(undefined)} className="text-slate-400 hover:text-white">
+          <button type="button" onClick={() => setSelectedMedia(undefined)} className="text-slate-400 hover:text-white">
             <X className="w-3.5 h-3.5" />
           </button>
         </div>
@@ -458,7 +510,7 @@ export default function LiveChatWidget({ embedded = false, defaultRole }: LiveCh
       <div className="px-3 py-2 bg-slate-950/80 border-t border-slate-800/80 flex items-center gap-1.5 overflow-x-auto scrollbar-none">
         <Sparkles className="w-3.5 h-3.5 text-amber-400 shrink-0" />
         {getCannedReplies().map((reply, i) => (
-          <button
+          <button type="button"
             key={i}
             onClick={() => sendQuickReply(reply)}
             className="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-slate-300 text-[11px] rounded-lg border border-slate-700 whitespace-nowrap transition"
@@ -470,7 +522,7 @@ export default function LiveChatWidget({ embedded = false, defaultRole }: LiveCh
 
       {/* Input Bar & Media Picker Drawer */}
       <div className="p-3 bg-slate-950 border-t border-slate-800 flex items-center gap-2 relative">
-        <button
+        <button type="button"
           onClick={() => setMediaPickerOpen(!mediaPickerOpen)}
           className="p-2 text-slate-400 hover:text-white hover:bg-slate-800 rounded-xl transition"
           title="Attach Media, Voice, Location, or Photos"
@@ -481,22 +533,22 @@ export default function LiveChatWidget({ embedded = false, defaultRole }: LiveCh
         {/* Media Picker Popup Menu */}
         {mediaPickerOpen && (
           <div className="absolute bottom-14 left-3 bg-slate-900 border border-slate-700 rounded-xl shadow-2xl p-2 z-50 flex flex-col gap-1 w-48 text-xs text-slate-200">
-            <button onClick={() => attachMedia('image')} className="flex items-center gap-2 p-2 hover:bg-slate-800 rounded-lg text-left">
+            <button type="button" onClick={() => attachMedia('image')} className="flex items-center gap-2 p-2 hover:bg-slate-800 rounded-lg text-left">
               <ImageIcon className="w-4 h-4 text-emerald-400" /> Send Image
             </button>
-            <button onClick={() => attachMedia('pdf')} className="flex items-center gap-2 p-2 hover:bg-slate-800 rounded-lg text-left">
+            <button type="button" onClick={() => attachMedia('pdf')} className="flex items-center gap-2 p-2 hover:bg-slate-800 rounded-lg text-left">
               <FileText className="w-4 h-4 text-rose-400" /> Send PDF Invoice
             </button>
-            <button onClick={() => attachMedia('voice')} className="flex items-center gap-2 p-2 hover:bg-slate-800 rounded-lg text-left">
+            <button type="button" onClick={() => attachMedia('voice')} className="flex items-center gap-2 p-2 hover:bg-slate-800 rounded-lg text-left">
               <Mic className="w-4 h-4 text-amber-400" /> Voice Note (14s)
             </button>
-            <button onClick={() => attachMedia('location')} className="flex items-center gap-2 p-2 hover:bg-slate-800 rounded-lg text-left">
+            <button type="button" onClick={() => attachMedia('location')} className="flex items-center gap-2 p-2 hover:bg-slate-800 rounded-lg text-left">
               <MapPin className="w-4 h-4 text-indigo-400" /> Share Live Location
             </button>
-            <button onClick={() => attachMedia('booking_photo')} className="flex items-center gap-2 p-2 hover:bg-slate-800 rounded-lg text-left">
+            <button type="button" onClick={() => attachMedia('booking_photo')} className="flex items-center gap-2 p-2 hover:bg-slate-800 rounded-lg text-left">
               <Camera className="w-4 h-4 text-cyan-400" /> Before Service Photo
             </button>
-            <button onClick={() => attachMedia('completion_photo')} className="flex items-center gap-2 p-2 hover:bg-slate-800 rounded-lg text-left">
+            <button type="button" onClick={() => attachMedia('completion_photo')} className="flex items-center gap-2 p-2 hover:bg-slate-800 rounded-lg text-left">
               <CheckCircle className="w-4 h-4 text-emerald-400" /> Completion Photo
             </button>
           </div>
@@ -511,7 +563,7 @@ export default function LiveChatWidget({ embedded = false, defaultRole }: LiveCh
           className="flex-1 bg-slate-900 border border-slate-700/80 rounded-xl px-3.5 py-2 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500 transition"
         />
 
-        <button
+        <button type="button"
           onClick={handleSend}
           className={`p-2.5 rounded-xl text-white font-semibold transition flex items-center justify-center shadow-lg ${
             isAdminMode

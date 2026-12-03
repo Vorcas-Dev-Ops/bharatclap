@@ -8,10 +8,11 @@ import {
 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import CelebrationModal from "@/components/common/CelebrationModal";
-import axios from "axios";
-import { API_URL } from "@/config/api";
+
+import { API_URL, apiClient } from "@/config/api";
 import { Skeleton } from "antd";
 import MembershipPaymentModal from "@/components/user/membership/MembershipPaymentModal";
+import { authHeaders, hasStoredSession } from "@/utils/sessionToken";
 
 const benefits = [
     { icon: Wallet, label: "Zero Commission", desc: "Keep 100% of your earnings from bookings." },
@@ -51,9 +52,9 @@ const ProviderMembershipPage = () => {
 
     const fetchMemberships = async () => {
         try {
-            const token = typeof window !== 'undefined' ? localStorage.getItem('token') : null;
-            const res = await axios.get(`${API_URL}/memberships`, {
-                headers: token ? { Authorization: `Bearer ${token}` } : {}
+
+            const res = await apiClient.get(`${API_URL}/memberships`, {
+                headers: hasStoredSession() ? { ...authHeaders() } : {}
             });
             // Filter only active provider memberships
             const activePlans = res.data.filter((p: any) => p.status === 'active' && p.role === 'provider');
@@ -204,7 +205,7 @@ const ProviderMembershipPage = () => {
                                     </div>
 
                                     {/* Action Button */}
-                                    <button
+                                    <button type="button"
                                         onClick={() => {
                                             setTargetPlan(plan);
                                             setIsPaymentOpen(true);
@@ -332,7 +333,7 @@ const ProviderMembershipPage = () => {
                 <div className="space-y-4">
                     {faqs.map((faq, i) => (
                         <div key={i} className="rounded-2xl border border-slate-100 bg-white overflow-hidden shadow-sm hover:shadow-md transition-shadow">
-                            <button
+                            <button type="button"
                                 onClick={() => setExpandedFaq(expandedFaq === i ? null : i)}
                                 className="w-full p-5 text-left flex items-center justify-between group"
                             >

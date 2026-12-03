@@ -36,7 +36,7 @@ export const EmptyState: React.FC<EmptyStateProps> = ({
         </Link>
       )}
       {actionText && !actionHref && onAction && (
-        <button
+        <button type="button"
           onClick={onAction}
           className="px-6 py-2.5 bg-indigo-600 hover:bg-indigo-700 active:bg-indigo-800 text-white text-sm font-semibold rounded-xl transition shadow-sm hover:shadow"
         >

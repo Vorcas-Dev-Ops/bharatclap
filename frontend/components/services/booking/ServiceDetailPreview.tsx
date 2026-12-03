@@ -176,7 +176,7 @@ export const ServiceDetailPreview: React.FC<ServiceDetailPreviewProps> = ({
                     ADDED TO BOOKINGS
                   </button>
                 ) : (
-                  <button
+                  <button type="button"
                     onClick={() => onUpdateQuantity(selectedSubService.id, 1)}
                     className="w-full h-14 bg-indigo-600 text-white font-bold rounded-2xl hover:bg-indigo-700 transition-all active:scale-[0.98] shadow-md shadow-indigo-600/10 flex items-center justify-center gap-2"
                   >

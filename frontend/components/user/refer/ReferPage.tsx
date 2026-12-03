@@ -70,7 +70,7 @@ const ReferPage = () => {
           <h2 className="text-base font-black text-slate-900">Your Referral Code</h2>
           <div className="flex items-center gap-3">
             <div className="flex-1 bg-slate-100 rounded-2xl px-4 py-3.5 font-black text-sm text-slate-700 tracking-[0.15em] border-2 border-dashed border-slate-300">{referralCode}</div>
-            <button onClick={handleCopy}
+            <button type="button" onClick={handleCopy}
               className={`flex items-center gap-2 px-5 py-3.5 rounded-2xl text-sm font-black transition-all ${codeCopied ? "bg-emerald-500 text-white" : "bg-[#1D2B83] text-white hover:opacity-90"}`}>
               {codeCopied ? <CheckCheck className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
               {codeCopied ? "Copied!" : "Copy"}

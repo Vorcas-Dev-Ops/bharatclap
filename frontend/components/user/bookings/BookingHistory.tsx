@@ -21,10 +21,14 @@ import {
   X
 } from "lucide-react";
 import { message, Modal, Tabs, Button, Tag, Rate } from "antd";
-import { API_URL, BACKEND_URL, apiClient } from "@/config/api";
+import { API_URL, apiClient } from "@/config/api";
+import { catalogImageUrl } from "@/utils/catalogImage";
 import Navbar from "@/components/common/Navbar";
 import { connectSocket } from "@/services/socket";
+import { hasStoredSession } from "@/utils/sessionToken";
 import LiveChatWidget from "@/components/chat/LiveChatWidget";
+import BookingCustomerAmendments from "./BookingCustomerAmendments";
+import UserRecurringPlans from "./UserRecurringPlans";
 
 interface Booking {
   _id: string;
@@ -60,6 +64,7 @@ const BookingHistory = () => {
   const [providerModal, setProviderModal] = useState<{ open: boolean; provider: any | null; booking?: any }>({
     open: false, provider: null,
   });
+  const [maskedCallBusy, setMaskedCallBusy] = useState(false);
 
   // Live Tracking Modal State
   const [trackingModal, setTrackingModal] = useState<{ open: boolean; booking: any | null }>({
@@ -124,8 +129,8 @@ const BookingHistory = () => {
   }, []);
 
   const fetchBookings = async (isBackground = false) => {
-    const token = localStorage.getItem("token");
-    if (!token) return;
+
+    if (!hasStoredSession()) return;
 
     try {
       if (!isBackground) setLoading(true);
@@ -202,7 +207,7 @@ const BookingHistory = () => {
 
     try {
       setIsCancelling(true);
-      const token = localStorage.getItem("token");
+
       const res = await apiClient.put(`/bookings/${cancellingBookingId}/cancel`, {
         reason: cancelReason,
         cancelled_by: 'customer' // Explicitly set for backend clarity
@@ -223,10 +228,33 @@ const BookingHistory = () => {
     }
   };
 
+  // Number masking: the customer never receives the provider's real number (the
+  // booking API already redacts it). Calls go through the company-bridged
+  // click-to-call, exactly like the customer app: the vendor dials both parties
+  // and each side sees the virtual number.
+  const startMaskedCall = async (booking: any) => {
+    const bid = booking?.id || booking?._id || booking?.booking_id;
+    if (!bid) {
+      messageApi.error("Booking is not ready for a call yet.");
+      return;
+    }
+    try {
+      setMaskedCallBusy(true);
+      const res = await apiClient.post(`/masking/bookings/${bid}/call`);
+      messageApi.success(
+        res.data?.message || "Connecting your call — you and the provider will each receive a call from our number."
+      );
+    } catch (err: any) {
+      messageApi.error(err?.response?.data?.message || "Could not start the call. Please try again.");
+    } finally {
+      setMaskedCallBusy(false);
+    }
+  };
+
   const filterBookings = () => {
     switch (activeTab) {
       case "upcoming":
-        return bookings.filter(b => ["pending", "provider_searching", "unassigned_timeout", "HIGH_DEMAND_TIMEOUT", "confirmed", "accepted", "ready_confirmed"].includes(b.status));
+        return bookings.filter(b => ["pending", "provider_searching", "unassigned_timeout", "no_availability", "HIGH_DEMAND_TIMEOUT", "confirmed", "accepted", "ready_confirmed"].includes(b.status));
       case "ongoing":
         return bookings.filter(b => ["on_the_way", "reached", "arrived", "waiting_start_otp", "in_progress", "waiting_end_otp", "service_completed"].includes(b.status));
       case "completed":
@@ -237,7 +265,7 @@ const BookingHistory = () => {
   };
 
   const isHighDemandTimeout = (booking: any) => {
-    if (booking.isHighDemandTimeout || booking.status === 'unassigned_timeout' || booking.status === 'HIGH_DEMAND_TIMEOUT') {
+    if (booking.isHighDemandTimeout || booking.status === 'unassigned_timeout' || booking.status === 'no_availability' || booking.status === 'HIGH_DEMAND_TIMEOUT') {
       return true;
     }
     const isUnaccepted = ['pending', 'provider_searching'].includes(booking.status) && !booking.provider_id?.user_id?.name;
@@ -255,7 +283,11 @@ const BookingHistory = () => {
       case 'pending':
       case 'provider_searching': return { color: 'orange', icon: <Clock size={14} />, label: 'Provider Searching' };
       case 'unassigned_timeout':
+      case 'no_availability':
       case 'HIGH_DEMAND_TIMEOUT': return { color: 'amber', icon: <AlertCircle size={14} />, label: 'Unable to Find Provider' };
+      case 'payment_pending': return { color: 'orange', icon: <Clock size={14} />, label: 'Payment In Progress' };
+      case 'payment_failed': return { color: 'red', icon: <AlertCircle size={14} />, label: 'Payment Failed' };
+      case 'expired': return { color: 'default', icon: <XCircle size={14} />, label: 'Expired' };
       case 'confirmed':
       case 'accepted':
       case 'ready_confirmed': return { color: 'blue', icon: <CheckCircle2 size={14} />, label: 'Provider Assigned' };
@@ -275,10 +307,17 @@ const BookingHistory = () => {
 
   const getTimelineSteps = (booking: any) => {
     const raw = booking.status;
-    if (raw === 'unassigned_timeout' || raw === 'HIGH_DEMAND_TIMEOUT') {
+    if (raw === 'unassigned_timeout' || raw === 'no_availability' || raw === 'HIGH_DEMAND_TIMEOUT') {
       return (
         <div className="flex items-center gap-2 text-amber-700 font-bold text-xs bg-amber-50 border border-amber-200 px-4 py-2 rounded-full">
           <AlertCircle size={16} /> 😔 Sorry! We couldn't find a provider. Please try another time. 💙
+        </div>
+      );
+    }
+    if (raw === 'expired' || raw === 'payment_failed') {
+      return (
+        <div className="flex items-center gap-2 text-amber-700 font-bold text-xs bg-amber-50 border border-amber-200 px-4 py-2 rounded-full">
+          <AlertCircle size={16} /> This booking expired before it was confirmed. Please book again.
         </div>
       );
     }
@@ -342,7 +381,7 @@ const BookingHistory = () => {
             <Clock size={12} className="text-[#1D2B83]" />
             Status: <strong className="text-[#1D2B83] font-black">{currentStepLabel}</strong>
           </span>
-          <button
+          <button type="button"
             onClick={() => setTrackingModal({ open: true, booking })}
             className="text-[10px] font-black text-[#1D2B83] hover:text-blue-700 bg-white hover:bg-blue-50 px-2.5 py-1 rounded-lg border border-blue-100 shadow-2xs transition-all flex items-center gap-1 cursor-pointer"
           >
@@ -372,7 +411,7 @@ const BookingHistory = () => {
         </div>
 
         {(() => {
-          const upcomingCount = bookings.filter(b => ["pending", "provider_searching", "unassigned_timeout", "HIGH_DEMAND_TIMEOUT", "confirmed", "accepted", "ready_confirmed"].includes(b.status)).length;
+          const upcomingCount = bookings.filter(b => ["pending", "provider_searching", "unassigned_timeout", "no_availability", "HIGH_DEMAND_TIMEOUT", "confirmed", "accepted", "ready_confirmed"].includes(b.status)).length;
           const ongoingCount  = bookings.filter(b => ["on_the_way", "reached", "arrived", "waiting_start_otp", "in_progress", "waiting_end_otp", "service_completed"].includes(b.status)).length;
           const completedCount = bookings.filter(b => ["completed"].includes(b.status)).length;
 
@@ -391,6 +430,9 @@ const BookingHistory = () => {
             </div>
           );
         })()}
+
+        {/* Recurring plan management — view / pause / resume / cancel / price approval */}
+        <UserRecurringPlans />
 
         {loading ? (
           <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-6">
@@ -425,7 +467,7 @@ const BookingHistory = () => {
           <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-6">
             {filterBookings().map((booking) => {
               const subservice = booking.subservice_id || booking.service_id;
-              const imageUrl = subservice?.image ? (subservice.image.startsWith('http') ? subservice.image : `${BACKEND_URL}${subservice.image}`) : null;
+              const imageUrl = catalogImageUrl(subservice?.image) || null;
               const statusCfg = getStatusConfig(booking.status);
 
               return (
@@ -485,7 +527,7 @@ const BookingHistory = () => {
                     {getTimelineSteps(booking)}
 
                     {/* Provider Info — clickable */}
-                    <button
+                    <button type="button"
                       onClick={() => {
                         const isProviderConfirmed = !['pending', 'provider_searching'].includes(booking.status);
                         const p = booking.provider_id;
@@ -623,7 +665,7 @@ const BookingHistory = () => {
                           No service person accepted your booking yet due to high demand in your area. Please try again or re-book.
                         </p>
                         <div className="flex items-center gap-2 pt-1">
-                          <button
+                          <button type="button"
                             onClick={() => {
                               const subservice = booking.subservice_id || booking.service_id;
                               const subName = typeof subservice === 'object' ? (subservice?.subservice_name || subservice?.service_name) : null;
@@ -690,6 +732,10 @@ const BookingHistory = () => {
                     >
                       Details
                     </Button>
+                  </div>
+                  {/* Amendment / recurring actions — only renders when at least one applies. */}
+                  <div className="px-4 pb-4 bg-slate-50/30">
+                    <BookingCustomerAmendments booking={booking as any} onChanged={() => fetchBookings(true)} />
                   </div>
                 </div>
               );
@@ -791,7 +837,7 @@ const BookingHistory = () => {
                       "Provider delay",
                       "Other"
                     ].map((reason) => (
-                      <button
+                      <button type="button"
                         key={reason}
                         onClick={() => setCancelReason(reason)}
                         className={`text-left px-4 py-2.5 rounded-xl border-2 transition-all text-xs font-bold ${cancelReason === reason
@@ -828,7 +874,6 @@ const BookingHistory = () => {
       {providerModal.open && providerModal.provider && (() => {
         const p = providerModal.provider;
         const name = p?.user_id?.name ?? "Provider";
-        const phone = p?.user_id?.phone ?? null;
         const lat = p?.live_location?.coordinates?.[1];
         const lng = p?.live_location?.coordinates?.[0];
         const mapsUrl = (lat !== undefined && lng !== undefined)
@@ -853,7 +898,7 @@ const BookingHistory = () => {
               {/* Header */}
               <div className="flex items-center justify-between px-6 py-4 border-b border-slate-100">
                 <p className="text-xs font-black text-slate-400 uppercase tracking-widest">Service Provider</p>
-                <button
+                <button type="button"
                   onClick={() => setProviderModal({ open: false, provider: null })}
                   className="w-7 h-7 rounded-xl bg-slate-100 hover:bg-slate-200 flex items-center justify-center transition-all"
                 >
@@ -875,23 +920,25 @@ const BookingHistory = () => {
                   </div>
                 </div>
 
-                {/* Phone */}
-                {phone ? (
-                  <a href={`tel:${phone}`}
-                    className="flex items-center gap-3 px-4 py-3 bg-emerald-50 border border-emerald-100 rounded-2xl hover:bg-emerald-100 transition-all group"
+                {/* Masked call — no raw number is ever shown or dialed */}
+                {providerModal.booking ? (
+                  <button type="button"
+                    onClick={() => startMaskedCall(providerModal.booking)}
+                    disabled={maskedCallBusy}
+                    className="w-full flex items-center gap-3 px-4 py-3 bg-emerald-50 border border-emerald-100 rounded-2xl hover:bg-emerald-100 transition-all group disabled:opacity-60 text-left"
                   >
                     <div className="w-9 h-9 rounded-xl bg-emerald-100 group-hover:bg-emerald-200 flex items-center justify-center flex-shrink-0 transition-all">
                       <Phone size={16} className="text-emerald-600" />
                     </div>
                     <div>
-                      <p className="text-[10px] font-black text-emerald-500 uppercase tracking-wider">Tap to Call</p>
-                      <p className="text-sm font-black text-emerald-800">{phone}</p>
+                      <p className="text-[10px] font-black text-emerald-500 uppercase tracking-wider">{maskedCallBusy ? "Connecting…" : "Call Provider"}</p>
+                      <p className="text-sm font-black text-emerald-800">Private bridge call · numbers stay masked</p>
                     </div>
-                  </a>
+                  </button>
                 ) : (
                   <div className="flex items-center gap-3 px-4 py-3 bg-slate-50 border border-slate-100 rounded-2xl">
                     <Phone size={16} className="text-slate-300" />
-                    <p className="text-sm font-bold text-slate-400">Phone not available yet</p>
+                    <p className="text-sm font-bold text-slate-400">Call available once a provider is assigned</p>
                   </div>
                 )}
 
@@ -1071,17 +1118,28 @@ const BookingHistory = () => {
         const status = b.status;
         const p = b.provider_id;
         const pName = p?.user_id?.name || "Service Provider";
-        const pPhone = p?.user_id?.phone;
-        const rating = p?.rating || 4.9;
+        const rating = p?.rating;
+
+        // Stage times come from real booking timestamps only — no invented clocks.
+        const stageTime = (keys: string[]) => {
+          for (const k of keys) {
+            const v = (b as any)[k];
+            if (v) {
+              const d = new Date(v);
+              if (!Number.isNaN(d.getTime())) return d.toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" });
+            }
+          }
+          return "";
+        };
 
         const timelineStages = [
-          { key: 'accepted', label: 'Accepted', time: '10:00 AM', isDone: ['confirmed', 'accepted', 'ready_confirmed', 'on_the_way', 'reached', 'arrived', 'waiting_start_otp', 'in_progress', 'waiting_end_otp', 'completed'].includes(status) },
-          { key: 'on_the_way', label: 'On the way', time: '10:05 AM', isDone: ['on_the_way', 'reached', 'arrived', 'waiting_start_otp', 'in_progress', 'waiting_end_otp', 'completed'].includes(status) },
-          { key: 'reached', label: 'Reached Location', time: '10:22 AM', isDone: ['reached', 'arrived', 'waiting_start_otp', 'in_progress', 'waiting_end_otp', 'completed'].includes(status) },
-          { key: 'start_otp', label: 'Start OTP Pending', isDone: ['in_progress', 'waiting_end_otp', 'completed'].includes(status) },
-          { key: 'in_progress', label: 'Service In Progress', isDone: ['in_progress', 'waiting_end_otp', 'completed'].includes(status) },
-          { key: 'end_otp', label: 'End OTP Pending', isDone: status === 'completed' },
-          { key: 'completed', label: 'Completed', isDone: status === 'completed' }
+          { key: 'accepted', label: 'Accepted', time: stageTime(['accepted_at', 'confirmed_at']), isDone: ['confirmed', 'accepted', 'ready_confirmed', 'on_the_way', 'reached', 'arrived', 'waiting_start_otp', 'in_progress', 'waiting_end_otp', 'completed'].includes(status) },
+          { key: 'on_the_way', label: 'On the way', time: '', isDone: ['on_the_way', 'reached', 'arrived', 'waiting_start_otp', 'in_progress', 'waiting_end_otp', 'completed'].includes(status) },
+          { key: 'reached', label: 'Reached Location', time: stageTime(['reached_at', 'arrived_at']), isDone: ['reached', 'arrived', 'waiting_start_otp', 'in_progress', 'waiting_end_otp', 'completed'].includes(status) },
+          { key: 'start_otp', label: 'Start OTP Pending', time: '', isDone: ['in_progress', 'waiting_end_otp', 'completed'].includes(status) },
+          { key: 'in_progress', label: 'Service In Progress', time: stageTime(['started_at', 'in_progress_at']), isDone: ['in_progress', 'waiting_end_otp', 'completed'].includes(status) },
+          { key: 'end_otp', label: 'End OTP Pending', time: '', isDone: status === 'completed' },
+          { key: 'completed', label: 'Completed', time: stageTime(['completed_at', 'service_completed_at']), isDone: status === 'completed' }
         ];
 
         return (
@@ -1108,21 +1166,26 @@ const BookingHistory = () => {
                     <h4 className="text-sm font-black text-slate-900 leading-tight">{pName}</h4>
                     <div className="flex items-center gap-1 mt-0.5">
                       <Star className="h-3 w-3 fill-amber-400 text-amber-400" />
-                      <span className="text-xs font-bold text-slate-700">{rating}</span>
+                      <span className="text-xs font-bold text-slate-700">{rating != null ? Number(rating).toFixed(1) : "New provider"}</span>
                     </div>
                   </div>
                 </div>
-                {pPhone && (
-                  <a href={`tel:${pPhone}`} className="p-2.5 bg-emerald-50 text-emerald-600 rounded-xl hover:bg-emerald-100 transition-all border border-emerald-100">
-                    <Phone className="h-4 w-4" />
-                  </a>
-                )}
+                <button type="button"
+                  onClick={() => startMaskedCall(b)}
+                  disabled={maskedCallBusy}
+                  title="Call through the private masked bridge"
+                  className="p-2.5 bg-emerald-50 text-emerald-600 rounded-xl hover:bg-emerald-100 transition-all border border-emerald-100 disabled:opacity-60"
+                >
+                  <Phone className={`h-4 w-4 ${maskedCallBusy ? "animate-pulse" : ""}`} />
+                </button>
               </div>
 
               {/* Active OTP Display inside Track Booking Modal */}
               {(() => {
                 const startOtp = (b as any).start_otp || (b.startOtp && b.startOtp.length <= 6 ? b.startOtp : null);
-                const endOtp = (b as any).completion_otp || (b as any).end_otp || (b.endOtp && b.endOtp.length <= 6 ? b.endOtp : '4218');
+                // No fabricated fallback OTP — if the API has no end OTP yet,
+                // the block simply does not render.
+                const endOtp = (b as any).completion_otp || (b as any).end_otp || (b.endOtp && b.endOtp.length <= 6 ? b.endOtp : null);
 
                 if (['waiting_start_otp', 'reached', 'arrived'].includes(status) && startOtp) {
                   const digits = String(startOtp).padStart(4, '0').split('');
@@ -1182,23 +1245,15 @@ const BookingHistory = () => {
                 ))}
               </div>
 
-              {/* Action Button */}
-              {pPhone ? (
-                <a
-                  href={`tel:${pPhone}`}
-                  className="w-full flex items-center justify-center gap-2 py-3 bg-indigo-50 text-indigo-600 hover:bg-indigo-100 rounded-xl font-bold text-xs uppercase tracking-wider transition-all border border-indigo-100"
-                >
-                  <Phone className="h-4 w-4" />
-                  Contact Provider
-                </a>
-              ) : (
-                <button
-                  onClick={() => setTrackingModal({ open: false, booking: null })}
-                  className="w-full py-3 bg-slate-100 text-slate-600 rounded-xl font-bold text-xs uppercase tracking-wider hover:bg-slate-200 transition-all"
-                >
-                  Close Tracking
-                </button>
-              )}
+              {/* Action Button — masked bridge call, never a raw tel: link */}
+              <button type="button"
+                onClick={() => startMaskedCall(b)}
+                disabled={maskedCallBusy}
+                className="w-full flex items-center justify-center gap-2 py-3 bg-indigo-50 text-indigo-600 hover:bg-indigo-100 rounded-xl font-bold text-xs uppercase tracking-wider transition-all border border-indigo-100 disabled:opacity-60"
+              >
+                <Phone className="h-4 w-4" />
+                {maskedCallBusy ? "Connecting…" : "Contact Provider"}
+              </button>
             </div>
           </div>
         );

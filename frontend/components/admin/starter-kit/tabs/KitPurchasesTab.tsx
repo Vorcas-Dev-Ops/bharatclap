@@ -5,6 +5,7 @@ import { Package, Clock, IndianRupee, Search, Download, Eye, X } from 'lucide-re
 import { motion, AnimatePresence } from 'framer-motion';
 import { authFetch } from '@/utils/authFetch';
 import { API_URL } from '@/config/api';
+import { downloadCsv } from '@/lib/csv';
 
 interface Accessory {
   accessory_id: string;
@@ -85,30 +86,17 @@ export default function KitPurchasesTab() {
   };
 
   const exportCSV = () => {
-    const rows = filtered.map(o => ({
-      Provider: o.providerName,
-      Phone: o.providerPhone,
-      Status: o.paymentStatus,
-      Kit: o.kitName,
-      Size: o.kitSize,
-      Amount: o.grandTotal,
-      'Purchase Date': o.paymentStatus === 'paid' ? formatDate(o.paidAt) : formatDate(o.createdAt),
-      'Order ID': o.razorpayOrderId,
-      'Payment ID': o.paymentId,
-    }));
-    if (!rows.length) return;
-    const headers = Object.keys(rows[0]);
-    const csv = [
-      headers.join(','),
-      ...rows.map(r => headers.map(h => `"${(r as any)[h] ?? ''}"`).join(','))
-    ].join('\n');
-    const blob = new Blob([csv], { type: 'text/csv' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `kit-purchases-${new Date().toISOString().slice(0, 10)}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
+    if (!filtered.length) return;
+    downloadCsv(
+      `kit-purchases-${new Date().toISOString().slice(0, 10)}.csv`,
+      ['Provider', 'Phone', 'Status', 'Kit', 'Size', 'Amount', 'Purchase Date', 'Order ID', 'Payment ID'],
+      filtered.map((o) => [
+        o.providerName, o.providerPhone, o.paymentStatus, o.kitName, o.kitSize,
+        o.grandTotal,
+        o.paymentStatus === 'paid' ? formatDate(o.paidAt) : formatDate(o.createdAt),
+        o.razorpayOrderId, o.paymentId,
+      ])
+    );
   };
 
   if (loading) return <div className="p-8 text-center font-bold text-slate-500">Loading kit purchases...</div>;
@@ -147,7 +135,7 @@ export default function KitPurchasesTab() {
 
           <div className="relative">
             <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-            <input
+            <input aria-label="Search provider"
               type="text"
               placeholder="Search provider..."
               value={search}
@@ -167,7 +155,7 @@ export default function KitPurchasesTab() {
             <option value="skipped">Skipped</option>
           </select>
 
-          <button
+          <button type="button"
             onClick={exportCSV}
             className="flex items-center gap-2 px-4 py-2 bg-slate-900 text-white text-sm font-bold rounded-xl hover:bg-slate-800 transition-colors"
           >
@@ -209,7 +197,7 @@ export default function KitPurchasesTab() {
                     <span className="text-xs font-mono text-blue-600">{order.razorpayOrderId || '—'}</span>
                   </td>
                   <td className="px-6 py-4 text-right">
-                    <button
+                    <button type="button"
                       onClick={() => setSelectedOrder(order)}
                       className="p-2 text-slate-400 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors"
                       title="View Details"
@@ -247,7 +235,7 @@ export default function KitPurchasesTab() {
                     <h3 className="text-2xl font-black text-slate-800">Order Details</h3>
                     <p className="text-sm font-bold text-slate-400 mt-1">{selectedOrder.razorpayOrderId || selectedOrder._id}</p>
                   </div>
-                  <button onClick={() => setSelectedOrder(null)} className="p-2 bg-slate-100 text-slate-500 hover:bg-slate-200 hover:text-slate-800 rounded-full transition-colors">
+                  <button type="button" onClick={() => setSelectedOrder(null)} className="p-2 bg-slate-100 text-slate-500 hover:bg-slate-200 hover:text-slate-800 rounded-full transition-colors">
                     <X size={20} />
                   </button>
                 </div>
@@ -306,7 +294,7 @@ export default function KitPurchasesTab() {
                 )}
 
                 <div className="flex justify-end">
-                  <button onClick={() => setSelectedOrder(null)} className="px-6 py-2.5 bg-slate-900 text-white text-sm font-bold rounded-xl hover:bg-slate-800 transition-colors">Close</button>
+                  <button type="button" onClick={() => setSelectedOrder(null)} className="px-6 py-2.5 bg-slate-900 text-white text-sm font-bold rounded-xl hover:bg-slate-800 transition-colors">Close</button>
                 </div>
               </div>
             </motion.div>

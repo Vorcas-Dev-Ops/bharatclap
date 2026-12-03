@@ -13,6 +13,9 @@ const StatusBadge: React.FC<StatusBadgeProps> = ({ status = '' }) => {
   const variants: Record<string, 'info' | 'warning' | 'success' | 'danger'> = {
     pending: 'warning',
     provider_searching: 'warning',
+    slot_hold: 'warning',
+    payment_pending: 'warning',
+    assigned: 'info',
     accepted: 'info',
     confirmed: 'info',
     in_progress: 'info',
@@ -22,11 +25,18 @@ const StatusBadge: React.FC<StatusBadgeProps> = ({ status = '' }) => {
     completed: 'success',
     cancelled: 'danger',
     rejected: 'danger',
+    payment_failed: 'danger',
+    no_availability: 'danger',
+    unassigned_timeout: 'danger',
+    expired: 'danger',
   };
 
   const labels: Record<string, string> = {
     pending: 'Pending',
     provider_searching: 'Searching Partner',
+    slot_hold: 'Slot Reserved',
+    payment_pending: 'Payment In Progress',
+    assigned: 'Assigned',
     accepted: 'Accepted',
     confirmed: 'Confirmed',
     in_progress: 'In Progress',
@@ -36,6 +46,10 @@ const StatusBadge: React.FC<StatusBadgeProps> = ({ status = '' }) => {
     completed: 'Completed',
     cancelled: 'Cancelled',
     rejected: 'Rejected',
+    payment_failed: 'Payment Failed',
+    no_availability: 'No Availability',
+    unassigned_timeout: 'No Partner Found',
+    expired: 'Expired',
   };
 
   return (

@@ -2,7 +2,8 @@
 
 import React, { useState } from "react";
 import { Trash2, AlertTriangle, ShieldCheck, CheckCircle2, Lock, ArrowRight, RefreshCw, Phone, Mail, ExternalLink, FileText } from "lucide-react";
-import axios from "axios";
+import { apiClient } from "@/config/api";
+import { API_BASE } from "@/utils/apiBase";
 
 export default function PublicDeleteAccountPage() {
   const [step, setStep] = useState<number>(1); // 1: Identifier, 2: OTP, 3: Warning/Obligations, 4: Confirm, 5: Success
@@ -12,11 +13,11 @@ export default function PublicDeleteAccountPage() {
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
   const [userId, setUserId] = useState("");
+  const [deletionToken, setDeletionToken] = useState("");
   const [accountType, setAccountType] = useState<"CUSTOMER" | "PROVIDER">("CUSTOMER");
   const [requestId, setRequestId] = useState("");
   const [obligations, setObligations] = useState<string[]>([]);
 
-  const AUTH_API = process.env.NEXT_PUBLIC_AUTH_SERVICE_URL || "http://localhost:5001";
 
   // STEP 1: Send OTP (Anti-Enumeration)
   const handleSendOtp = async (e: React.FormEvent) => {
@@ -29,7 +30,7 @@ export default function PublicDeleteAccountPage() {
     setLoading(true);
     setErrorMsg("");
     try {
-      await axios.post(`${AUTH_API}/api/users/deletion/request-otp`, {
+      await apiClient.post(`${API_BASE}/users/deletion/request-otp`, {
         identifier: identifier.trim(),
         useEmail,
       });
@@ -53,7 +54,7 @@ export default function PublicDeleteAccountPage() {
     setLoading(true);
     setErrorMsg("");
     try {
-      const res = await axios.post(`${AUTH_API}/api/users/deletion/verify-otp`, {
+      const res = await apiClient.post(`${API_BASE}/users/deletion/verify-otp`, {
         identifier: identifier.trim(),
         otp: otpCode.trim(),
         useEmail,
@@ -64,7 +65,12 @@ export default function PublicDeleteAccountPage() {
           setErrorMsg("Verification complete. No registered account found for these details.");
           return;
         }
+        if (!res.data.deletion_token) {
+          setErrorMsg("Verification completed without a deletion proof. Please request a new code.");
+          return;
+        }
         setUserId(res.data.user_id);
+        setDeletionToken(res.data.deletion_token);
         setAccountType(res.data.account_type || "CUSTOMER");
         setStep(3); // Warning & Consequences
       }
@@ -80,8 +86,8 @@ export default function PublicDeleteAccountPage() {
     setLoading(true);
     setErrorMsg("");
     try {
-      const res = await axios.post(`${AUTH_API}/api/users/deletion/initiate`, {
-        user_id: userId,
+      const res = await apiClient.post(`${API_BASE}/users/deletion/initiate`, {
+        deletion_token: deletionToken,
         reason: "Public Web Deletion Page Request",
       });
 
@@ -94,6 +100,11 @@ export default function PublicDeleteAccountPage() {
         setObligations(err.response.data.blocking_obligations || []);
         setRequestId(err.response.data.request_id || "");
         setStep(4); // Blocked Screen
+      } else if (err?.response?.data?.code === "DELETION_PROOF_INVALID") {
+        setDeletionToken("");
+        setOtpCode("");
+        setStep(2);
+        setErrorMsg("Your verification proof expired or was already used. Request a new code and try again.");
       } else {
         setErrorMsg(err?.response?.data?.message || "Failed initiating account deletion.");
       }
@@ -117,7 +128,7 @@ export default function PublicDeleteAccountPage() {
             </p>
           </div>
         </div>
-        <a href="https://bharatclap.com" className="text-xs font-bold text-white/80 hover:text-white">
+        <a href="/" className="text-xs font-bold text-white/80 hover:text-white">
           Back to Main Site
         </a>
       </header>
@@ -206,7 +217,7 @@ export default function PublicDeleteAccountPage() {
 
               <div>
                 <label className="text-xs font-bold text-slate-600 mb-2 block">Enter 6-Digit OTP</label>
-                <input
+                <input aria-label="123456"
                   type="text"
                   maxLength={6}
                   value={otpCode}
@@ -259,7 +270,7 @@ export default function PublicDeleteAccountPage() {
                 </div>
               </div>
 
-              <button
+              <button type="button"
                 onClick={handleInitiateDeletion}
                 disabled={loading}
                 className="w-full h-11 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-bold uppercase tracking-wider flex items-center justify-center gap-2 shadow-lg shadow-rose-950/20"
@@ -291,7 +302,7 @@ export default function PublicDeleteAccountPage() {
 
               <div className="p-3 bg-blue-50 border border-blue-100 rounded-xl text-xs text-blue-900 flex items-center justify-between">
                 <span>Need support resolving these items?</span>
-                <a href="https://bharatclap.com/support" target="_blank" rel="noreferrer" className="font-black text-[#1D2B83] flex items-center gap-1 hover:underline">
+                <a href="/support" className="font-black text-[#1D2B83] flex items-center gap-1 hover:underline">
                   Contact Support <ExternalLink className="w-3.5 h-3.5" />
                 </a>
               </div>

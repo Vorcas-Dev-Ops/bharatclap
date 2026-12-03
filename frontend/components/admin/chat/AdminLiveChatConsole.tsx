@@ -30,6 +30,7 @@ import {
   Calendar
 } from 'lucide-react';
 import { useChat } from '@/context/ChatContext';
+import AdminSupportTicketsPanel from './AdminSupportTicketsPanel';
 
 import { apiClient } from '@/config/api';
 
@@ -43,6 +44,8 @@ export default function AdminLiveChatConsole() {
     resolveThread,
     flagThread,
     exportChat,
+    threadsError,
+    fetchThreads,
   } = useChat();
 
   const [filterType, setFilterType] = useState<'all' | 'booking' | 'customer_support' | 'provider_support' | 'flagged'>('all');
@@ -95,7 +98,7 @@ export default function AdminLiveChatConsole() {
     showToast('Admin Intervention notice broadcasted to conversation');
   };
 
-  const handleExport = (format: 'pdf' | 'csv' | 'txt') => {
+  const handleExport = (format: 'csv' | 'txt') => {
     if (!activeThread) return;
     exportChat(activeThread.id, format);
     showToast(`Exported ${activeThread.id} transcript as ${format.toUpperCase()}`);
@@ -149,6 +152,20 @@ export default function AdminLiveChatConsole() {
         </div>
       </div>
 
+      {/* Conversations fetch failed (service down / network) */}
+      {threadsError && (
+        <div className="bg-amber-50 border border-amber-200 rounded-2xl p-3 flex items-center gap-2">
+          <AlertTriangle size={16} className="text-amber-600 shrink-0" />
+          <p className="text-[11px] font-bold text-amber-800 flex-1">{threadsError}</p>
+          <button type="button"
+            onClick={() => fetchThreads()}
+            className="shrink-0 px-3 py-1 bg-amber-100 hover:bg-amber-200 border border-amber-300 rounded-lg text-[11px] font-bold text-amber-800 flex items-center gap-1"
+          >
+            <RefreshCw size={12} /> Retry
+          </button>
+        </div>
+      )}
+
       {/* 9. SLA Monitoring Dashboard Bar */}
       {activeThread && (
         <div className="bg-white rounded-2xl p-4 border border-slate-200 shadow-sm flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 text-xs">
@@ -183,19 +200,13 @@ export default function AdminLiveChatConsole() {
             {/* 6. Chat Export Dropdown */}
             <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl border border-slate-200">
               <span className="text-[10px] font-bold text-slate-500 px-2 uppercase">Export:</span>
-              <button
-                onClick={() => handleExport('pdf')}
-                className="px-2 py-1 bg-white hover:bg-slate-200 rounded text-[10px] font-bold text-slate-700 shadow-sm"
-              >
-                PDF
-              </button>
-              <button
+              <button type="button"
                 onClick={() => handleExport('csv')}
                 className="px-2 py-1 bg-white hover:bg-slate-200 rounded text-[10px] font-bold text-slate-700 shadow-sm"
               >
                 CSV
               </button>
-              <button
+              <button type="button"
                 onClick={() => handleExport('txt')}
                 className="px-2 py-1 bg-white hover:bg-slate-200 rounded text-[10px] font-bold text-slate-700 shadow-sm"
               >
@@ -213,7 +224,7 @@ export default function AdminLiveChatConsole() {
           <div className="p-4 border-b border-slate-200 bg-slate-50/50 space-y-3">
             <div className="relative">
               <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
-              <input
+              <input aria-label="Search by Booking ID, Customer, Provider, Keyword"
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
@@ -230,7 +241,7 @@ export default function AdminLiveChatConsole() {
                 { id: 'provider_support', label: 'Prov Support' },
                 { id: 'flagged', label: 'AI Flagged ⚠️' },
               ].map((f) => (
-                <button
+                <button type="button"
                   key={f.id}
                   onClick={() => setFilterType(f.id as any)}
                   className={`px-2.5 py-1 rounded-lg transition whitespace-nowrap ${
@@ -308,13 +319,13 @@ export default function AdminLiveChatConsole() {
                   </div>
 
                   <div className="flex items-center gap-2">
-                    <button
+                    <button type="button"
                       onClick={() => flagThread(activeThread.id)}
                       className="px-2.5 py-1 bg-amber-500/20 text-amber-300 border border-amber-500/30 rounded-lg text-xs font-semibold flex items-center gap-1 hover:bg-amber-500/30 transition"
                     >
                       <Flag className="w-3 h-3" /> Flag
                     </button>
-                    <button
+                    <button type="button"
                       onClick={() => resolveThread(activeThread.id)}
                       className="px-2.5 py-1 bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 rounded-lg text-xs font-semibold flex items-center gap-1 hover:bg-emerald-500/30 transition"
                     >
@@ -331,7 +342,7 @@ export default function AdminLiveChatConsole() {
                     { id: 'moderation', label: `AI Moderation (${activeThread.moderation.riskScore}%)` },
                     { id: 'audit', label: `Audit Log (${activeThread.auditLogs.length})` },
                   ].map((tab) => (
-                    <button
+                    <button type="button"
                       key={tab.id}
                       onClick={() => setActiveTab(tab.id as any)}
                       className={`px-3 py-1 rounded-lg text-[11px] font-semibold transition ${
@@ -423,7 +434,7 @@ export default function AdminLiveChatConsole() {
                           <span>{msg.timestamp}</span>
                         </div>
 
-                        <button
+                        <button type="button"
                           onClick={() => deleteMessage(activeThread.id, msg.id)}
                           className="opacity-0 group-hover:opacity-100 transition text-rose-400 hover:text-rose-300 text-[10px] flex items-center gap-1"
                         >
@@ -464,7 +475,7 @@ export default function AdminLiveChatConsole() {
                 </div>
 
                 <div className="flex items-center gap-2">
-                  <input
+                  <input aria-label="Enter official Admin notice / intervention message"
                     type="text"
                     value={adminInput}
                     onChange={(e) => setAdminInput(e.target.value)}
@@ -472,7 +483,7 @@ export default function AdminLiveChatConsole() {
                     placeholder="Enter official Admin notice / intervention message..."
                     className="flex-1 bg-slate-900 border border-purple-500/40 rounded-xl px-3.5 py-2 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-purple-400"
                   />
-                  <button
+                  <button type="button"
                     onClick={handleAdminSend}
                     className="px-4 py-2 bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 text-white rounded-xl text-xs font-semibold shadow-md flex items-center gap-1.5"
                   >
@@ -542,6 +553,9 @@ export default function AdminLiveChatConsole() {
           )}
         </div>
       </div>
+
+      {/* Real support-ticket queue (booking.complaints backend) */}
+      <AdminSupportTicketsPanel />
     </div>
   );
 }

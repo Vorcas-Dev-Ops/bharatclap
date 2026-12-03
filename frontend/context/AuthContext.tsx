@@ -12,6 +12,7 @@ import {
   setAuthState,
   handleAuthenticationFailure
 } from '@/utils/auth';
+import { getSessionToken, hasStoredSession } from '@/utils/sessionToken';
 
 export interface UserProfile {
   _id: string;
@@ -83,8 +84,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       return false;
     }
 
-    const token = typeof window !== 'undefined' ? localStorage.getItem('token') : null;
-    const hasSessionHint = typeof window !== 'undefined' ? (localStorage.getItem('session_hint') === '1' || Cookies.get('session_hint') === '1' || Boolean(Cookies.get('userRole'))) : false;
+    // The persistent session is the httpOnly `access_token` cookie. The token
+    // kept in memory is only a convenience for the current page; after a
+    // reload the cookie is what authenticates the request.
+    const token = getSessionToken();
+    const hasSessionHint = hasStoredSession();
 
     if (!token && !hasSessionHint) {
       authLog('No token or session hint found during initialization');
@@ -185,7 +189,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     // Window storage events listener (other tabs)
     const handleStorageChange = (e: StorageEvent) => {
-      if (e.key === 'token') {
+      // 'session_hint' is the marker a login/logout in another tab writes;
+      // 'token' is kept for tabs that still run an older bundle.
+      if (e.key === 'session_hint' || e.key === 'token') {
         if (!e.newValue) {
           setUser(null);
           setStatus('UNAUTHENTICATED');
