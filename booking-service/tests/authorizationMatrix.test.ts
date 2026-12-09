@@ -16,15 +16,25 @@
  *   5. Refund, settlement, payout, wallet and admin-management surfaces are
  *      closed to the roles that must not reach them.
  */
-import { ADMIN_ROLES, PERMISSION_MATRIX, hasAdminPermission } from '@bharatclap/shared';
+import {
+  ADMIN_ROLES,
+  PERMISSION_MATRIX,
+  hasAdminPermission,
+  AdminPermission,
+  requirePermission,
+  ROLE_PERMISSION_CEILING,
+  ADMIN_PERMISSION_CANONICAL_GRANT,
+} from '@bharatclap/shared';
 
 import { checkPermission as bookingCheck } from '../src/middleware/authMiddleware';
 import { checkPermission as paymentCheck } from '../../payment-service/src/middleware/authMiddleware';
 import { checkPermission as refundCheck } from '../../refund-service/src/middleware/authMiddleware';
 import { hasAdminPermission as refundHasPermission } from '../../refund-service/src/middleware/authMiddleware';
 import { admin as notificationAdmin } from '../../notification-service/src/middleware/authMiddleware';
-import { requirePermission } from '../../admin-service/src/middlewares/permissionMiddleware';
-import { AdminPermission } from '../../admin-service/src/types/permissions';
+import {
+  AdminPermission as AdminSvcPermission,
+  ADMIN_PERMISSION_CANONICAL_GRANT as AdminSvcCanonicalGrant,
+} from '../../admin-service/src/types/permissions';
 
 type Middleware = (req: any, res: any, next: () => void) => any;
 type Checker = (resource: string, action: string) => Middleware;
@@ -289,5 +299,56 @@ describe('admin-service requirePermission (BFF vocabulary)', () => {
     );
     expect(out.status).toBe(403);
     expect(out.next).toBe(false);
+  });
+});
+
+describe('BFF ceiling: one source, no second copy', () => {
+  // `shared` owns the BFF role ceiling (ROLE_PERMISSION_CEILING) and the
+  // dotted-grant map. admin-service used to keep its own copy of the same
+  // ceiling and the two were kept in sync by hand - and by a parity test.
+  // That arrangement is exactly how an authorization ceiling drifts, so the
+  // second copy is gone and these assertions now check the ONE definition
+  // against the canonical dotted matrix instead.
+  it('declares exactly the canonical role set', () => {
+    expect(Object.keys(ROLE_PERMISSION_CEILING).sort()).toEqual([...ADMIN_ROLES].sort());
+  });
+
+  it('shares an identical AdminPermission enum', () => {
+    expect(Object.values(AdminPermission).sort()).toEqual(Object.values(AdminSvcPermission).sort());
+  });
+
+  it('shares an identical dotted-grant map', () => {
+    expect({ ...ADMIN_PERMISSION_CANONICAL_GRANT }).toEqual({ ...AdminSvcCanonicalGrant });
+  });
+
+  it('every dotted grant is a real canonical finance action', () => {
+    const sharedFinance = new Set(
+      ((PERMISSION_MATRIX as any).finance_admin?.finance ?? []).map((a: string) => `finance:${a}`)
+    );
+    for (const dotted of Object.values(ADMIN_PERMISSION_CANONICAL_GRANT)) {
+      expect(sharedFinance.has(dotted as string)).toBe(true);
+    }
+  });
+
+  it('the granular finance READ ceiling is derived from the dotted matrix', () => {
+    const sharedFinance = new Set(
+      ((PERMISSION_MATRIX as any).finance_admin?.finance ?? []).map((a: string) => `finance:${a}`)
+    );
+    const ceiling = ROLE_PERMISSION_CEILING.finance_admin;
+    for (const p of ceiling) {
+      if (!p.startsWith('FINANCE_') || !p.endsWith('_VIEW') || p === AdminPermission.FINANCE_VIEW) {
+        continue;
+      }
+      const dotted = ADMIN_PERMISSION_CANONICAL_GRANT[p];
+      expect(dotted).toBeDefined();
+      expect(sharedFinance.has(dotted as string)).toBe(true);
+    }
+    // And nothing that the dotted matrix grants is missing from the ceiling.
+    for (const dotted of sharedFinance) {
+      const key = Object.keys(ADMIN_PERMISSION_CANONICAL_GRANT).find(
+        (k) => ADMIN_PERMISSION_CANONICAL_GRANT[k as AdminPermission] === dotted
+      ) as AdminPermission;
+      expect(ceiling).toContain(key);
+    }
   });
 });

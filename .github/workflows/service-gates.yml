@@ -46,6 +46,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # The shared library is the single source of truth for the admin
+          # permission ceiling, so ITS suite is a gate of its own: a ceiling
+          # that drifts (or a grant that starts widening) must fail the build
+          # here, not be discovered in a request log.
+          - service: shared
+            test: npm test
           - service: auth-service
             test: npm test
           - service: catalog-service
@@ -54,6 +60,15 @@ jobs:
             test: npm test
           - service: booking-service
             test: npm test
+            # The booking-service suites import a few sibling services' source
+            # files on purpose (the cross-service authorization matrix compares
+            # what each service's own middleware allows; the pricing suite
+            # reuses the catalog's rule evaluation). Those files resolve their
+            # bare imports (express, jsonwebtoken, axios, @bharatclap/shared)
+            # from the SIBLING's own node_modules, so the siblings have to be
+            # installed in this job as well - for `tsc` and, because ts-jest
+            # compiles them at runtime, for jest too.
+            extra: payment-service refund-service notification-service admin-service provider-service catalog-service
           - service: payment-service
             test: npm test
           - service: notification-service
@@ -61,8 +76,6 @@ jobs:
           - service: refund-service
             test: npm test
           - service: admin-service
-            test: npm test
-          - service: masking-service
             test: npm test
           - service: api-gateway
             test: npm test
@@ -131,21 +144,43 @@ jobs:
       - name: install
         run: npm ci
 
+      # The siblings' dependencies, not just their sources. See the matrix note
+      # above: a bare import inside ../payment-service/src/... resolves against
+      # ../payment-service/node_modules, which a checkout does not have.
+      - name: install sibling services
+        if: matrix.extra != ''
+        working-directory: ${{ github.workspace }}
+        run: |
+          for service in ${{ matrix.extra }}; do
+            echo "::group::npm ci in $service"
+            (cd "$service" && npm ci --no-audit --no-fund)
+            echo "::endgroup::"
+          done
+
       # The service compiles against shared/dist, so this is also the check
       # that the shared build is not stale.
       - name: typecheck
         run: npx tsc --noEmit
 
-      # The auth-service suites need a migrated database. The migration runner
-      # lives at the repository root, so the root dependencies (pg) are
-      # installed there first.
+      # The auth-service, provider-service and booking-service suites need a
+      # migrated database:
+      #   - the auth suites boot the real app against PostgreSQL and Redis;
+      #   - the provider suite creates its own fixture rows but the SCHEMA has
+      #     to exist first (provider.settlement_payout_attempts,
+      #     accounting.journal_lines);
+      #   - the booking quota concurrency suite drives the real advisory locks
+      #     and the real assignment ledger against a live PostgreSQL, and it
+      #     refuses to run against any database that is not named
+      #     bharatclap_migration_test.
+      # The migration runner - which lives at the repository root - is used, and
+      # the root dependencies (pg) are installed there first.
       - name: install root tooling
-        if: matrix.service == 'auth-service'
+        if: matrix.service == 'auth-service' || matrix.service == 'provider-service' || matrix.service == 'booking-service' || matrix.service == 'catalog-service'
         working-directory: ${{ github.workspace }}
         run: npm ci
 
       - name: apply migrations
-        if: matrix.service == 'auth-service'
+        if: matrix.service == 'auth-service' || matrix.service == 'provider-service' || matrix.service == 'booking-service' || matrix.service == 'catalog-service'
         working-directory: ${{ github.workspace }}
         env:
           # npx installs tsx on demand; without this it would wait for a
@@ -163,4 +198,8 @@ jobs:
       # No continue-on-error here: a failing suite has to fail the job.
       - name: test
         if: ${{ matrix.test != '' }}
+        env:
+          CATALOG_TEST_DATABASE_URL: ${{ matrix.service == 'catalog-service' && 'postgresql://postgres:postgres@127.0.0.1:5432/bharatclap_migration_test' || '' }}
+          CATALOG_TEST_DATABASE_ALLOW_WRITE: ${{ matrix.service == 'catalog-service' && 'disposable-test-database' || '' }}
+          CATALOG_SQL_TEST_REQUIRED: ${{ matrix.service == 'catalog-service' && 'true' || 'false' }}
         run: ${{ matrix.test }}

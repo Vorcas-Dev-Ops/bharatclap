@@ -5,8 +5,7 @@ import { CacheService } from './cache/cache.service';
 import { CacheRefreshWorker } from './workers/cacheRefresh.worker';
 import { Logger } from './logger/logger';
 import { closeRedis } from './config/redis';
-import { matrixDrift, validateEnv } from '@bharatclap/shared';
-import { RolePermissionsMap } from './config/permissions.config';
+import { matrixDrift, ROLE_PERMISSION_CEILING, validateEnv } from '@bharatclap/shared';
 
 // Fail closed on misconfiguration: the control plane cannot verify admin
 // tokens or call upstreams without these.
@@ -22,13 +21,13 @@ if (missing.length > 0) {
 // instead of silently running with development behaviour.
 validateEnv({ serviceName: 'admin-service' });
 
-// F10: the BFF's role map and the canonical permission matrix must agree on the
-// role set. A role known to one side only is an authorization hole, so fail
+// F10: the BFF's role ceiling and the canonical permission matrix must agree on
+// the role set. A role known to one side only is an authorization hole, so fail
 // fast at boot instead of discovering it per-request.
-const roleDrift = matrixDrift(RolePermissionsMap);
+const roleDrift = matrixDrift(ROLE_PERMISSION_CEILING);
 if (roleDrift.length > 0) {
   Logger.error('PERMISSION_MATRIX_DRIFT', { roles: roleDrift, service: 'admin-service' });
-  throw new Error(`[PERMISSION MATRIX DRIFT] RolePermissionsMap disagrees with the canonical matrix on: ${roleDrift.join(', ')}`);
+  throw new Error(`[PERMISSION MATRIX DRIFT] ROLE_PERMISSION_CEILING disagrees with the canonical matrix on: ${roleDrift.join(', ')}`);
 }
 
 const startServer = async () => {

@@ -1,7 +1,6 @@
 import { requirePermission } from '../src/middlewares/permissionMiddleware.js';
 import { AdminPermission, ADMIN_PERMISSION_CANONICAL_GRANT } from '../src/types/permissions.js';
-import { RolePermissionsMap } from '../src/config/permissions.config.js';
-import { PERMISSION_MATRIX } from '@bharatclap/shared';
+import { PERMISSION_MATRIX, ROLE_PERMISSION_CEILING } from '@bharatclap/shared';
 
 /**
  * requirePermission is keyed on the ASSIGNED sub-role (`admin_role`), which
@@ -159,10 +158,54 @@ describe('requirePermission', () => {
     }
     // Every granular finance READ key in the admin ceiling must have a canonical
     // dotted equivalent, so the two vocabularies cannot drift silently.
-    for (const p of RolePermissionsMap.finance_admin) {
+    for (const p of ROLE_PERMISSION_CEILING.finance_admin) {
       if (p.startsWith('FINANCE_') && p.endsWith('_VIEW') && p !== AdminPermission.FINANCE_VIEW) {
         expect(ADMIN_PERMISSION_CANONICAL_GRANT[p]).toBeDefined();
       }
     }
+  });
+
+  // ─── The role ceiling has ONE owner ──────────────────────────────────────
+  // admin-service used to keep its own copy of the role ceiling
+  // (src/config/permissions.config.ts) and the two copies were kept in sync by
+  // hand and by a parity test. The copy is gone: `shared` owns the ceiling, and
+  // these assertions check that ONE definition against the canonical matrix.
+
+  it('the role ceiling covers exactly the canonical role set', () => {
+    expect(Object.keys(ROLE_PERMISSION_CEILING).sort()).toEqual(
+      Object.keys(PERMISSION_MATRIX).sort()
+    );
+  });
+
+  it('every ceiling entry is a real AdminPermission value', () => {
+    const all = new Set(Object.values(AdminPermission));
+    for (const ceiling of Object.values(ROLE_PERMISSION_CEILING)) {
+      for (const p of ceiling) {
+        expect(all.has(p)).toBe(true);
+      }
+    }
+    // super_admin is the explicit escape hatch: it holds every key.
+    expect([...ROLE_PERMISSION_CEILING.super_admin].sort()).toEqual(
+      [...Object.values(AdminPermission)].sort()
+    );
+  });
+
+  it('a wildcard grant never widens a sub-role beyond its ceiling', () => {
+    // `*:*` means "everything the ceiling allows" - not "everything".
+    const { req, res } = mockReqRes(adminUser('support_admin', ['*:*']));
+    const next = jest.fn();
+    requirePermission(AdminPermission.SETTINGS_EDIT)(req, res, next);
+    expect(res.statusCode).toBe(403);
+    expect(next).not.toHaveBeenCalled();
+  });
+
+  it('a wildcard grant does not lock a super_admin out of the control plane', () => {
+    // The seeded super_admin carries a `*:*` row. Under "the grant list narrows
+    // the ceiling" a wildcard that was read literally would deny EVERY route.
+    const { req, res } = mockReqRes(adminUser('super_admin', ['*:*']));
+    const next = jest.fn();
+    requirePermission(AdminPermission.SETTINGS_EDIT)(req, res, next);
+    expect(res.statusCode).toBe(200);
+    expect(next).toHaveBeenCalled();
   });
 });

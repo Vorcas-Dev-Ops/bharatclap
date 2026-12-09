@@ -1,6 +1,6 @@
 import { Response } from 'express';
 import bcrypt from 'bcryptjs';
-import { ADMIN_ROLES } from '@bharatclap/shared';
+import { ADMIN_ROLES, grantsOutsideRoleCeiling, permissionsForRole } from '@bharatclap/shared';
 import { AdminRepository } from '../../repositories/adminRepository';
 import { AdminLogRepository } from '../../repositories/adminLogRepository';
 import { RefreshTokenRepository } from '../../repositories/refreshTokenRepository';
@@ -14,6 +14,27 @@ const ESCALATION_PERMISSIONS = ['admin_management:create', 'admin_management:edi
 const normalizeRole = (value: unknown): string => String(value ?? '').toLowerCase();
 const isValidRole = (value: unknown): boolean =>
   (ADMIN_ROLES as readonly string[]).includes(normalizeRole(value));
+
+/**
+ * A per-admin grant may only NARROW the role's ceiling, so an out-of-ceiling
+ * grant is refused at the door. Writing one used to succeed and then be
+ * ignored by the request-time guard, which left the stored record claiming
+ * capabilities the role never had.
+ */
+const rejectOutOfCeilingGrants = (
+  res: Response,
+  adminRole: string,
+  permissions: string[] | undefined
+): boolean => {
+  const outside = grantsOutsideRoleCeiling(adminRole, permissions);
+  if (outside.length === 0) return false;
+  res.status(400).json({
+    message: `These permissions are outside the '${adminRole}' role ceiling and cannot be granted`,
+    outsideRoleCeiling: outside,
+    roleCeiling: permissionsForRole(adminRole),
+  });
+  return true;
+};
 
 /**
  * POST /api/users/admin/manage-admins
@@ -57,6 +78,13 @@ export const createAdmin = async (req: AuthRequest, res: Response): Promise<void
         message: 'Creating a super_admin requires confirmEscalation: true',
         requiresEscalationConfirmation: true,
       });
+      return;
+    }
+
+    // The grants may only narrow the role's ceiling. Refusing an out-of-ceiling
+    // grant here keeps `auth.admin_permissions` from accumulating rows that the
+    // request-time guard would silently ignore.
+    if (rejectOutOfCeilingGrants(res, normalizeRole(admin_role || 'support_admin'), permissions)) {
       return;
     }
 
@@ -281,6 +309,18 @@ export const updateAdmin = async (req: AuthRequest, res: Response): Promise<void
 
     const updates: Record<string, any> = {};
     const changes: Record<string, any> = {};
+
+    // The grants are validated against the role the admin will END UP with, so
+    // a role change cannot smuggle in a grant the new role's ceiling forbids.
+    const effectiveRole = admin_role !== undefined
+      ? normalizeRole(admin_role)
+      : normalizeRole(targetAdmin.admin_role);
+    const effectivePermissions = permissions !== undefined
+      ? permissions
+      : targetAdmin.permissions;
+    if (rejectOutOfCeilingGrants(res, effectiveRole, effectivePermissions)) {
+      return;
+    }
 
     if (admin_role !== undefined) {
       updates.admin_role = admin_role;
