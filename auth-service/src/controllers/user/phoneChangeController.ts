@@ -9,7 +9,7 @@ import { withTransaction } from '@bharatclap/shared';
 import { getDb } from '../../config/db';
 import { hashOtp } from '../../utils/otpHash';
 
-const OTP_EXPIRY_MS = 10 * 60 * 1000; // 10 minutes
+const OTP_EXPIRY_MS = 5 * 60 * 1000; // 5 minutes — same window as every other OTP
 const RESEND_COOLDOWN_MS = 60 * 1000; // 60 seconds
 const MAX_ATTEMPTS = 5;
 const MAX_DAILY_CHANGES = 2;

@@ -39,10 +39,13 @@ export class OtpRepository {
     correlationId?: string | null;
   }): Promise<OtpChallengeRecord> {
     const purpose = data.purpose || 'LOGIN_REGISTRATION';
-    // Consume any existing active challenge for this identifier + purpose
+    // Consume any existing active challenge for this identifier + purpose.
+    // The superseded challenge is scrubbed as well: its code is dead the moment
+    // the new challenge exists, so keeping the hash would only widen the window
+    // in which it can be recovered offline.
     await this.pool.query(
       `UPDATE auth.otp_challenges
-       SET status = 'consumed', consumed_at = NOW()
+       SET status = 'consumed', consumed_at = NOW(), otp_hash = NULL
        WHERE identifier = $1 AND purpose = $2 AND status = 'active'`,
       [data.identifier, purpose]
     );
@@ -90,21 +93,36 @@ export class OtpRepository {
     return res.rows[0] || null;
   }
 
-  static async incrementAttempts(id: string): Promise<number> {
+  /**
+   * Record a failed attempt. The hash is scrubbed the moment the challenge
+   * locks: a locked challenge can never be verified again, so its code is
+   * already worthless and leaving the hash behind would only give someone who
+   * holds the row something to recover offline.
+   */
+  static async incrementAttempts(id: string, maxAttempts: number = 5): Promise<number> {
     const res = await this.pool.query(
       `UPDATE auth.otp_challenges
-       SET attempts = attempts + 1
+       SET attempts = attempts + 1,
+           otp_hash = CASE WHEN attempts + 1 >= $2 THEN NULL ELSE otp_hash END
        WHERE id = public.try_uuid($1)
        RETURNING attempts`,
-      [id]
+      [id, maxAttempts]
     );
     return res.rows[0]?.attempts ?? 0;
   }
 
+  /**
+   * Consume a challenge after a successful verification.
+   *
+   * The hash is scrubbed in the same statement: once the code has been used
+   * there is nothing left to protect, and a spent code that can still be
+   * recovered offline is a code an attacker can replay against any flow that
+   * only checks the hash.
+   */
   static async consume(id: string): Promise<void> {
     await this.pool.query(
       `UPDATE auth.otp_challenges
-       SET status = 'consumed', consumed_at = NOW()
+       SET status = 'consumed', consumed_at = NOW(), otp_hash = NULL
        WHERE id = public.try_uuid($1)`,
       [id]
     );
@@ -113,7 +131,7 @@ export class OtpRepository {
   static async lock(id: string): Promise<void> {
     await this.pool.query(
       `UPDATE auth.otp_challenges
-       SET status = 'locked', locked_at = NOW()
+       SET status = 'locked', locked_at = NOW(), otp_hash = NULL
        WHERE id = public.try_uuid($1)`,
       [id]
     );
@@ -142,9 +160,14 @@ export class OtpRepository {
       );
       const row = res.rows[0];
       if (!row) return { status: 'not_found' as const };
-      if (row.status === 'locked') return { status: 'locked' as const, challengeId: row.id };
+      if (row.status === 'locked') {
+        await db.query(`UPDATE auth.otp_challenges SET otp_hash = NULL WHERE id = $1`, [row.id]);
+        return { status: 'locked' as const, challengeId: row.id };
+      }
       if (row.status !== 'active') return { status: 'not_found' as const, challengeId: row.id };
       if (new Date(row.expires_at).getTime() <= Date.now()) {
+        // Expired: the code can never be accepted again, so the hash goes too.
+        await db.query(`UPDATE auth.otp_challenges SET otp_hash = NULL WHERE id = $1`, [row.id]);
         return { status: 'expired' as const, challengeId: row.id };
       }
 
@@ -155,7 +178,8 @@ export class OtpRepository {
           `UPDATE auth.otp_challenges
            SET attempts = $2,
                status = CASE WHEN $3 THEN 'locked' ELSE status END,
-               locked_at = CASE WHEN $3 THEN NOW() ELSE locked_at END
+               locked_at = CASE WHEN $3 THEN NOW() ELSE locked_at END,
+               otp_hash = CASE WHEN $3 THEN NULL ELSE otp_hash END
            WHERE id = $1`,
           [row.id, attempts, locked]
         );
@@ -164,7 +188,7 @@ export class OtpRepository {
 
       const consumed = await db.query(
         `UPDATE auth.otp_challenges
-         SET status = 'consumed', consumed_at = NOW()
+         SET status = 'consumed', consumed_at = NOW(), otp_hash = NULL
          WHERE id = $1 AND status = 'active' AND expires_at > NOW()
          RETURNING id`,
         [row.id]
@@ -290,6 +314,24 @@ export class OtpRepository {
     );
 
     return { rows: res.rows, total };
+  }
+
+  /**
+   * Sweep: null the hash of every challenge that can no longer be used.
+   *
+   * The write paths already scrub as they go, so this only catches the rows
+   * that were never verified (the user never typed the code) and that expired
+   * quietly. It is the backstop that stops an abandoned challenge from leaving
+   * a recoverable hash behind for the whole audit-retention window.
+   */
+  static async scrubUnusableHashes(): Promise<number> {
+    const res = await this.pool.query(
+      `UPDATE auth.otp_challenges
+          SET otp_hash = NULL
+        WHERE otp_hash IS NOT NULL
+          AND (status <> 'active' OR expires_at <= NOW())`,
+    );
+    return res.rowCount ?? 0;
   }
 
   /**

@@ -123,21 +123,37 @@ export async function purgeExpiredOtpChallenges(): Promise<number> {
   return removed;
 }
 
+/**
+ * Scrub the hashes of challenges that can no longer be used.
+ *
+ * The row survives for the admin OTP audit log (delivery trace, masked
+ * identifier), but the hash does not: once a challenge is consumed, locked or
+ * expired, its code is worthless, so there is no reason to keep a value that
+ * could be recovered offline by anyone who also gets hold of the pepper.
+ */
+export async function scrubUnusableOtpHashes(): Promise<number> {
+  const scrubbed = await OtpRepository.scrubUnusableHashes();
+  if (scrubbed > 0) {
+    console.log(`[OTP-RETENTION] Scrubbed ${scrubbed} spent challenge hash(es).`);
+  }
+  return scrubbed;
+}
+
 let _timer: NodeJS.Timeout | null = null;
 
 export function startOtpRetentionSweeper(): NodeJS.Timeout | null {
   if (_timer) return _timer;
+  const sweep = () => {
+    void scrubUnusableOtpHashes().catch((err) =>
+      console.error('[OTP-RETENTION] scrub error:', err?.message),
+    );
+    void purgeExpiredOtpChallenges().catch((err) =>
+      console.error('[OTP-RETENTION] sweep error:', err?.message),
+    );
+  };
   // Run once shortly after boot, then on the configured cadence.
-  setTimeout(() => {
-    void purgeExpiredOtpChallenges().catch((err) =>
-      console.error('[OTP-RETENTION] sweep error:', err?.message),
-    );
-  }, 8000).unref();
-  _timer = setInterval(() => {
-    void purgeExpiredOtpChallenges().catch((err) =>
-      console.error('[OTP-RETENTION] sweep error:', err?.message),
-    );
-  }, SWEEP_MS);
+  setTimeout(sweep, 8000).unref();
+  _timer = setInterval(sweep, SWEEP_MS);
   _timer.unref();
   console.log(`[OTP-RETENTION] Sweeper started (retention ${RETENTION_DAYS}d, every ${SWEEP_MS}ms).`);
   return _timer;
