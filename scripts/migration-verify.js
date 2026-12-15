@@ -255,6 +255,120 @@ const DATA_PROBES = {
     min: 1,
     note: 'no *:* grant and no admin_role default',
   },
+  // 069 widens two VARCHAR(16) columns to 24. The width itself is the proof:
+  // a VARCHAR(16) column cannot hold 'customer_approved'.
+  '069_amendment_status_event_width.sql': {
+    sql: `SELECT (CASE
+                    WHEN (SELECT character_maximum_length FROM information_schema.columns
+                           WHERE table_schema = 'booking' AND table_name = 'booking_amendments'
+                             AND column_name = 'status') >= 24
+                     AND (SELECT character_maximum_length FROM information_schema.columns
+                           WHERE table_schema = 'booking' AND table_name = 'booking_amendment_events'
+                             AND column_name = 'event') >= 24
+                    THEN 1 ELSE 0 END)::int AS c`,
+    min: 1,
+    note: 'amendment status and event columns widened to 24',
+  },
+  // 072 seeds the two gendered salon categories.
+  '072_seed_salon_categories.sql': {
+    sql: `SELECT count(*)::int AS c
+            FROM catalog.categories
+           WHERE slug IN ('men-salon-massage', 'women-salon-massage')
+             AND deleted_at IS NULL`,
+    min: 2,
+    note: 'seeded salon categories',
+  },
+  // 073 gives every sub-service under those two categories a photo. The file's
+  // own assertion is "none of them is still blank", so the count of imaged
+  // rows is the lower bound.
+  '073_seed_salon_subservice_images.sql': {
+    sql: `SELECT count(*)::int AS c
+            FROM catalog.subservices ss
+            JOIN catalog.services s ON s.id = ss.service_id
+            JOIN catalog.categories c ON c.id = s.category_id
+           WHERE c.slug IN ('men-salon-massage', 'women-salon-massage')
+             AND ss.deleted_at IS NULL
+             AND ss.image IS NOT NULL AND btrim(ss.image) <> ''`,
+    min: 16,
+    note: 'salon sub-service rows carrying an image',
+  },
+  // 074 rewrites bare Pexels originals into the CDN-transform form. Both halves
+  // matter: nothing may still be bare, and at least one URL must carry the
+  // transform, otherwise "no bare URL" would pass on a catalog with no photos.
+  '074_pexels_image_transform.sql': {
+    sql: `SELECT (CASE
+                    WHEN (SELECT count(*) FROM catalog.subservices
+                           WHERE deleted_at IS NULL
+                             AND image LIKE 'https://images.pexels.com/%'
+                             AND image NOT LIKE '%?%') = 0
+                     AND (SELECT count(*) FROM catalog.subservices
+                           WHERE image LIKE '%?auto=compress&cs=tinysrgb&w=800') >= 1
+                    THEN 1 ELSE 0 END)::int AS c`,
+    min: 1,
+    note: 'no bare Pexels URL left and the transform is in place',
+  },
+  // 074b seeds the key-making category and service for a database built from
+  // the migrations alone.
+  '074b_key_making_bootstrap.sql': {
+    sql: `SELECT (CASE
+                    WHEN (SELECT count(*) FROM catalog.categories
+                           WHERE slug = 'key-making-locksmith' AND deleted_at IS NULL) >= 1
+                     AND (SELECT count(*) FROM catalog.services
+                           WHERE slug = 'key-making' AND deleted_at IS NULL) >= 1
+                    THEN 1 ELSE 0 END)::int AS c`,
+    min: 1,
+    note: 'key-making category and service seeded',
+  },
+  // 075 seeds the key-making service under the carpenter category.
+  '075_seed_key_making_service.sql': {
+    sql: `SELECT count(*)::int AS c
+            FROM catalog.services
+           WHERE slug = 'key-making' AND deleted_at IS NULL`,
+    min: 1,
+    note: 'key-making service rows',
+  },
+  // 077 gives locksmith work its own category and re-parents the service onto
+  // it, so the service's category must be the locksmith one.
+  '077_key_making_category.sql': {
+    sql: `SELECT (CASE
+                    WHEN (SELECT count(*) FROM catalog.categories
+                           WHERE slug = 'key-making-locksmith' AND deleted_at IS NULL) >= 1
+                     AND (SELECT count(*) FROM catalog.services s
+                           JOIN catalog.categories c ON c.id = s.category_id
+                          WHERE s.slug = 'key-making' AND s.deleted_at IS NULL
+                            AND c.slug = 'key-making-locksmith') >= 1
+                    THEN 1 ELSE 0 END)::int AS c`,
+    min: 1,
+    note: 'key-making service re-parented onto its own category',
+  },
+  // 093 drops the dead maxJobsPerDay knob and normalises the D12 weight set to
+  // a total of 100. Both are required: the knob alone can be gone while the
+  // weights still sum to 125.
+  '093_dispatch_ranking_weights_normalise.sql': {
+    sql: `SELECT (CASE
+                    WHEN (SELECT count(*) FROM provider.dispatch_settings
+                           WHERE settings ? 'maxJobsPerDay') = 0
+                     AND (SELECT COALESCE(sum(
+                                  COALESCE((settings->>'distanceWeight')::numeric, 0)
+                                + COALESCE((settings->>'ratingWeight')::numeric, 0)
+                                + COALESCE((settings->>'acceptanceRateWeight')::numeric, 0)
+                                + COALESCE((settings->>'loadBalancingWeight')::numeric, 0)
+                                + COALESCE((settings->>'reviewVolumeWeight')::numeric, 0)
+                                + COALESCE((settings->>'recencyWeight')::numeric, 0)
+                                + COALESCE((settings->>'priorityPackageWeight')::numeric, 0)
+                            ), 0) FROM provider.dispatch_settings) = 100
+                    THEN 1 ELSE 0 END)::int AS c`,
+    min: 1,
+    note: 'maxJobsPerDay removed and the seven ranking weights sum to 100',
+  },
+  // 094 seeds the new-partner boost bands into the dispatch settings.
+  '094_dispatch_new_partner_boost.sql': {
+    sql: `SELECT count(*)::int AS c
+            FROM provider.dispatch_settings
+           WHERE settings ? 'newPartnerBoost'`,
+    min: 1,
+    note: 'dispatch settings carrying the new-partner boost bands',
+  },
 };
 
 async function loadCatalogue(client) {
