@@ -39,6 +39,8 @@ const MIGRATIONS_DIR = path.join(__dirname, '..', 'migrations');
  * never grow without evidence.
  */
 const REBASELINE = {
+  '012_roles_permissions.sql':
+    'ledger holds the pre-rename revision, whose GRANT ALL ON DATABASE named the database literally; the current text targets current_database() and was applied against the renamed database. Checksum-only re-baseline - the file must NOT be re-executed, because its blanket GRANT SELECT ON ALL TABLES IN SCHEMA auth would hand the migrator role back the SELECT on auth.otp_challenges that migration 103 revoked. The checksum is line-ending sensitive because the runner hashes raw bytes, so this file is kept CRLF on disk like the other migrations that were applied on Windows',
   '045_number_masking.sql':
     'ledger holds the pre-FK/pre-index revision; the current text was applied in this window (index + FK created, verified 41/41)',
   '050_admin_assignment_history.sql':

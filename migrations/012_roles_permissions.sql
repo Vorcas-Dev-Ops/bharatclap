@@ -14,7 +14,15 @@ BEGIN
     END IF;
 END $$;
 
-GRANT ALL ON DATABASE bharatclap_migration_test TO bharatclap_admin;
+-- The grant is bound to the database OID, so it survives a rename, but naming
+-- the database literally would make this file fail on any database that does
+-- not carry that exact name - a throwaway review-branch build, or the
+-- development database under any other name. current_database() keeps the
+-- grant correct wherever this chain is applied.
+DO $$
+BEGIN
+    EXECUTE format('GRANT ALL ON DATABASE %I TO bharatclap_admin', current_database());
+END $$;
 
 -- ══════════════════════════════════════════════════════════════════════
 -- MIGRATOR ROLE (runs data migration scripts, stronger than service roles)
