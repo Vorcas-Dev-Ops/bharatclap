@@ -1,5 +1,5 @@
 -- g4a_scope_pricing_evidence.sql
--- Gate 4A real-database evidence. Run against bharatclap_migration_test with
+-- Gate 4A real-database evidence. Run against bharatclap with
 -- ON_ERROR_STOP=0 so the NEGATIVE probes (unique conflict, immutability
 -- trigger, bad CAS) print their real Postgres errors instead of aborting.
 -- The rehearsal DB is schema-only, so each section seeds its own fixture

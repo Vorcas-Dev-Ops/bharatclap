@@ -10,7 +10,7 @@
  */
 import { Client } from 'pg';
 
-const PG_URL = process.env.PG_URL || 'postgresql://postgres:postgres@localhost:5432/bharatclap_migration_test';
+const PG_URL = process.env.PG_URL || 'postgresql://postgres:postgres@localhost:5432/bharatclap';
 
 interface QueryTest {
   name: string;

@@ -1,4 +1,4 @@
--- Live rehearsal of migration 070 invariants against bharatclap_migration_test.
+-- Live rehearsal of migration 070 invariants against bharatclap.
 -- Proves: 'reschedule' kind accepted, one-open partial index enforced, snapshot
 -- reschedule_fee column present + writable, policy seed/versioning.
 \set ON_ERROR_STOP off

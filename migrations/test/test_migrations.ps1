@@ -8,7 +8,7 @@ param(
     [string]$PgPassword = "postgres",
     [string]$PgHost = "localhost",
     [int]$PgPort = 5432,
-    [string]$DbName = "bharatclap_migration_test"
+    [string]$DbName = "bharatclap"
 )
 
 $env:PGPASSWORD = $PgPassword

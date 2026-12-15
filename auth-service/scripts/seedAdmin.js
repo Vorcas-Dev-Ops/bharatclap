@@ -7,7 +7,7 @@ dotenv.config({ path: path.resolve(__dirname, '../../.env') });
 const { Pool } = require('pg');
 const bcrypt = require('bcryptjs');
 
-const pgUri = process.env.DATABASE_URL || process.env.PG_URI || 'postgresql://postgres:postgres@localhost:5432/bharatclap_migration_test';
+const pgUri = process.env.DATABASE_URL || process.env.PG_URI || 'postgresql://postgres:postgres@localhost:5432/bharatclap';
 
 /**
  * Bootstrap the FIRST administrator.

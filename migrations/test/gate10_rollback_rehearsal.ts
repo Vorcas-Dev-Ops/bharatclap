@@ -25,7 +25,7 @@ const PG_HOST = process.env.PG_HOST || 'localhost';
 const PG_PORT = process.env.PG_PORT || '5432';
 const PG_USER = process.env.PG_USER || 'postgres';
 const PG_PASSWORD = process.env.PG_PASSWORD || 'postgres';
-const SOURCE_DB = process.env.PG_DB || 'bharatclap_migration_test';
+const SOURCE_DB = process.env.PG_DB || 'bharatclap';
 const ROLLBACK_DB = 'bharatclap_rollback_test';
 
 const DUMP_DIR = path.resolve(__dirname, 'tmp');

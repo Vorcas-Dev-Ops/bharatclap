@@ -37,7 +37,7 @@ import {
 const DB_URL =
   process.env.TEST_DATABASE_URL ||
   process.env.PG_URI ||
-  'postgresql://postgres:postgres@localhost:5432/bharatclap_migration_test';
+  'postgresql://postgres:postgres@localhost:5432/bharatclap';
 
 /** Every fixture row and webhook event carries this prefix so cleanup is exact. */
 const FIXTURE_PREFIX = 'TEST-RAZORPAYX-';

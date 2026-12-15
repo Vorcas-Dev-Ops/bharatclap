@@ -29,7 +29,7 @@ export const DEFAULT_PG_QUERY_TIMEOUT_MS = 20000;
  * ponytail: this literal was spelled out in every service copy of the
  * connection helper; it is the single source of truth now.
  */
-export const DEFAULT_PG_DATABASE = 'bharatclap_migration_test';
+export const DEFAULT_PG_DATABASE = 'bharatclap';
 
 /**
  * Fallback connection string for a local Postgres.

@@ -20,7 +20,7 @@ import assert from 'assert';
 import Redis from 'ioredis';
 import crypto from 'crypto';
 
-const PG_URL = process.env.PG_URL || 'postgresql://postgres:postgres@localhost:5432/bharatclap_migration_test';
+const PG_URL = process.env.PG_URL || 'postgresql://postgres:postgres@localhost:5432/bharatclap';
 const REDIS_URL = process.env.REDIS_URL || 'redis://127.0.0.1:6379';
 
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));

@@ -31,7 +31,7 @@ require(path.resolve(__dirname, '../auth-service/node_modules/dotenv')).config({
   path: path.resolve(__dirname, '../auth-service/.env'),
 });
 
-const PG_URI = process.env.PG_URI || 'postgresql://postgres:postgres@localhost:5432/bharatclap_migration_test';
+const PG_URI = process.env.PG_URI || 'postgresql://postgres:postgres@localhost:5432/bharatclap';
 const GATEWAY = process.env.GATEWAY_URL || 'http://127.0.0.1:5000';
 const AUTH = process.env.AUTH_SERVICE_URL || 'http://127.0.0.1:5001';
 const BASE = process.env.OTP_TARGET === 'direct' ? AUTH : GATEWAY;

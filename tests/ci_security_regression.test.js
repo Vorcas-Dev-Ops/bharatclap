@@ -5,7 +5,7 @@ const jwt = require(path.resolve(__dirname, '../auth-service/node_modules/jsonwe
 const { Pool } = require(path.resolve(__dirname, '../provider-service/node_modules/pg'));
 
 const pool = new Pool({
-  connectionString: process.env.DATABASE_URL || 'postgresql://postgres:postgres@localhost:5432/bharatclap_migration_test'
+  connectionString: process.env.DATABASE_URL || 'postgresql://postgres:postgres@localhost:5432/bharatclap'
 });
 
 const JWT_SECRET = process.env.JWT_SECRET;

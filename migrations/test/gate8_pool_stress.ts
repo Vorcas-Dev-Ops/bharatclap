@@ -12,7 +12,7 @@
 import { Pool } from 'pg';
 import assert from 'assert';
 
-const PG_URL = process.env.PG_URL || 'postgresql://postgres:postgres@localhost:5432/bharatclap_migration_test';
+const PG_URL = process.env.PG_URL || 'postgresql://postgres:postgres@localhost:5432/bharatclap';
 const CONCURRENT_WORKERS = 50;
 const OPERATIONS_PER_WORKER = 20;
 const POOL_SIZE = 10; // intentionally small to test pool pressure

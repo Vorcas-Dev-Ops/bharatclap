@@ -154,7 +154,7 @@ Route prefixes mounted by each service (from each `src/app.ts`):
 ## 3.3 Database overview
 
 One PostgreSQL database, split into schemas. Dev default DB is
-`bharatclap_migration_test` (from `PG_URI`). Do **not** rely on `DATABASE_URL`
+`bharatclap` (from `PG_URI`). Do **not** rely on `DATABASE_URL`
 alone in dev — it falls back to OS-user defaults and fails.
 
 Core money/lifecycle tables and how they relate:
@@ -727,7 +727,7 @@ the target environment.
 
 | Env | Where | DB | Notes |
 |---|---|---|---|
-| Local dev | this repo + Flutter repo | PostgreSQL on `127.0.0.1:5432`, default DB `bharatclap_migration_test`; Redis `127.0.0.1:6379` | Use `PG_URI` from each service `.env` |
+| Local dev | this repo + Flutter repo | PostgreSQL on `127.0.0.1:5432`, default DB `bharatclap`; Redis `127.0.0.1:6379` | Use `PG_URI` from each service `.env` |
 | Staging | UNVERIFIED (not in repo) | placeholder `<staging-db>` | see `docs/deploy-checklist-bank-verification.md` |
 | Prod | UNVERIFIED | placeholder | never clone dev into prod |
 

@@ -94,7 +94,7 @@ const run = async () => {
     process.exit(1);
   }
 
-  const pgUrl = process.env.DATABASE_URL || process.env.PG_URL || 'postgresql://postgres:postgres@localhost:5432/bharatclap_migration_test';
+  const pgUrl = process.env.DATABASE_URL || process.env.PG_URL || 'postgresql://postgres:postgres@localhost:5432/bharatclap';
   const client = new Client({ connectionString: pgUrl });
   await client.connect();
   // A migration may legitimately take minutes (an index build on a large

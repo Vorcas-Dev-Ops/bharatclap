@@ -4,7 +4,7 @@
 # Proves FOR UPDATE serialization works across real concurrent connections.
 
 $env:PGPASSWORD = "postgres"
-$db = "bharatclap_migration_test"
+$db = "bharatclap"
 $testDir = $PSScriptRoot
 
 Write-Host "`n=== TRUE TWO-CONNECTION CONCURRENCY TEST ===" -ForegroundColor Cyan

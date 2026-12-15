@@ -33,7 +33,7 @@ const CFG = {
   port: Number(process.env.PGPORT || 5432),
   user: process.env.PGUSER || 'postgres',
   password: process.env.PGPASSWORD || 'postgres',
-  database: process.env.PGDATABASE || 'bharatclap_migration_test',
+  database: process.env.PGDATABASE || 'bharatclap',
 };
 const BASE = process.env.G4A_HTTP_BASE || 'http://127.0.0.1:5014';
 

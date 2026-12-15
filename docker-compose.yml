@@ -22,7 +22,7 @@ services:
     container_name: bharatclap-postgres
     restart: unless-stopped
     environment:
-      POSTGRES_DB: bharatclap_migration_test
+      POSTGRES_DB: bharatclap
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: postgres
     # pg_stat_statements only records anything when the module is preloaded:
@@ -54,7 +54,7 @@ services:
     networks:
       - bharatclap-network
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres -d bharatclap_migration_test"]
+      test: ["CMD-SHELL", "pg_isready -U postgres -d bharatclap"]
       interval: 5s
       timeout: 5s
       retries: 5
@@ -117,7 +117,7 @@ services:
       - DB_PORT=5432
       - DB_USER=postgres
       - DB_PASSWORD=postgres
-      - DB_NAME=bharatclap_migration_test
+      - DB_NAME=bharatclap
       # Plain password in that generated list: PgBouncer then has what it
       # needs to authenticate against a scram-sha-256 backend (the PostgreSQL
       # 16 default). With an md5 hash it could not.
@@ -135,7 +135,7 @@ services:
     networks:
       - bharatclap-network
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -p 6432 -U postgres -d bharatclap_migration_test"]
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -p 6432 -U postgres -d bharatclap"]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -164,8 +164,8 @@ services:
       # below). Pool budget: nine services x 8 connections = 72 of the
       # server's 100 max_connections; PG_POOL_MAX=4 is the right value when
       # the pooler does the multiplexing.
-      - DATABASE_URL=postgresql://postgres:postgres@${PG_ROUTE_HOST:-postgres}:${PG_ROUTE_PORT:-5432}/bharatclap_migration_test
-      - PG_URI=postgresql://postgres:postgres@${PG_ROUTE_HOST:-postgres}:${PG_ROUTE_PORT:-5432}/bharatclap_migration_test
+      - DATABASE_URL=postgresql://postgres:postgres@${PG_ROUTE_HOST:-postgres}:${PG_ROUTE_PORT:-5432}/bharatclap
+      - PG_URI=postgresql://postgres:postgres@${PG_ROUTE_HOST:-postgres}:${PG_ROUTE_PORT:-5432}/bharatclap
       - PG_POOL_MAX=${PG_POOL_MAX:-8}
       - PG_STATEMENT_TIMEOUT_MS=${PG_STATEMENT_TIMEOUT_MS:-15000}
       - PG_QUERY_TIMEOUT_MS=${PG_QUERY_TIMEOUT_MS:-20000}
@@ -211,8 +211,8 @@ services:
       - PORT=5002
       - NODE_ENV=${NODE_ENV:?NODE_ENV must be set explicitly in the repo-root .env (development|staging|production)}
       - UPLOADS_DIR=/app/service/uploads
-      - DATABASE_URL=postgresql://postgres:postgres@${PG_ROUTE_HOST:-postgres}:${PG_ROUTE_PORT:-5432}/bharatclap_migration_test
-      - PG_URI=postgresql://postgres:postgres@${PG_ROUTE_HOST:-postgres}:${PG_ROUTE_PORT:-5432}/bharatclap_migration_test
+      - DATABASE_URL=postgresql://postgres:postgres@${PG_ROUTE_HOST:-postgres}:${PG_ROUTE_PORT:-5432}/bharatclap
+      - PG_URI=postgresql://postgres:postgres@${PG_ROUTE_HOST:-postgres}:${PG_ROUTE_PORT:-5432}/bharatclap
       - PG_POOL_MAX=${PG_POOL_MAX:-8}
       - PG_STATEMENT_TIMEOUT_MS=${PG_STATEMENT_TIMEOUT_MS:-15000}
       - PG_QUERY_TIMEOUT_MS=${PG_QUERY_TIMEOUT_MS:-20000}
@@ -244,8 +244,8 @@ services:
     environment:
       - PORT=5003
       - NODE_ENV=${NODE_ENV:?NODE_ENV must be set explicitly in the repo-root .env (development|staging|production)}
-      - DATABASE_URL=postgresql://postgres:postgres@${PG_ROUTE_HOST:-postgres}:${PG_ROUTE_PORT:-5432}/bharatclap_migration_test
-      - PG_URI=postgresql://postgres:postgres@${PG_ROUTE_HOST:-postgres}:${PG_ROUTE_PORT:-5432}/bharatclap_migration_test
+      - DATABASE_URL=postgresql://postgres:postgres@${PG_ROUTE_HOST:-postgres}:${PG_ROUTE_PORT:-5432}/bharatclap
+      - PG_URI=postgresql://postgres:postgres@${PG_ROUTE_HOST:-postgres}:${PG_ROUTE_PORT:-5432}/bharatclap
       - PG_POOL_MAX=${PG_POOL_MAX:-8}
       - PG_STATEMENT_TIMEOUT_MS=${PG_STATEMENT_TIMEOUT_MS:-15000}
       - PG_QUERY_TIMEOUT_MS=${PG_QUERY_TIMEOUT_MS:-20000}
@@ -303,8 +303,8 @@ services:
     environment:
       - PORT=5004
       - NODE_ENV=${NODE_ENV:?NODE_ENV must be set explicitly in the repo-root .env (development|staging|production)}
-      - DATABASE_URL=postgresql://postgres:postgres@${PG_ROUTE_HOST:-postgres}:${PG_ROUTE_PORT:-5432}/bharatclap_migration_test
-      - PG_URI=postgresql://postgres:postgres@${PG_ROUTE_HOST:-postgres}:${PG_ROUTE_PORT:-5432}/bharatclap_migration_test
+      - DATABASE_URL=postgresql://postgres:postgres@${PG_ROUTE_HOST:-postgres}:${PG_ROUTE_PORT:-5432}/bharatclap
+      - PG_URI=postgresql://postgres:postgres@${PG_ROUTE_HOST:-postgres}:${PG_ROUTE_PORT:-5432}/bharatclap
       - PG_POOL_MAX=${PG_POOL_MAX:-8}
       - PG_STATEMENT_TIMEOUT_MS=${PG_STATEMENT_TIMEOUT_MS:-15000}
       - PG_QUERY_TIMEOUT_MS=${PG_QUERY_TIMEOUT_MS:-20000}
@@ -353,8 +353,8 @@ services:
     environment:
       - PORT=5005
       - NODE_ENV=${NODE_ENV:?NODE_ENV must be set explicitly in the repo-root .env (development|staging|production)}
-      - DATABASE_URL=postgresql://postgres:postgres@${PG_ROUTE_HOST:-postgres}:${PG_ROUTE_PORT:-5432}/bharatclap_migration_test
-      - PG_URI=postgresql://postgres:postgres@${PG_ROUTE_HOST:-postgres}:${PG_ROUTE_PORT:-5432}/bharatclap_migration_test
+      - DATABASE_URL=postgresql://postgres:postgres@${PG_ROUTE_HOST:-postgres}:${PG_ROUTE_PORT:-5432}/bharatclap
+      - PG_URI=postgresql://postgres:postgres@${PG_ROUTE_HOST:-postgres}:${PG_ROUTE_PORT:-5432}/bharatclap
       - PG_POOL_MAX=${PG_POOL_MAX:-8}
       - PG_STATEMENT_TIMEOUT_MS=${PG_STATEMENT_TIMEOUT_MS:-15000}
       - PG_QUERY_TIMEOUT_MS=${PG_QUERY_TIMEOUT_MS:-20000}
@@ -389,8 +389,8 @@ services:
     environment:
       - PORT=5006
       - NODE_ENV=${NODE_ENV:?NODE_ENV must be set explicitly in the repo-root .env (development|staging|production)}
-      - DATABASE_URL=postgresql://postgres:postgres@${PG_ROUTE_HOST:-postgres}:${PG_ROUTE_PORT:-5432}/bharatclap_migration_test
-      - PG_URI=postgresql://postgres:postgres@${PG_ROUTE_HOST:-postgres}:${PG_ROUTE_PORT:-5432}/bharatclap_migration_test
+      - DATABASE_URL=postgresql://postgres:postgres@${PG_ROUTE_HOST:-postgres}:${PG_ROUTE_PORT:-5432}/bharatclap
+      - PG_URI=postgresql://postgres:postgres@${PG_ROUTE_HOST:-postgres}:${PG_ROUTE_PORT:-5432}/bharatclap
       - PG_POOL_MAX=${PG_POOL_MAX:-8}
       - PG_STATEMENT_TIMEOUT_MS=${PG_STATEMENT_TIMEOUT_MS:-15000}
       - PG_QUERY_TIMEOUT_MS=${PG_QUERY_TIMEOUT_MS:-20000}
@@ -421,8 +421,8 @@ services:
     environment:
       - PORT=5007
       - NODE_ENV=${NODE_ENV:?NODE_ENV must be set explicitly in the repo-root .env (development|staging|production)}
-      - DATABASE_URL=postgresql://postgres:postgres@${PG_ROUTE_HOST:-postgres}:${PG_ROUTE_PORT:-5432}/bharatclap_migration_test
-      - PG_URI=postgresql://postgres:postgres@${PG_ROUTE_HOST:-postgres}:${PG_ROUTE_PORT:-5432}/bharatclap_migration_test
+      - DATABASE_URL=postgresql://postgres:postgres@${PG_ROUTE_HOST:-postgres}:${PG_ROUTE_PORT:-5432}/bharatclap
+      - PG_URI=postgresql://postgres:postgres@${PG_ROUTE_HOST:-postgres}:${PG_ROUTE_PORT:-5432}/bharatclap
       - PG_POOL_MAX=${PG_POOL_MAX:-8}
       - PG_STATEMENT_TIMEOUT_MS=${PG_STATEMENT_TIMEOUT_MS:-15000}
       - PG_QUERY_TIMEOUT_MS=${PG_QUERY_TIMEOUT_MS:-20000}
@@ -455,8 +455,8 @@ services:
     environment:
       - PORT=5008
       - NODE_ENV=${NODE_ENV:?NODE_ENV must be set explicitly in the repo-root .env (development|staging|production)}
-      - DATABASE_URL=postgresql://postgres:postgres@${PG_ROUTE_HOST:-postgres}:${PG_ROUTE_PORT:-5432}/bharatclap_migration_test
-      - PG_URI=postgresql://postgres:postgres@${PG_ROUTE_HOST:-postgres}:${PG_ROUTE_PORT:-5432}/bharatclap_migration_test
+      - DATABASE_URL=postgresql://postgres:postgres@${PG_ROUTE_HOST:-postgres}:${PG_ROUTE_PORT:-5432}/bharatclap
+      - PG_URI=postgresql://postgres:postgres@${PG_ROUTE_HOST:-postgres}:${PG_ROUTE_PORT:-5432}/bharatclap
       - PG_POOL_MAX=${PG_POOL_MAX:-8}
       - PG_STATEMENT_TIMEOUT_MS=${PG_STATEMENT_TIMEOUT_MS:-15000}
       - PG_QUERY_TIMEOUT_MS=${PG_QUERY_TIMEOUT_MS:-20000}

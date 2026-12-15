@@ -20,7 +20,7 @@ install; on the server use the container instead
       That report's Step 1 + Step 2 approvals are the prerequisite for using the
       runner at all on a database that already has those rows.
 - [ ] **Never deploy by cloning the dev database.** A `pg_dump`/restore of
-      `bharatclap_migration_test` carries both bad ledger rows *and* the missing
+      `bharatclap` carries both bad ledger rows *and* the missing
       `masking.call_sessions_booking_id_fkey` FK. Provision staging/prod from
       `migrations/*.sql` (fresh runner run) or from a known-good dump
       (`bharatclap_rehearsal` / `bharatclap_g4a_fresh` are clean on 045/050).

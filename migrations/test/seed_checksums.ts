@@ -5,7 +5,7 @@ import crypto from 'crypto';
 import { Client } from 'pg';
 
 const main = async () => {
-  const pgUrl = process.env.PG_URL || 'postgresql://postgres:postgres@localhost:5432/bharatclap_migration_test';
+  const pgUrl = process.env.PG_URL || 'postgresql://postgres:postgres@localhost:5432/bharatclap';
   const client = new Client({ connectionString: pgUrl });
   await client.connect();
 

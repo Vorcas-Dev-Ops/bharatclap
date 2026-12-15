@@ -1,5 +1,5 @@
 -- constraint_tests.sql
--- Run directly with psql: psql -U postgres -d bharatclap_migration_test -f constraint_tests.sql
+-- Run directly with psql: psql -U postgres -d bharatclap -f constraint_tests.sql
 -- 16 tests covering CHECK, UNIQUE, FK, immutability, accounting, triggers
 
 -- Test 1: Invalid user role

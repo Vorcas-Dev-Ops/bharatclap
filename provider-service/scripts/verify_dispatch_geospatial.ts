@@ -217,7 +217,7 @@ const main = async () => {
   pool = getDb();
 
   const dbName = (await pool.query('SELECT current_database() AS d')).rows[0].d;
-  if (dbName !== 'bharatclap_migration_test') {
+  if (dbName !== 'bharatclap') {
     throw new Error(`Refusing to run the verification against ${dbName}`);
   }
 

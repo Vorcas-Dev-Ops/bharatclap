@@ -11,7 +11,7 @@ import { Client, Pool } from 'pg';
 import assert from 'assert';
 import { classifyPgError, withPgRetry } from '../../shared/src/utils/pgErrors';
 
-const PG_URL = process.env.PG_URL || 'postgresql://postgres:postgres@localhost:5432/bharatclap_migration_test';
+const PG_URL = process.env.PG_URL || 'postgresql://postgres:postgres@localhost:5432/bharatclap';
 
 const main = async () => {
   console.log('\n═══ Gate 3: Retry/Idempotency Test ═══\n');

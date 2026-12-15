@@ -39,7 +39,7 @@ const CFG = {
   port: Number(process.env.PGPORT || 5432),
   user: process.env.PGUSER || 'postgres',
   password: process.env.PGPASSWORD || 'postgres',
-  database: process.env.PGDATABASE || 'bharatclap_migration_test',
+  database: process.env.PGDATABASE || 'bharatclap',
 };
 const PREP = Number(process.env.AMENDMENT_SERVICE_PREP_BUFFER_MINUTES) || 15;
 

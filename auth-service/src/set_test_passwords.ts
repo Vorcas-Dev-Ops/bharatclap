@@ -2,7 +2,7 @@ import bcrypt from 'bcryptjs';
 import { Client } from 'pg';
 
 async function run() {
-  const c = new Client('postgresql://postgres:postgres@localhost:5432/bharatclap_migration_test');
+  const c = new Client('postgresql://postgres:postgres@localhost:5432/bharatclap');
   await c.connect();
   const hash = await bcrypt.hash('TestPassword123!', 10);
   await c.query('UPDATE auth.users SET password_hash = $1 WHERE id = $2 OR id = $3', [

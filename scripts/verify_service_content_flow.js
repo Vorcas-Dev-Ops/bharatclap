@@ -25,7 +25,7 @@ const pool = new Pool({
   connectionString:
     process.env.PG_URI ||
     process.env.DATABASE_URL ||
-    'postgresql://postgres:postgres@localhost:5432/bharatclap_migration_test',
+    'postgresql://postgres:postgres@localhost:5432/bharatclap',
 });
 
 /** The category rows the home page features (frontend ServiceSections FEATURED_SLUGS). */

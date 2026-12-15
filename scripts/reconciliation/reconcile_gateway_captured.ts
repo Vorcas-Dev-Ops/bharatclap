@@ -11,7 +11,7 @@ const pool = new Pool({
   port: parseInt(process.env.PGPORT || '5432', 10),
   user: process.env.PGUSER || 'postgres',
   password: process.env.PGPASSWORD || 'postgres',
-  database: process.env.PGDATABASE || 'bharatclap_migration_test',
+  database: process.env.PGDATABASE || 'bharatclap',
 });
 
 const razorpay = new Razorpay({
