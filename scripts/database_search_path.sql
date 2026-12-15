@@ -35,13 +35,13 @@
 
 DO $$
 BEGIN
-  IF EXISTS (SELECT 1 FROM pg_database WHERE datname = 'bharatclap_migration_test') THEN
-    EXECUTE 'ALTER DATABASE bharatclap_migration_test '
+  IF EXISTS (SELECT 1 FROM pg_database WHERE datname = 'bharatclap') THEN
+    EXECUTE 'ALTER DATABASE bharatclap '
          || 'SET search_path TO public, auth, catalog, booking, provider, payment, '
          || 'accounting, notification, masking, logs, migration';
-    RAISE NOTICE 'search_path set on bharatclap_migration_test';
+    RAISE NOTICE 'search_path set on bharatclap';
   ELSE
-    RAISE NOTICE 'bharatclap_migration_test does not exist - nothing to configure';
+    RAISE NOTICE 'bharatclap does not exist - nothing to configure';
   END IF;
 END
 $$;

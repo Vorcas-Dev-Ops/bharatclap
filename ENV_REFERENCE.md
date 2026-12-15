@@ -14,8 +14,8 @@ This document lists all environment variables used by BharatClap microservices a
 | `NODE_ENV` | Environment stage (`development`, `production`, `test`) | `development` | Yes |
 | `PORT` | HTTP Port for the service | Service specific | Yes |
 | `SERVICE_NAME` | Identifier used in structured JSON logs | Service specific | Yes |
-| `PG_URI` | PostgreSQL connection string (only datastore) | `postgresql://postgres:postgres@127.0.0.1:5432/bharatclap_migration_test` | Yes |
-| `DATABASE_URL` | Alternative alias for `PG_URI`, read first by `createPgPool()` | `postgresql://postgres:postgres@127.0.0.1:5432/bharatclap_migration_test` | No |
+| `PG_URI` | PostgreSQL connection string (only datastore) | `postgresql://postgres:postgres@127.0.0.1:5432/bharatclap` | Yes |
+| `DATABASE_URL` | Alternative alias for `PG_URI`, read first by `createPgPool()` | `postgresql://postgres:postgres@127.0.0.1:5432/bharatclap` | No |
 | `REDIS_URL` | Redis connection URL | `redis://127.0.0.1:6379` | Yes |
 | `JWT_SECRET` | Secret key for signing JWT access tokens | `dev_jwt_secret_key` | **Yes (32+ chars)** |
 | `JWT_REFRESH_SECRET` | Secret key for signing JWT refresh tokens | `dev_jwt_refresh_secret` | **Yes (32+ chars)** |
@@ -43,7 +43,7 @@ in `public` and reports an empty database. The database therefore carries a
 database-level `search_path` that lists every application schema:
 
 ```sql
-ALTER DATABASE bharatclap_migration_test
+ALTER DATABASE bharatclap
   SET search_path TO public, auth, catalog, booking, provider, payment,
                     accounting, notification, masking, logs, migration;
 ```

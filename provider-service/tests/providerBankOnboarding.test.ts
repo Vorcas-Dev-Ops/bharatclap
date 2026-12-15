@@ -33,7 +33,7 @@ import { encrypt } from '@bharatclap/shared';
 const DB_URL =
   process.env.TEST_DATABASE_URL ||
   process.env.PG_URI ||
-  'postgresql://postgres:postgres@localhost:5432/bharatclap_migration_test';
+  'postgresql://postgres:postgres@localhost:5432/bharatclap';
 
 /**
  * provider-service builds its own pool from PG_URI/DATABASE_URL the first time

@@ -20,7 +20,7 @@ import { Pool, Client } from 'pg';
 import assert from 'assert';
 
 const PG_URL = process.env.PG_URL
-  || 'postgresql://postgres:postgres@localhost:5432/bharatclap_migration_test';
+  || 'postgresql://postgres:postgres@localhost:5432/bharatclap';
 
 const main = async () => {
   console.log('\n═══ Cancel → Refund Outbox → Exactly One Refund ═══\n');
