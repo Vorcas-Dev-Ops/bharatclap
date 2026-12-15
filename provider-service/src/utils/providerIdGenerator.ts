@@ -46,6 +46,12 @@ export function resolveCategoryCode(
 
 /**
  * Generates an enterprise unique Provider ID (e.g. BC-ELE-000001) atomically.
+ *
+ * The sequence number comes from the highest code already in use, not from a
+ * row count: a count hands out a number that is already taken when a code was
+ * released or when two partners are provisioned at the same moment, and
+ * ux_provider_code is a unique index, so a collision aborts the call and the
+ * partner ends up without an ID. A collision is retried with the next number.
  */
 export async function generateProviderCode(
   providerId: string,
@@ -55,24 +61,48 @@ export async function generateProviderCode(
   const db = getDb();
   const { categoryCode } = resolveCategoryCode(categoryName);
 
-  // Count existing provider codes for suffix
-  const countRes = await db.query(
-    `SELECT COUNT(*)::int AS count FROM provider.providers WHERE provider_code IS NOT NULL`
-  );
-  const nextSeq = (Number(countRes.rows[0]?.count) || 0) + 1;
-  const seqFormatted = String(nextSeq).padStart(6, '0');
-  const generatedCode = `${tenantPrefix}-${categoryCode}-${seqFormatted}`;
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const seqRes = await db.query(
+      `SELECT COALESCE(MAX((regexp_match(provider_code, '([0-9]+)$'))[1]::int), 0)::int AS max_seq
+       FROM provider.providers
+       WHERE provider_code IS NOT NULL`
+    );
+    const nextSeq = (Number(seqRes.rows[0]?.max_seq) || 0) + 1 + attempt;
+    const seqFormatted = String(nextSeq).padStart(6, '0');
+    const generatedCode = `${tenantPrefix}-${categoryCode}-${seqFormatted}`;
 
-  await db.query(
-    `UPDATE provider.providers
-     SET provider_code = $1,
-         updated_at = NOW()
-     WHERE (id = public.try_uuid($2) OR legacy_mongo_id = $2)
-       AND provider_code IS NULL`,
-    [generatedCode, providerId]
-  );
+    try {
+      const updateRes = await db.query(
+        `UPDATE provider.providers
+         SET provider_code = $1,
+             updated_at = NOW()
+         WHERE (id = public.try_uuid($2) OR legacy_mongo_id = $2)
+           AND provider_code IS NULL
+         RETURNING provider_code`,
+        [generatedCode, providerId]
+      );
 
-  return generatedCode;
+      if (updateRes.rowCount === 0) {
+        // Someone else already issued a code for this partner -- keep theirs.
+        const current = await db.query(
+          `SELECT provider_code FROM provider.providers
+           WHERE (id = public.try_uuid($1) OR legacy_mongo_id = $1)
+           LIMIT 1`,
+          [providerId]
+        );
+        return current.rows[0]?.provider_code || generatedCode;
+      }
+
+      return generatedCode;
+    } catch (err: any) {
+      // 23505 = unique_violation: the number was taken between the sequence
+      // lookup and the update. Try the next one.
+      if (err?.code === '23505' && attempt < 4) continue;
+      throw err;
+    }
+  }
+
+  throw new Error(`Could not generate a unique provider_code for ${providerId}`);
 }
 
 export async function backfillProviderCodesBatch(batchSize = 500): Promise<{ processed: number; success: number }> {

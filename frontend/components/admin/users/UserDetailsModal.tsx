@@ -6,11 +6,12 @@ import { createPortal } from 'react-dom';
 import Badge from '../common/Badge';
 import Button from '../common/Button';
 import { User } from '../types';
-import { Mail, Phone, Calendar, Shield, History, MessageSquare, AlertCircle, ExternalLink, User as UserIcon, X, RefreshCcw } from 'lucide-react';
+import { Mail, Phone, Calendar, Shield, History, MessageSquare, AlertCircle, ExternalLink, User as UserIcon, X } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 
 import { API_URL, apiClient } from '@/config/api';
 import { authHeaders } from "@/utils/sessionToken";
+import ServiceIconsLoader from '@/components/common/ServiceIconsLoader';
 
 interface UserDetailsModalProps {
   user: any;
@@ -158,7 +159,7 @@ const UserDetailsModal: React.FC<UserDetailsModalProps> = ({ user, isOpen, onClo
             >
               {loading ? (
                 <div className="flex flex-col items-center justify-center py-20 gap-4">
-                  <RefreshCcw size={40} className="text-blue-500 animate-spin opacity-50" />
+                  <ServiceIconsLoader size={64} />
                   <p className="text-[10px] font-black text-blue-600 uppercase tracking-[0.2em] animate-pulse">Accessing Encrypted Records...</p>
                 </div>
               ) : (

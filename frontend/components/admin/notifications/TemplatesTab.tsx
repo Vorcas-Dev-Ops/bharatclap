@@ -14,6 +14,7 @@ import {
   CheckCircle2
 } from 'lucide-react';
 import { authHeaders } from "@/utils/sessionToken";
+import { NOTIFICATION_APP_FILTERS, type NotificationAppFilter } from '@/lib/labels';
 
 interface NotificationTemplate {
   id: string;
@@ -34,8 +35,8 @@ interface TemplatesTabProps {
 
 export default function TemplatesTab({ onUseTemplate }: TemplatesTabProps) {
   const [templates, setTemplates] = useState<NotificationTemplate[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [appFilter, setAppFilter] = useState<'all' | 'customer' | 'partner'>('all');
+  const [, setLoading] = useState(true);
+  const [appFilter, setAppFilter] = useState<NotificationAppFilter>('all');
   const [search, setSearch] = useState('');
 
   useEffect(() => {
@@ -66,15 +67,6 @@ export default function TemplatesTab({ onUseTemplate }: TemplatesTabProps) {
     return matchesApp && matchesSearch;
   });
 
-  if (loading) {
-    return (
-      <div className="bg-white rounded-2xl p-12 border border-slate-200 text-center">
-        <RefreshCw className="w-8 h-8 text-indigo-500 animate-spin mx-auto mb-3" />
-        <p className="text-sm font-medium text-slate-500">Loading notification templates...</p>
-      </div>
-    );
-  }
-
   return (
     <div className="space-y-6">
       {/* Header & Controls */}
@@ -87,7 +79,7 @@ export default function TemplatesTab({ onUseTemplate }: TemplatesTabProps) {
         </div>
 
         <div className="flex items-center space-x-2">
-          {(['all', 'customer', 'partner'] as const).map((app) => (
+          {NOTIFICATION_APP_FILTERS.map((app) => (
             <button type="button"
               key={app}
               onClick={() => setAppFilter(app)}

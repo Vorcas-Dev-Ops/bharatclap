@@ -1,10 +1,10 @@
 import { clearBookingCache } from './bookingCacheService';
 import { dispatchBooking } from './bookingDispatchService';
-import { expireJobRequestsForBookings, triggerRefundEvaluationInternal, sendNotification, sendProviderNotification } from '../utils/internalApi';
+import { expireJobRequestsForBookings, triggerRefundEvaluationInternal, sendNotification, sendProviderNotification, cleanupBookingTrackingInternal } from '../utils/internalApi';
 import { RedisKeys } from '../utils/redisKeys';
 import { BookingStatus } from '../constants/enums';
 import redis from '../config/redis';
-import { logSystem, getInternalServiceKey } from '@bharatclap/shared';
+import { logSystem, getInternalServiceKey, withTransaction } from '@bharatclap/shared';
 import { getDb } from '../config/db';
 import { mapBookingRow } from '../repositories/bookingRepository';
 import { logBookingActivity } from '../utils/activityLogger';
@@ -174,12 +174,25 @@ export const processExpiredBookings = async (): Promise<number> => {
             [booking.id, booking.provider_id, booking.accepted_at || booking.created_at, `Service not started within ${graceMinutes}-min grace period`]
           ).catch(() => {});
 
-          await db.query(
-            `INSERT INTO booking.lead_refund_outbox (event_id, booking_id, provider_id, status)
-             VALUES ($1, $2, $3::uuid, 'PENDING')
-             ON CONFLICT (event_id) DO NOTHING`,
-            [`lead_refund_${booking.id}_${booking.provider_id}_timeout`, booking.id, booking.provider_id]
-          ).catch(e => console.error('[TIMEOUT WORKER] Failed to enqueue lead refund outbox:', e.message));
+          // Lock the booking row + insert lead refund in ONE transaction.
+          // FOR UPDATE prevents a concurrent admin cancel from writing its own
+          // lead refund between our status check and the INSERT. The key is
+          // '<booking_id>:<provider_id>' — each provider gets exactly one credit.
+          await withTransaction(db, async (client: any) => {
+            const locked = await client.query(
+              `SELECT status FROM booking.bookings WHERE id = $1 FOR UPDATE`,
+              [booking.id]
+            );
+            const currentStatus = locked.rows[0]?.status;
+            if (currentStatus && !['cancelled', 'rejected', 'completed', 'expired'].includes(currentStatus)) {
+              await client.query(
+                `INSERT INTO booking.lead_refund_outbox (event_id, booking_id, provider_id, status)
+                 VALUES ($1, $2, $3::uuid, 'PENDING')
+                 ON CONFLICT (event_id) DO NOTHING`,
+                [`${booking.id}:${booking.provider_id}`, booking.id, booking.provider_id]
+              );
+            }
+          }).catch(e => console.error('[TIMEOUT WORKER] Failed to enqueue lead refund outbox:', e.message));
 
           await logBookingActivity(
             booking.id,
@@ -273,6 +286,114 @@ export const processExpiredBookings = async (): Promise<number> => {
       } catch (err: any) {
         console.error(`[TIMEOUT WORKER ERROR] Failed processing expired booking ${booking.id}:`, err.message);
       }
+    }
+
+    // 3b. Rejected bookings that haven't been reassigned within the timeout.
+    //
+    // When a provider rejects, the lifecycle handler sets status =
+    // 'provider_searching' + rejected_at = NOW() + provider_search_expires_at
+    // to the configured deadline. If no replacement provider has been assigned
+    // by then, we cancel with a FULL refund (the platform failed to find a
+    // partner — the customer should not pay).
+    try {
+      const rejectionTimeoutMin = Number(process.env.REJECTED_REASSIGNMENT_TIMEOUT_MINUTES) || 15;
+      const rejectionCutoff = new Date(now.getTime() - rejectionTimeoutMin * 60 * 1000);
+
+      const rejectedRes = await db.query(
+        `SELECT * FROM booking.bookings
+         WHERE rejected_at IS NOT NULL
+           AND rejected_at < $1
+           AND status IN ('provider_searching', 'rejected')
+           AND provider_id IS NULL
+           AND deleted_at IS NULL`,
+        [rejectionCutoff]
+      );
+
+      for (const row of rejectedRes.rows) {
+        const booking = mapBookingRow(row);
+        const ownerToken = `${WORKER_ID}_${Date.now()}`;
+        const lockKey = `timeout:rejected:${booking.id}`;
+
+        try {
+          const acquired = await redis.set(lockKey, ownerToken, 'EX', 120, 'NX').catch(() => null);
+          if (!acquired) continue;
+
+          const isPaid = booking.payment_status === 'paid' || booking.payment_status === 'completed';
+
+          // Lock the booking row + cancel + write refund outbox in one
+          // transaction. FOR UPDATE prevents a concurrent dispatch write-back
+          // from assigning a provider between our status check and the cancel.
+          await withTransaction(db, async (client: any) => {
+            const locked = await client.query(
+              `SELECT id, status FROM booking.bookings WHERE id = $1 FOR UPDATE`,
+              [booking.id]
+            );
+            const currentStatus = locked.rows[0]?.status;
+            if (!currentStatus || !['provider_searching', 'rejected'].includes(currentStatus)) {
+              return; // A provider was assigned concurrently — skip.
+            }
+
+            await client.query(
+              `UPDATE booking.bookings
+               SET status = 'cancelled',
+                   cancelled_by = 'admin',
+                   cancel_reason = 'No replacement provider found after rejection within timeout',
+                   cancelled_at = NOW(),
+                   provider_id = NULL,
+                   rejected_at = COALESCE(rejected_at, NOW()),
+                   version = version + 1,
+                   updated_at = NOW()
+               WHERE id = $1`,
+              [booking.id]
+            );
+
+            // Full refund — the platform failed to find a replacement.
+            if (isPaid) {
+              await client.query(
+                `INSERT INTO booking.refund_evaluation_outbox
+                   (event_id, booking_id, reason, status)
+                 VALUES ($1, $2::uuid, 'REJECTION_TIMEOUT_FULL_REFUND', 'PENDING')
+                 ON CONFLICT (event_id) DO NOTHING`,
+                [`refund_${booking.id}`, booking.id]
+              );
+            }
+          });
+
+          await clearBookingCache(String(booking.id));
+          await expireJobRequestsForBookings([String(booking.id)]);
+
+          // Tracking cleanup: the booking was cancelled, so its tracking room
+          // must end and every socket must be evicted from it.
+          await cleanupBookingTrackingInternal(String(booking.id))
+            .catch(err => console.error('[TIMEOUT-WORKER] Tracking cleanup failed:', err?.message));
+
+          await sendNotification(
+            String(booking.user_id),
+            'Booking Cancelled',
+            `Your booking ${booking.booking_id} has been cancelled. No replacement provider was found. A full refund has been initiated.`,
+            'booking_alert',
+            { booking_id: booking.id }
+          ).catch(() => {});
+
+          await logBookingActivity(
+            booking.id,
+            'REJECTION_TIMEOUT_CANCELLED',
+            'system',
+            undefined,
+            { rejected_at: row.rejected_at, timeout_minutes: rejectionTimeoutMin, reason: 'No replacement provider found after rejection' }
+          ).catch(() => {});
+
+          console.log(`[TIMEOUT WORKER] ⛔ Booking ${booking.booking_id} cancelled (full refund) — no replacement after rejection.`);
+          processedCount++;
+
+          const currentLock = await redis.get(lockKey);
+          if (currentLock === ownerToken) await redis.del(lockKey);
+        } catch (err: any) {
+          console.error(`[TIMEOUT WORKER ERROR] Failed processing rejected booking ${booking.id}:`, err.message);
+        }
+      }
+    } catch (rejectedErr: any) {
+      console.error('[TIMEOUT WORKER ERROR] Rejected bookings scan failed:', rejectedErr.message);
     }
 
     // 4. Service reminder before scheduled time (60-minute window)

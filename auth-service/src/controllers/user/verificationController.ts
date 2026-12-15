@@ -19,6 +19,7 @@ export { hashOtp };
 import { dispatchOtpDelivery, OtpDeliveryStatus } from '../../services/otpDeliveryService';
 import { issueSession, sessionResponse } from '../../services/sessionService';
 import { buildAccountState, resolveAccountState, AccountPortal } from '../../services/accountStateService';
+import { isOtpPurpose } from '@bharatclap/shared';
 
 // Helper to dynamically get nodemailer transport using current environment variables
 const getTransporter = () => nodemailer.createTransport({
@@ -28,8 +29,6 @@ const getTransporter = () => nodemailer.createTransport({
     pass: process.env.SMTP_PASSWORD,
   },
 });
-
-const ALLOWED_PURPOSES = ['LOGIN_REGISTRATION', 'PHONE_CHANGE', 'PASSWORD_RESET', 'ACCOUNT_DELETION'];
 
 import { normalizeIdentifier, normalizeCanonicalPhone } from '../../utils/phoneUtils';
 export { normalizeIdentifier, normalizeCanonicalPhone };
@@ -52,7 +51,7 @@ export const sendOtp = async (req: Request, res: Response): Promise<void> => {
     }
     const purpose = String(rawPurpose || (mode === 'forgot-password' ? 'PASSWORD_RESET' : 'LOGIN_REGISTRATION')).toUpperCase();
 
-    if (!ALLOWED_PURPOSES.includes(purpose)) {
+    if (!isOtpPurpose(purpose)) {
       res.status(400).json({ message: 'Invalid OTP purpose specified.' });
       return;
     }
@@ -204,7 +203,7 @@ export const verifyOtp = async (req: Request, res: Response): Promise<void> => {
     const safeOtp = String(otp || '').trim();
     const safePurpose = String(rawPurpose || 'LOGIN_REGISTRATION').toUpperCase();
 
-    if (!ALLOWED_PURPOSES.includes(safePurpose)) {
+    if (!isOtpPurpose(safePurpose)) {
       res.status(400).json({ message: 'Invalid OTP purpose.' });
       return;
     }

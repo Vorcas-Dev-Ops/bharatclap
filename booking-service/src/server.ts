@@ -15,6 +15,8 @@ import { startLeadRefundOutboxPoller } from "./services/leadRefundOutboxPoller";
 import { startSettlementOutboxPoller } from "./services/settlementOutboxPoller";
 import { startEventOutboxPoller } from "./services/eventOutboxPoller";
 import { startRatingOutboxPoller } from "./services/ratingOutboxPoller";
+import { startMaskingCommandOutboxPoller } from "./services/maskingCommandOutboxPoller";
+import { startRefundEvalOutboxPoller } from "./services/refundEvalOutboxPoller";
 import { eventBus, validateEnv } from '@bharatclap/shared';
 import redis from './config/redis';
 import { PaymentCollectionAuditRepository } from './repositories/paymentCollectionAuditRepository';
@@ -34,6 +36,8 @@ let outboxTimer: NodeJS.Timeout | null = null;
 let settlementOutboxTimer: NodeJS.Timeout | null = null;
 let eventOutboxTimer: NodeJS.Timeout | null = null;
 let ratingOutboxTimer: NodeJS.Timeout | null = null;
+let maskingCommandOutboxTimer: NodeJS.Timeout | null = null;
+let refundEvalOutboxTimer: NodeJS.Timeout | null = null;
 let maskingScheduler: { interval: NodeJS.Timeout; stop: () => void } | null = null;
 
 const startServer = async () => {
@@ -46,6 +50,8 @@ const startServer = async () => {
   settlementOutboxTimer = startSettlementOutboxPoller();
   eventOutboxTimer = startEventOutboxPoller();
   ratingOutboxTimer = startRatingOutboxPoller();
+  maskingCommandOutboxTimer = startMaskingCommandOutboxPoller();
+  refundEvalOutboxTimer = startRefundEvalOutboxPoller();
   maskingScheduler = startMaskingScheduler();
   startRecoveryJobs();
 
@@ -61,7 +67,7 @@ const startServer = async () => {
     server,
     pgPool: pool,
     queues: [{ close: closeQueue }, { close: () => eventBus.shutdown() }],
-    intervals: [recoveryTimer, outboxTimer, settlementOutboxTimer, eventOutboxTimer, ratingOutboxTimer, maskingScheduler?.interval].filter(Boolean) as NodeJS.Timeout[],
+    intervals: [recoveryTimer, outboxTimer, settlementOutboxTimer, eventOutboxTimer, ratingOutboxTimer, maskingCommandOutboxTimer, maskingScheduler?.interval].filter(Boolean) as NodeJS.Timeout[],
     // stop() also clears the scheduler's pending kickoff timeout
     extraStops: [maskingScheduler?.stop, stopRecurringWorker].filter(Boolean) as Array<() => void>,
   });

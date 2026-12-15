@@ -52,15 +52,24 @@ jest.mock('../src/config/db', () => ({
   getDb: jest.fn(() => ({ query: jest.fn(async () => ({ rows: [] })) })),
 }));
 
-jest.mock('@bharatclap/shared', () => ({
-  __esModule: true,
-  Money: {
-    toPaise: (v: any) => Number(v) * 100,
-    from: (v: any) => v,
-    fromPaise: (p: any) => ({ toDisplay: () => `₹${p / 100}` }),
-  },
-  postPaymentCaptured: jest.fn(async () => undefined),
-}));
+// Everything in the shared barrel stays real except the two members this suite
+// has to control: `Money` (deterministic paise arithmetic) and
+// `postPaymentCaptured` (it writes ledger rows). The webhook-secret resolver
+// has to be the real one - the suite signs the payload with the secret the
+// resolver is supposed to read, so a stubbed resolver would prove nothing.
+jest.mock('@bharatclap/shared', () => {
+  const actual = jest.requireActual('@bharatclap/shared');
+  return {
+    __esModule: true,
+    ...actual,
+    Money: {
+      toPaise: (v: any) => Number(v) * 100,
+      from: (v: any) => v,
+      fromPaise: (p: any) => ({ toDisplay: () => `₹${p / 100}` }),
+    },
+    postPaymentCaptured: jest.fn(async () => undefined),
+  };
+});
 
 import crypto from 'crypto';
 import axios from 'axios';

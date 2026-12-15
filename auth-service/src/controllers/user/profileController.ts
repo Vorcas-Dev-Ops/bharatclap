@@ -6,6 +6,7 @@ import { OtpRepository } from '../../repositories/otpRepository';
 import { getDb } from '../../config/db';
 import { sendProviderNotification } from '../../utils/internalApi';
 import { resolveAccountState, AccountPortal, AccountPortalError } from '../../services/accountStateService';
+import { effectiveAdminPermissions } from '@bharatclap/shared';
 import bcrypt from 'bcryptjs';
 
 // @desc    Get current logged-in user profile
@@ -56,7 +57,21 @@ export const getMe = async (req: AuthRequest, res: Response): Promise<void> => {
       ? await resolveAccountState(userId, portal).catch(() => null)
       : undefined;
 
-    res.json({ ...safeUser, ...(accountState ? { accountState } : {}) });
+    // The admin UI is not allowed to keep its own copy of the permission
+    // rules — that copy drifted from the matrix and made the menu fail OPEN.
+    // The server resolves the effective permissions (role ceiling ∩ per-admin
+    // grants, resolved from the canonical matrix in @bharatclap/shared) and
+    // hands them to the client, so the menu can only ever show what the API
+    // will actually allow. An unknown role resolves to an empty list.
+    const effectivePermissions = isAdmin
+      ? effectiveAdminPermissions({ admin_role: safeUser.admin_role, permissions: safeUser.permissions })
+      : undefined;
+
+    res.json({
+      ...safeUser,
+      ...(effectivePermissions ? { effective_permissions: effectivePermissions } : {}),
+      ...(accountState ? { accountState } : {}),
+    });
   } catch (error: any) {
     res.status(500).json({ message: error.message });
   }

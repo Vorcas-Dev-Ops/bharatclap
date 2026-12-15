@@ -6,6 +6,8 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { authFetch } from '@/utils/authFetch';
 import { API_URL } from '@/config/api';
 import { message } from 'antd';
+import { DATE_SHORT } from '@/lib/format';
+import { useStarterKitPermissions } from '../permissions';
 
 interface Accessory {
   name: string;
@@ -36,6 +38,11 @@ export default function KitPickupsTab() {
   const [updatingId, setUpdatingId] = useState<string | null>(null);
   const [messageApi, contextHolder] = message.useMessage();
 
+  // Approving a pickup or confirming a collection WRITES the fulfillment
+  // state (PUT /providers/kit-pickups/:id/fulfillment), guarded by
+  // `providers:update` in provider-service.
+  const { canManage } = useStarterKitPermissions();
+
   const fetchPickups = async () => {
     try {
       setLoading(true);
@@ -56,6 +63,10 @@ export default function KitPickupsTab() {
   }, []);
 
   const handleStatusTransition = async (orderId: string, nextStatus: KitPickupOrder['fulfillmentStatus']) => {
+    if (!canManage) {
+      messageApi.error('You do not have permission to update a pickup');
+      return;
+    }
     try {
       setUpdatingId(orderId);
       const res = await authFetch(`${API_URL}/providers/kit-pickups/${orderId}/fulfillment`, {
@@ -98,6 +109,11 @@ export default function KitPickupsTab() {
 
   const getActionBtn = (order: KitPickupOrder) => {
     const isUpdating = updatingId === order._id;
+    if (!canManage) {
+      return (
+        <span className="text-xs font-bold text-slate-400 italic">Read-only</span>
+      );
+    }
     if (order.fulfillmentStatus === 'awaiting_approval') {
       return (
         <button type="button"
@@ -129,7 +145,7 @@ export default function KitPickupsTab() {
 
   const formatDate = (d: string | null) => {
     if (!d) return '—';
-    return new Date(d).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
+    return new Date(d).toLocaleDateString('en-IN', DATE_SHORT);
   };
 
   if (loading) return <div className="p-8 text-center font-bold text-slate-500">Loading pickups...</div>;

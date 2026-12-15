@@ -5,7 +5,7 @@ import {
   Search, Filter, RefreshCcw, UserPlus, Briefcase, ChevronLeft, ChevronRight, ChevronDown,
   MapPin, Star, ShieldCheck, Eye, Trash2, Ban, UserCheck, UserX, FileWarning,
   Power, Award, FileSearch, RotateCcw, ShieldAlert, CheckCircle2, MoreHorizontal, Gift, Copy, Check, Edit,
-  PauseCircle, PlayCircle
+  PauseCircle, PlayCircle, ExternalLink
 } from 'lucide-react';
 import { Provider } from '../types';
 import ApprovalModal from './ApprovalModal';
@@ -26,7 +26,9 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { API_URL, apiClient } from '@/config/api';
 import { authFetch } from '@/utils/authFetch';
 import { useDebounce } from '@/hooks/useDebounce';
+import { useEffectivePermissions } from '@/hooks/useEffectivePermissions';
 import { authHeaders } from "@/utils/sessionToken";
+import Link from 'next/link';
 
 /**
  * A partner has SUBMITTED their application once onboarding_status left
@@ -51,6 +53,35 @@ const ProviderTable: React.FC = () => {
   const [isServiceFilterOpen, setIsServiceFilterOpen] = useState(false);
   const [editingProvider, setEditingProvider] = useState<Provider | null>(null);
   const [providers, setProviders] = useState<Provider[]>([]);
+
+  // The permissions the SERVER resolved for this admin. The action row offers
+  // only the actions the API will actually accept for this role: freezing a
+  // provider wallet is a super_admin-only capability, and the button used to
+  // be shown to every admin who could see the table — a 403 in disguise.
+  //
+  // Every flag below names the cell its own endpoint is guarded by in
+  // provider-service, so a button is either offered to an admin who may use
+  // it, or hidden from one who may not.
+  const effectivePermissions = useEffectivePermissions();
+  // providers:update — approve/reject, edit details, delete the partner.
+  const canUpdateProvider = effectivePermissions.has('providers:update');
+  // providers:release — release a partner who is held in a busy state.
+  const canReleaseProvider = effectivePermissions.has('providers:release');
+  // subscription:update — the subscription modal WRITES the plan.
+  const canUpdateSubscription = effectivePermissions.has('subscription:update');
+  // The dispatch pause accepts EITHER cell (checkAnyPermission in
+  // provider-service): providers:update or subscription:update.
+  const canPauseDispatch = canUpdateProvider || canUpdateSubscription;
+  // wallet:credit_wallet — a manual credit/debit adjustment moves money.
+  const canAdjustWallet = effectivePermissions.has('wallet:credit_wallet');
+  // wallet:view — the immutable wallet audit log.
+  const canViewWalletAudit = effectivePermissions.has('wallet:view');
+  // PROVIDER_VIEW — the BFF cell guarding GET /api/v1/admin/providers/:id/360
+  // (`requirePermission(AdminPermission.PROVIDER_VIEW)` in admin-service), which
+  // is the only thing /admin/providers/[id] reads. This is the PascalCase BFF
+  // vocabulary, NOT the dotted `providers:view` that guards this table's own
+  // endpoints, so it is resolved separately.
+  const canViewProvider360 = effectivePermissions.has('PROVIDER_VIEW');
   
   // Catalog State
   const [subservices, setSubservices] = useState<any[]>([]);
@@ -61,7 +92,7 @@ const ProviderTable: React.FC = () => {
   // Portfolio Modal State
   const [selectedProviderServices, setSelectedProviderServices] = useState<Provider | null>(null);
 
-  const [loading, setLoading] = useState(true);
+  const [, setLoading] = useState(true);
 
   // Pagination State
   const [currentPage, setCurrentPage] = useState(1);
@@ -498,15 +529,18 @@ const ProviderTable: React.FC = () => {
                 )}
               </AnimatePresence>
             </div>
-            <Button
-              variant="primary"
-              size="sm"
-              icon={UserPlus}
-              onClick={() => setIsInviteModalOpen(true)}
-              className="shadow-lg bg-blue-600 text-[10px] py-3 rounded-2xl hidden md:flex"
-            >
-              Invite Partner
-            </Button>
+            {/* Inviting a partner is POST /api/providers — providers:update. */}
+            {canUpdateProvider && (
+              <Button
+                variant="primary"
+                size="sm"
+                icon={UserPlus}
+                onClick={() => setIsInviteModalOpen(true)}
+                className="shadow-lg bg-blue-600 text-[10px] py-3 rounded-2xl hidden md:flex"
+              >
+                Invite Partner
+              </Button>
+            )}
           </div>
         </div>
 
@@ -572,8 +606,14 @@ const ProviderTable: React.FC = () => {
         <div className="flex flex-wrap items-center justify-between gap-3 bg-blue-50 border border-blue-100 rounded-2xl px-4 py-3">
           <span className="text-[11px] font-black text-blue-700">{selectedIds.size} partner{selectedIds.size > 1 ? 's' : ''} selected</span>
           <div className="flex items-center gap-2">
-            <button type="button" onClick={() => handleBulkAction('approved')} className="px-3 py-1.5 bg-green-600 text-white rounded-xl text-[10px] font-black uppercase tracking-wider hover:bg-green-700 transition-colors">Approve Selected</button>
-            <button type="button" onClick={() => handleBulkAction('rejected')} className="px-3 py-1.5 bg-red-600 text-white rounded-xl text-[10px] font-black uppercase tracking-wider hover:bg-red-700 transition-colors">Reject Selected</button>
+            {/* Both bulk actions call POST /providers/:id/verification-action,
+                which is guarded by providers:update. */}
+            {canUpdateProvider && (
+              <button type="button" onClick={() => handleBulkAction('approved')} className="px-3 py-1.5 bg-green-600 text-white rounded-xl text-[10px] font-black uppercase tracking-wider hover:bg-green-700 transition-colors">Approve Selected</button>
+            )}
+            {canUpdateProvider && (
+              <button type="button" onClick={() => handleBulkAction('rejected')} className="px-3 py-1.5 bg-red-600 text-white rounded-xl text-[10px] font-black uppercase tracking-wider hover:bg-red-700 transition-colors">Reject Selected</button>
+            )}
             <button type="button" onClick={() => setSelectedIds(new Set())} className="px-3 py-1.5 bg-white text-gray-500 border border-gray-200 rounded-xl text-[10px] font-black uppercase tracking-wider hover:bg-gray-50 transition-colors">Clear</button>
           </div>
         </div>
@@ -603,6 +643,21 @@ const ProviderTable: React.FC = () => {
               ) : (
                 currentProviders.map((provider, index) => {
                   const slNo = (currentPage - 1) * rowsPerPage + index + 1;
+                  // The partner's name is the name on the linked user account.
+                  // Some accounts (the load-test partners, for one) carry a
+                  // generated token there instead of a human name, so the phone
+                  // is shown underneath: it is the one identifier an admin can
+                  // always recognise a partner by.
+                  const partnerName = String(provider.user_id?.name || '').trim();
+                  const partnerPhone = String(provider.user_id?.phone || '').trim();
+                  // The freeze button performs ONE of two actions, and each has
+                  // its own cell: `wallet:freeze_wallet` on a live wallet,
+                  // `wallet:unfreeze_wallet` on a frozen one. An admin who may
+                  // only freeze must not be offered the unfreeze.
+                  const walletIsFrozen = provider.walletStatus === 'frozen_manual' || provider.walletStatus === 'frozen_auto';
+                  const canToggleWalletFreeze = walletIsFrozen
+                    ? effectivePermissions.has('wallet:unfreeze_wallet')
+                    : effectivePermissions.has('wallet:freeze_wallet');
                   return (
                     <motion.tr
                       layout
@@ -659,12 +714,19 @@ const ProviderTable: React.FC = () => {
                           provider.isBusy ? 'bg-amber-500' : (provider.availability_status === 'available' ? 'bg-green-500' : 'bg-gray-300')
                         }`} />
                       </div>
-                      <span
-                        onClick={() => setEditingProvider(provider)}
-                        className="font-black text-gray-900 group-hover/row:text-blue-600 transition-colors uppercase tracking-tight cursor-pointer truncate max-w-[120px]"
-                      >
-                        {provider.user_id?.name || 'Pending Identity'}
-                      </span>
+                      <div className="flex flex-col min-w-0">
+                        <span
+                          onClick={() => setEditingProvider(provider)}
+                          className="font-black text-gray-900 group-hover/row:text-blue-600 transition-colors uppercase tracking-tight cursor-pointer truncate max-w-[120px]"
+                        >
+                          {partnerName || 'Pending Identity'}
+                        </span>
+                        {partnerPhone && (
+                          <span className="text-[8px] font-bold text-gray-400 tracking-wider">
+                            {partnerPhone}
+                          </span>
+                        )}
+                      </div>
                     </div>
                   </td>
                   <td className="px-2 py-2">
@@ -788,23 +850,48 @@ const ProviderTable: React.FC = () => {
                   </td>
                   <td className="px-1.5 py-2 whitespace-nowrap">
                     <div className="flex items-center justify-center gap-0.5">
-                      <button type="button" onClick={() => setSelectedProvider(provider)} className="p-1 text-blue-600 hover:bg-blue-50 rounded-md transition-all" title="Review & Approve"><Eye size={12} /></button>
-                      <button type="button" onClick={() => setEditingProvider(provider)} className="p-1 text-gray-600 hover:bg-gray-100 rounded-md transition-all" title="Edit Details"><Edit size={12} /></button>
-                      <button type="button" onClick={() => setSubscriptionModalProvider(provider)} className="p-1 text-indigo-600 hover:bg-indigo-50 rounded-md transition-all" title="Manage Subscription & Free Access"><Gift size={12} /></button>
-                      <button type="button"
-                        onClick={() => setPauseModalProvider(provider)}
-                        className={`p-1 rounded-md transition-all ${provider.dispatch_paused ? 'text-emerald-600 hover:bg-emerald-50' : 'text-amber-600 hover:bg-amber-50'}`}
-                        title={provider.dispatch_paused ? 'Resume Dispatch' : 'Pause Dispatch'}
-                      >
-                        {provider.dispatch_paused ? <PlayCircle size={12} /> : <PauseCircle size={12} />}
-                      </button>
-                      <button type="button" onClick={() => setWalletAdjustmentProvider(provider)} className="p-1 text-emerald-600 hover:bg-emerald-50 rounded-md transition-all font-black text-[10px]" title="Credit / Debit Wallet">₹</button>
-                      <button type="button" onClick={() => setWalletFreezeProvider(provider)} className={`p-1 rounded-md transition-all ${provider.walletStatus === 'frozen_manual' || provider.walletStatus === 'frozen_auto' ? 'text-red-600 hover:bg-red-50 font-black' : 'text-slate-600 hover:bg-slate-100'}`} title="Freeze / Unfreeze Wallet (Super Admin Only)"><Ban size={12} /></button>
-                      <button type="button" onClick={() => { setAuditLogProviderId(provider._id); setAuditLogModalOpen(true); }} className="p-1 text-amber-600 hover:bg-amber-50 rounded-md transition-all" title="View Immutable Audit Logs"><FileSearch size={12} /></button>
-                      {provider.isBusy && (
+                      {canViewProvider360 && (
+                        <Link
+                          href={`/admin/providers/${provider._id}`}
+                          className="p-1 text-blue-600 hover:bg-blue-50 rounded-md transition-all"
+                          title="Open 360° Profile"
+                        >
+                          <ExternalLink size={12} />
+                        </Link>
+                      )}
+                      {canUpdateProvider && (
+                        <button type="button" onClick={() => setSelectedProvider(provider)} className="p-1 text-blue-600 hover:bg-blue-50 rounded-md transition-all" title="Review & Approve"><Eye size={12} /></button>
+                      )}
+                      {canUpdateProvider && (
+                        <button type="button" onClick={() => setEditingProvider(provider)} className="p-1 text-gray-600 hover:bg-gray-100 rounded-md transition-all" title="Edit Details"><Edit size={12} /></button>
+                      )}
+                      {canUpdateSubscription && (
+                        <button type="button" onClick={() => setSubscriptionModalProvider(provider)} className="p-1 text-indigo-600 hover:bg-indigo-50 rounded-md transition-all" title="Manage Subscription & Free Access"><Gift size={12} /></button>
+                      )}
+                      {canPauseDispatch && (
+                        <button type="button"
+                          onClick={() => setPauseModalProvider(provider)}
+                          className={`p-1 rounded-md transition-all ${provider.dispatch_paused ? 'text-emerald-600 hover:bg-emerald-50' : 'text-amber-600 hover:bg-amber-50'}`}
+                          title={provider.dispatch_paused ? 'Resume Dispatch' : 'Pause Dispatch'}
+                        >
+                          {provider.dispatch_paused ? <PlayCircle size={12} /> : <PauseCircle size={12} />}
+                        </button>
+                      )}
+                      {canAdjustWallet && (
+                        <button type="button" onClick={() => setWalletAdjustmentProvider(provider)} className="p-1 text-emerald-600 hover:bg-emerald-50 rounded-md transition-all font-black text-[10px]" title="Credit / Debit Wallet">₹</button>
+                      )}
+                      {canToggleWalletFreeze && (
+                        <button type="button" onClick={() => setWalletFreezeProvider(provider)} className={`p-1 rounded-md transition-all ${walletIsFrozen ? 'text-red-600 hover:bg-red-50 font-black' : 'text-slate-600 hover:bg-slate-100'}`} title={walletIsFrozen ? 'Unfreeze Wallet (Super Admin Only)' : 'Freeze Wallet (Super Admin Only)'}><Ban size={12} /></button>
+                      )}
+                      {canViewWalletAudit && (
+                        <button type="button" onClick={() => { setAuditLogProviderId(provider._id); setAuditLogModalOpen(true); }} className="p-1 text-amber-600 hover:bg-amber-50 rounded-md transition-all" title="View Immutable Audit Logs"><FileSearch size={12} /></button>
+                      )}
+                      {provider.isBusy && canReleaseProvider && (
                         <button type="button" onClick={() => handleReleaseProvider(provider)} className="p-0.5 text-amber-600 hover:bg-amber-50 border border-amber-200 rounded-md transition-all text-[7px] font-black uppercase tracking-wider px-1" title="Release Busy Provider">Release</button>
                       )}
-                      <button type="button" onClick={() => setProviderToDelete(provider)} className="p-1 text-red-500 hover:bg-red-50 rounded-md transition-all" title="Delete"><Trash2 size={12} /></button>
+                      {canUpdateProvider && (
+                        <button type="button" onClick={() => setProviderToDelete(provider)} className="p-1 text-red-500 hover:bg-red-50 rounded-md transition-all" title="Delete"><Trash2 size={12} /></button>
+                      )}
                     </div>
                   </td>
                 </motion.tr>

@@ -1,4 +1,4 @@
-import { Pool } from 'pg';
+import { Pool, PoolClient } from 'pg';
 import { getDb } from '../config/db';
 
 export interface PlatformSettingsEntity {
@@ -91,8 +91,8 @@ export class SettingsRepository {
     };
   }
 
-  static async getSetting(key: string): Promise<any> {
-    const res = await this.pool.query(
+  static async getSetting(key: string, client?: PoolClient): Promise<any> {
+    const res = await (client ?? this.pool).query(
       `SELECT value FROM catalog.platform_settings WHERE key = $1 LIMIT 1`,
       [key]
     );
@@ -100,8 +100,8 @@ export class SettingsRepository {
     return typeof res.rows[0].value === 'string' ? JSON.parse(res.rows[0].value) : res.rows[0].value;
   }
 
-  static async setSetting(key: string, value: any): Promise<void> {
-    await this.pool.query(
+  static async setSetting(key: string, value: unknown, client?: PoolClient): Promise<void> {
+    await (client ?? this.pool).query(
       `INSERT INTO catalog.platform_settings (key, value)
        VALUES ($1, $2)
        ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()`,

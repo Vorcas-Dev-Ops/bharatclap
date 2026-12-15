@@ -4,7 +4,7 @@ import { getDb } from '../../config/db';
 import { ProviderRepository } from '../../repositories/providerRepository';
 import { ProviderServiceRepository } from '../../repositories/providerServiceRepository';
 import { emitToUser } from '../../services/socketService';
-import { getUsersBatch, sendAdminNotification, checkActiveBookingByProvider, sendProviderNotification } from '../../utils/internalApi';
+import { getUsersBatch, searchUsersInternal, sendAdminNotification, checkActiveBookingByProvider, sendProviderNotification } from '../../utils/internalApi';
 import { initializeProviderWalletOnce } from '../../services/walletLedgerService';
 import axios from 'axios';
 
@@ -60,14 +60,35 @@ export const getProviders = async (req: Request, res: Response): Promise<void> =
     }
 
     if (search && search.trim()) {
-      params.push(`%${search.trim()}%`);
-      conditions.push(`(provider_code ILIKE $${params.length} OR id::text ILIKE $${params.length})`);
+      // The search box promises "Name, ID, Phone". The provider row only holds
+      // the partner code and the raw id -- the name and the phone belong to the
+      // user in auth-service -- so a name/phone search used to match nothing
+      // and the admin could only ever find a partner by identifier.
+      // The name/phone half is resolved through auth-service's internal user
+      // search and folded into this query as a set of user ids.
+      const term = search.trim().replace(/^#/, '');
+      const matchedUsers = await searchUsersInternal(term);
+      const matchedUserIds = matchedUsers
+        .map((u: any) => String(u.id || u._id || ''))
+        .filter((id: string) => Boolean(id));
+
+      params.push(`%${term}%`);
+      const termParam = `$${params.length}`;
+      const searchClauses = [
+        `p.provider_code ILIKE ${termParam}`,
+        `p.id::text ILIKE ${termParam}`
+      ];
+      if (matchedUserIds.length) {
+        params.push(matchedUserIds);
+        searchClauses.push(`p.user_id::text = ANY($${params.length})`);
+      }
+      conditions.push(`(${searchClauses.join(' OR ')})`);
     }
 
     const whereClause = `WHERE ${conditions.join(' AND ')}`;
 
     const countRes = await db.query(
-      `SELECT COUNT(*)::int as total FROM provider.providers ${whereClause}`,
+      `SELECT COUNT(*)::int as total FROM provider.providers p ${whereClause}`,
       params
     );
     const total = Number(countRes.rows[0]?.total || 0);
@@ -75,7 +96,8 @@ export const getProviders = async (req: Request, res: Response): Promise<void> =
     const queryParams = [...params, limit, offset];
     const dataRes = await db.query(
       `SELECT p.*,
-              b.account_holder_name, b.account_number_last4, b.ifsc_code, b.bank_name, b.status as bank_status
+              b.account_holder_name, b.account_number_last4, b.ifsc_code, b.bank_name,
+              b.branch, b.status as bank_status, b.verified_at AS bank_verified_at
        FROM provider.providers p
        LEFT JOIN provider.provider_bank_details b ON b.provider_id = p.id
        ${whereClause}
@@ -94,6 +116,21 @@ export const getProviders = async (req: Request, res: Response): Promise<void> =
       return {
         ...p,
         _id: p.id,
+        // The bank details travel as a NESTED object, exactly like the
+        // provider-side read (ProviderRepository.mapProviderRow) and exactly
+        // like the single-provider endpoint (GET /providers/:id). The admin
+        // console reads `provider.bank_details.*`; returning the bank columns
+        // flat left the Bank Details section of the provider modal empty even
+        // though the account was stored correctly.
+        bank_details: p.account_holder_name ? {
+          account_holder_name: p.account_holder_name,
+          account_number_last4: p.account_number_last4,
+          ifsc_code: p.ifsc_code,
+          bank_name: p.bank_name,
+          branch: p.branch,
+          status: p.bank_status || 'pending',
+          verified_at: p.bank_verified_at || null,
+        } : undefined,
         user_id: u ?? p.user_id,
         name: u?.name || `Provider ${p.provider_code || p.id.slice(-6)}`,
         email: u?.email || 'N/A',

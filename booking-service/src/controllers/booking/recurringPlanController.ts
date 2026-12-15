@@ -24,14 +24,14 @@ import {
   firstRun,
   previewOccurrences,
   RecurrencePlanFields,
-  RecurrenceFrequency,
 } from '../../utils/recurrence';
+import { isRecurringFrequency, type RecurringFrequency } from '@bharatclap/shared';
 
 const PREVIEW_COUNT = 5;
 
 /** Build the pure recurrence input from a persisted/candidate plan. */
 const toRecurrenceFields = (p: {
-  frequency: RecurrenceFrequency;
+  frequency: RecurringFrequency;
   days_of_week?: number[] | null;
   day_of_month?: number | null;
   time_of_day: string;
@@ -57,7 +57,7 @@ const shapeError = (message: string, code = 'VALIDATION_ERROR') => ({ error: cod
 /** Validate the schedule fields that the DB CHECKs do not cover (semantics). */
 const validateScheduleShape = (body: any): string | null => {
   const frequency = body.frequency;
-  if (!['daily', 'weekly', 'monthly'].includes(frequency)) {
+  if (!isRecurringFrequency(frequency)) {
     return "frequency must be one of 'daily', 'weekly', 'monthly'";
   }
   if (frequency === 'weekly') {

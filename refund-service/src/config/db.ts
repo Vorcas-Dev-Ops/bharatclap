@@ -1,29 +1,34 @@
+// ponytail: the connection mechanics live in @bharatclap/shared — this file
+// keeps only the refund-service connection policy: the env var priority, the
+// service label and the single attempt budget (the refund service never
+// waited for a slow database to come up, it failed fast instead).
 import { Pool } from 'pg';
-import { createPgPool } from '@bharatclap/shared';
+import {
+  connectDbWithRetry,
+  createPgPool,
+  resolvePgConnectionString,
+} from '@bharatclap/shared';
 
 let pool: Pool;
 
-export const connectDB = async (): Promise<Pool> => {
+/** refund-service prefers DATABASE_URL over PG_URI. */
+const ENV_PRIORITY = ['DATABASE_URL', 'PG_URI'];
+
+const getPool = (): Pool => {
   if (!pool) {
-    const connectionString = process.env.DATABASE_URL || process.env.PG_URI || 'postgresql://postgres:postgres@localhost:5432/bharatclap_migration_test';
-    pool = createPgPool({ connectionString });
-  }
-  try {
-    const client = await pool.connect();
-    const res = await client.query('SELECT current_database() AS db');
-    client.release();
-    console.log(`[REFUND-SERVICE] ✅ PostgreSQL Connected: ${res.rows[0].db}`);
-  } catch (error: any) {
-    console.error(`[REFUND-SERVICE] ❌ PostgreSQL Connection Error: ${error.message}`);
-    throw error;
+    pool = createPgPool({
+      connectionString: resolvePgConnectionString({ envPriority: ENV_PRIORITY }),
+    });
   }
   return pool;
 };
 
-export const getDb = (): Pool => {
-  if (!pool) {
-    const connectionString = process.env.DATABASE_URL || process.env.PG_URI || 'postgresql://postgres:postgres@localhost:5432/bharatclap_migration_test';
-    pool = createPgPool({ connectionString });
-  }
-  return pool;
-};
+export const connectDB = async (retries = 1, delayMs = 1500): Promise<Pool> =>
+  connectDbWithRetry({
+    serviceName: 'REFUND-SERVICE',
+    getPool,
+    retries,
+    delayMs,
+  });
+
+export const getDb = (): Pool => getPool();

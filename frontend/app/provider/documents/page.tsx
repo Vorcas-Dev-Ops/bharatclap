@@ -13,6 +13,7 @@ import {
   Clock,
   RefreshCw,
 } from 'lucide-react';
+import { DATE_MEDIUM } from '@/lib/format';
 
 interface DocRow {
   key: string;
@@ -49,7 +50,7 @@ function fmtDate(value?: string | null): string | null {
   if (!value) return null;
   const d = new Date(value);
   if (Number.isNaN(d.getTime())) return null;
-  return d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
+  return d.toLocaleDateString('en-IN', DATE_MEDIUM);
 }
 
 export default function ProviderDocumentsPage() {

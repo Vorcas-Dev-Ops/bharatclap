@@ -5,6 +5,7 @@ import { motion } from 'framer-motion';
 import { Flame, TrendingUp, Clock } from 'lucide-react';
 import { authFetch } from '@/utils/authFetch';
 import { API_BASE } from '@/utils/apiBase';
+import { PEAK_HOUR_LABELS, WEEKDAY_LABELS_MON_FIRST } from '@/lib/labels';
 
 
 const WINDOWS = [
@@ -14,8 +15,8 @@ const WINDOWS = [
 ];
 
 const PeakTimeHeatmap: React.FC = () => {
-   const [hours, setHours] = useState(['9am', '11am', '1pm', '3pm', '5pm', '7pm', '9pm']);
-   const [days, setDays] = useState(['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']);
+   const [hours, setHours] = useState<string[]>([...PEAK_HOUR_LABELS]);
+   const [days, setDays] = useState<string[]>([...WEEKDAY_LABELS_MON_FIRST]);
    const [data, setData] = useState<number[][]>([]);
    const [counts, setCounts] = useState<number[][] | null>(null);
    const [summary, setSummary] = useState<any>(null);

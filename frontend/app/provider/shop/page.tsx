@@ -5,7 +5,6 @@ import { apiClient } from "@/config/api";
 import {
   ShoppingBag,
   Package,
-  Loader2,
   Search,
   MapPin,
   Clock,
@@ -16,6 +15,8 @@ import {
   Box,
   IndianRupee,
 } from "lucide-react";
+import ServiceIconsLoader from '@/components/common/ServiceIconsLoader';
+import { DATE_MEDIUM } from '@/lib/format';
 
 interface StarterKit {
   _id: string;
@@ -63,7 +64,8 @@ export default function ProviderShopPage() {
         ]);
         setStarterKits(Array.isArray(kitsRes.data) ? kitsRes.data : []);
         setAccessories(Array.isArray(accRes.data) ? accRes.data : []);
-        setOrders(Array.isArray(ordersRes.data) ? ordersRes.data : ordersRes.data?.orders || []);
+        // `/kit-orders` answers with a paginated envelope `{ data, total, ... }`.
+        setOrders(Array.isArray(ordersRes.data) ? ordersRes.data : ordersRes.data?.data || []);
       } catch (e) {
         console.error("[Shop] Failed to load data", e);
       } finally {
@@ -141,7 +143,7 @@ export default function ProviderShopPage() {
 
       {loading ? (
         <div className="flex items-center justify-center h-64">
-          <Loader2 className="animate-spin text-blue-600" size={32} />
+          <ServiceIconsLoader size={56} />
         </div>
       ) : (
         <>
@@ -270,7 +272,7 @@ export default function ProviderShopPage() {
                         {order.createdAt && (
                           <span className="text-gray-400 font-medium flex items-center gap-1">
                             <Clock size={11} />
-                            {new Date(order.createdAt).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })}
+                            {new Date(order.createdAt).toLocaleDateString("en-IN", DATE_MEDIUM)}
                           </span>
                         )}
                         {order.total_amount != null && (

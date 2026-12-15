@@ -1,5 +1,5 @@
 import type { Request, Response, NextFunction } from 'express';
-import { readAccessToken } from '@bharatclap/shared';
+import { readAccessToken, MUTATING_HTTP_METHODS } from '@bharatclap/shared';
 import { isAllowedOrigin } from '../utils/corsConfig';
 
 /**
@@ -33,7 +33,7 @@ import { isAllowedOrigin } from '../utils/corsConfig';
  * Requests that already carry an Authorization header are left alone: those
  * are native clients, or a browser page that still holds the in-memory token.
  */
-const MUTATING_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
+const MUTATING_METHODS = new Set<string>(MUTATING_HTTP_METHODS);
 
 export const gatewayCookieAuth = (req: Request, res: Response, next: NextFunction): void => {
   const reqUrl = req.originalUrl || req.url || '';

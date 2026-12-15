@@ -61,16 +61,26 @@ jest.mock('axios', () => ({
   default: { post: jest.fn(async () => ({ data: {} })) },
 }));
 
-jest.mock('@bharatclap/shared', () => ({
-  Money: {
-    from: (value: any) => Number(value),
-    fromPaise: (value: any) => ({
-      toNumber: () => Number(value) / 100,
-      toDisplay: () => `₹${(Number(value) / 100).toFixed(2)}`,
-    }),
-    toPaise: (value: any) => Math.round(Number(value) * 100),
-  },
-}));
+// The shared barrel stays REAL apart from `Money`, whose paise arithmetic this
+// suite pins down. A partial mock that listed only `Money` used to break the
+// handler with "resolveWebhookSecret is not a function" the moment a controller
+// started importing the webhook-secret resolver from the barrel - and the
+// resolver is exactly what this suite is here to exercise.
+jest.mock('@bharatclap/shared', () => {
+  const actual = jest.requireActual('@bharatclap/shared');
+  return {
+    __esModule: true,
+    ...actual,
+    Money: {
+      from: (value: any) => Number(value),
+      fromPaise: (value: any) => ({
+        toNumber: () => Number(value) / 100,
+        toDisplay: () => `₹${(Number(value) / 100).toFixed(2)}`,
+      }),
+      toPaise: (value: any) => Math.round(Number(value) * 100),
+    },
+  };
+});
 
 import crypto from 'crypto';
 import {

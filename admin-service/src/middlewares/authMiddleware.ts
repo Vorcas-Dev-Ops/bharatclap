@@ -4,9 +4,7 @@ import jwt from 'jsonwebtoken';
 import { AuthClient } from '../clients/auth.client';
 import { CacheService } from '../cache/cache.service';
 import { Logger } from '../logger/logger';
-
-const ADMIN_ROLES = ['admin', 'super_admin', 'operations_admin', 'finance_admin', 'support_admin'];
-const ADMIN_SUB_ROLES = ['super_admin', 'operations_admin', 'finance_admin', 'support_admin'];
+import { isAdminRole, isAdminSessionRole } from '@bharatclap/shared';
 
 // Live admin profiles are cached very briefly: the control plane is low-volume,
 // and revocation (block / logout / token_version bump) must take effect within
@@ -64,7 +62,7 @@ export const authMiddleware = async (req: Request, res: Response, next: NextFunc
 
   const userId = String(decoded.id || decoded._id);
   const tokenRole = (decoded.role || '').toLowerCase();
-  if (!ADMIN_ROLES.includes(tokenRole)) {
+  if (!isAdminSessionRole(tokenRole)) {
     deny(req, res, 403, 'Forbidden: User is not authorized to access admin control plane', 'FORBIDDEN_NOT_ADMIN');
     return;
   }
@@ -120,7 +118,7 @@ export const authMiddleware = async (req: Request, res: Response, next: NextFunc
   // never promote an account, and an account with no usable `admin_role` is
   // denied instead of being guessed at.
   const adminRole = (profile.admin_role || '').toLowerCase();
-  if (!ADMIN_SUB_ROLES.includes(adminRole)) {
+  if (!isAdminRole(adminRole)) {
     deny(req, res, 403, 'Forbidden: no admin role assigned to this account', 'FORBIDDEN_NO_ADMIN_ROLE');
     return;
   }

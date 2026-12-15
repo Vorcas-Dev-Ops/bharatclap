@@ -17,6 +17,12 @@ import {
 import Button from '../common/Button';
 import ConfirmationModal from '../common/ConfirmationModal';
 import { apiClient } from '@/config/api';
+import { DATETIME_SHORT } from '@/lib/format';
+import {
+  WEEKDAY_LABELS_SUN_FIRST,
+  RECURRING_FREQUENCIES,
+  type RecurringPlanAction,
+} from '@/lib/labels';
 
 type PlanStatus = 'active' | 'paused' | 'completed' | 'cancelled';
 type RunStatus = 'PENDING' | 'PROCESSING' | 'CREATED' | 'SKIPPED' | 'FAILED';
@@ -26,7 +32,7 @@ interface RecurringPlan {
   user_id: string;
   subservice_id: string;
   address_id: string;
-  frequency: 'daily' | 'weekly' | 'monthly';
+  frequency: (typeof RECURRING_FREQUENCIES)[number];
   days_of_week: number[] | null;
   day_of_month: number | null;
   time_of_day: string;
@@ -58,7 +64,7 @@ interface RecurringRun {
 }
 
 const ROWS_PER_PAGE = 25;
-const WEEKDAY_LABELS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const WEEKDAY_LABELS: string[] = [...WEEKDAY_LABELS_SUN_FIRST];
 
 const statusTone: Record<PlanStatus, string> = {
   active: 'bg-emerald-50 text-emerald-700 border-emerald-200',
@@ -90,13 +96,7 @@ const formatInstant = (iso: string | null | undefined): string => {
   if (!iso) return '—';
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return String(iso);
-  return d.toLocaleString('en-IN', {
-    day: '2-digit',
-    month: 'short',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-  });
+  return d.toLocaleString('en-IN', DATETIME_SHORT);
 };
 
 const RecurringPlans: React.FC = () => {
@@ -108,7 +108,7 @@ const RecurringPlans: React.FC = () => {
   const [error, setError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
 
-  const [confirm, setConfirm] = useState<{ plan: RecurringPlan; action: 'pause' | 'resume' | 'cancel' } | null>(null);
+  const [confirm, setConfirm] = useState<{ plan: RecurringPlan; action: RecurringPlanAction } | null>(null);
   const [runsPlan, setRunsPlan] = useState<RecurringPlan | null>(null);
   const [runs, setRuns] = useState<RecurringRun[]>([]);
   const [loadingRuns, setLoadingRuns] = useState(false);

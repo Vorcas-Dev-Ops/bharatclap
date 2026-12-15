@@ -7,6 +7,7 @@ import {
   requireRole,
   PERMISSION_MATRIX as CANONICAL_PERMISSION_MATRIX,
   hasAdminPermission as hasCanonicalAdminPermission,
+  isGenericAdminRole,
 } from '@bharatclap/shared';
 
 // ponytail: provider routes allow provider + admin roles.
@@ -115,7 +116,7 @@ export const protect = async (req: AuthRequest, res: Response, next: NextFunctio
       res.status(500).json({ message: 'Server misconfigured: auth secret not set' });
       return;
     }
-      const decoded = jwt.verify(token, secret) as {
+      const decoded = jwt.verify(token, secret, { algorithms: ['HS256'] }) as {
         id: string;
         role?: string;
         subject_type?: string;
@@ -196,7 +197,7 @@ export const protect = async (req: AuthRequest, res: Response, next: NextFunctio
 export const admin = (req: AuthRequest, res: Response, next: NextFunction): void => {
   const user = req.user;
   const role = (user?.role || '').toLowerCase();
-  const isAdminPrincipal = !!user && (user.subject_type === 'admin' || role === 'admin' || role === 'super_admin');
+  const isAdminPrincipal = !!user && (user.subject_type === 'admin' || isGenericAdminRole(role));
   // The sub-role must be the ASSIGNED one from the live record. An admin
   // principal without one has no matrix row, so it is refused here rather than
   // being guessed at by the route-level permission gate.

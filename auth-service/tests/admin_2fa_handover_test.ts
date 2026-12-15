@@ -14,6 +14,7 @@ import path from 'path';
 import bcrypt from 'bcryptjs';
 import speakeasy from 'speakeasy';
 import dotenv from 'dotenv';
+import { decrypt } from '@bharatclap/shared';
 
 dotenv.config({ path: path.join(__dirname, '..', '.env') });
 
@@ -203,7 +204,14 @@ async function run() {
     assert.strictEqual(row.rows[0].admin_role, 'support_admin', 'T19: role preserved');
     assert.strictEqual(row.rows[0].phone, null, 'T19: previous phone number cleared');
     assert.ok(row.rows[0].token_version >= 1, 'T19: token_version bumped');
-    assert.strictEqual(row.rows[0].totp_secret, newSecret, 'T19: authenticator secret rotated');
+    // The seed is stored encrypted at rest, so the assertion reads the stored
+    // value back through the same helper the login flow uses. What is under
+    // test is the ROTATION to the incoming owner's secret, not the storage
+    // format: comparing the ciphertext to the plaintext would fail even when
+    // the rotation is correct.
+    const storedSeed: string = row.rows[0].totp_secret;
+    assert.ok(storedSeed && storedSeed !== newSecret, 'T19: authenticator secret stored encrypted');
+    assert.strictEqual(decrypt(storedSeed), newSecret, 'T19: authenticator secret rotated');
     console.log('PASS  T19 credential row rotated in place (email, name, phone, secret, token_version)');
 
     // ── T20..T23: the outgoing owner is fully locked out ────────────────

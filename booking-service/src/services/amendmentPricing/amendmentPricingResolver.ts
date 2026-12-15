@@ -20,11 +20,12 @@ import {
   calculateSettlement,
   Money,
   type ProviderTaxProfile,
+  type SettlementType,
   type TaxRegime,
 } from '@bharatclap/shared';
 import type { ResolvedRateConfig } from './amendmentPricingConfig';
 
-export type AmendmentPaymentType = 'online' | 'cod' | 'provider_upi';
+export type AmendmentPaymentType = SettlementType;
 
 export interface AmendmentBreakdown {
   currency: 'INR';

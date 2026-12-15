@@ -10,7 +10,7 @@ import { authHeaders } from "@/utils/sessionToken";
 export default function PendingVerificationPage() {
   const router = useRouter();
   const [provider, setProvider] = useState<any>(null);
-  const [loading, setLoading] = useState(true);
+  const [, setLoading] = useState(true);
 
   useEffect(() => {
     const fetchStatus = async () => {
@@ -52,13 +52,7 @@ export default function PendingVerificationPage() {
     fetchStatus();
   }, [router]);
 
-  if (loading) {
-    return (
-      <div className="flex justify-center items-center h-[70vh]">
-        <div className="animate-spin rounded-full h-12 w-12 border-t-2 border-b-2 border-[#1D2B83]"></div>
-      </div>
-    );
-  }
+  
 
   const isActionRequired = provider?.onboarding_status === 'ACTION_REQUIRED' || provider?.kyc_status === 'rejected';
   const isKitAwaitingApproval = (provider?.onboarding_status === 'APPROVED' || provider?.kyc_status === 'verified') && provider?.kitPurchased && provider?.kitApprovalStatus === 'pending';

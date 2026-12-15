@@ -7,6 +7,8 @@ import { apiClient } from '@/config/api';
 import BookingDetails from './BookingDetails';
 import Button from '../common/Button';
 import StatusBadge from './StatusBadge';
+import ServiceIconsLoader from '@/components/common/ServiceIconsLoader';
+import { DATE_SHORT } from '@/lib/format';
 
 interface BookingSingleViewProps {
   bookingId: string;
@@ -76,7 +78,7 @@ export default function BookingSingleView({ bookingId }: BookingSingleViewProps)
       {/* Loading state */}
       {loading && (
         <div className="bg-white/40 backdrop-blur-xl p-12 rounded-2xl border border-white/60 shadow-sm flex flex-col items-center justify-center gap-3 text-center">
-          <div className="animate-spin rounded-full h-10 w-10 border-t-2 border-b-2 border-blue-600" />
+          <ServiceIconsLoader size={64} />
           <p className="text-xs font-bold text-gray-500 uppercase tracking-wider">Fetching booking records...</p>
         </div>
       )}
@@ -169,7 +171,7 @@ export default function BookingSingleView({ bookingId }: BookingSingleViewProps)
               <div className="min-w-0">
                 <p className="text-[10px] text-gray-400 font-bold uppercase tracking-wider">Scheduled Date</p>
                 <p className="text-xs font-bold text-gray-900 truncate">
-                  {booking.scheduled_at ? new Date(booking.scheduled_at).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : 'N/A'}
+                  {booking.scheduled_at ? new Date(booking.scheduled_at).toLocaleDateString('en-IN', DATE_SHORT) : 'N/A'}
                 </p>
               </div>
             </div>

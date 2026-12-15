@@ -1,5 +1,5 @@
 import { Response } from 'express';
-import { Money } from '@bharatclap/shared';
+import { Money, VOID_BOOKING_STATUSES } from '@bharatclap/shared';
 import { AuthRequest } from '../../middleware/authMiddleware';
 import { getDb } from '../../config/db';
 
@@ -33,7 +33,7 @@ import { getDb } from '../../config/db';
 // Bookings whose applied snapshot must not contribute to recognized revenue:
 // a void booking is excluded; refund reversals are handled on the payment/
 // refund lanes in the BFF, never by mutating a snapshot here.
-const VOID_STATUSES = ['cancelled', 'expired', 'rejected'];
+const VOID_STATUSES: string[] = [...VOID_BOOKING_STATUSES];
 
 const VOID_ARRAY_PARAM = [VOID_STATUSES];
 

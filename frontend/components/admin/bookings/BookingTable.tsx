@@ -13,6 +13,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { API_URL, apiClient } from '@/config/api';
 import { useDebounce } from '@/hooks/useDebounce';
 import { downloadCsv } from '@/lib/csv';
+import { DATE_DAY_MONTH_SHORT, DATE_SHORT, TIME_SHORT } from '@/lib/format';
 
 // Must mirror the allowed-state sets in AssignPartnerPanel.tsx / adminAssignmentController.ts.
 const ASSIGN_FROM = ['pending', 'provider_searching', 'unassigned_timeout', 'no_availability', 'payment_failed'];
@@ -31,7 +32,7 @@ const BookingTable: React.FC = () => {
   const [searchTerm, setSearchTerm] = useState('');
   const debouncedSearchTerm = useDebounce(searchTerm, 350);
   const [bookings, setBookings] = useState<any[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [, setLoading] = useState(true);
 
   // Confirmation Modal State
   const [isConfirmOpen, setIsConfirmOpen] = useState(false);
@@ -284,7 +285,7 @@ const BookingTable: React.FC = () => {
                     <td className="px-6 py-3 cursor-pointer" onClick={() => setSelected(booking)}>
                       <div className="flex items-center gap-1.5 text-gray-400 font-black text-[9px] uppercase tracking-widest">
                         <Calendar size={12} />
-                        {booking.scheduled_at ? new Date(booking.scheduled_at).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : 'N/A'}
+                        {booking.scheduled_at ? new Date(booking.scheduled_at).toLocaleDateString('en-IN', DATE_SHORT) : 'N/A'}
                         {booking.booking_time ? `, ${booking.booking_time}` : ''}
                       </div>
                       {booking.slot_hold?.status ? (
@@ -297,7 +298,7 @@ const BookingTable: React.FC = () => {
                         >
                           {booking.slot_hold.status === 'BOOKED'
                             ? `Slot booked ${booking.slot_hold.slot}`
-                            : `Slot held until ${new Date(booking.slot_hold.expires_at).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}`}
+                            : `Slot held until ${new Date(booking.slot_hold.expires_at).toLocaleTimeString('en-IN', TIME_SHORT)}`}
                         </span>
                       ) : null}
                     </td>
@@ -333,7 +334,7 @@ const BookingTable: React.FC = () => {
                       })()}
                     </td>
                     <td className="px-6 py-3 cursor-pointer text-gray-400 font-black text-[9px] uppercase tracking-widest" onClick={() => setSelected(booking)}>
-                      {booking.createdAt ? new Date(booking.createdAt).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' }) : 'N/A'}
+                      {booking.createdAt ? new Date(booking.createdAt).toLocaleDateString('en-IN', DATE_DAY_MONTH_SHORT) : 'N/A'}
                     </td>
                     <td className="px-6 py-3 whitespace-nowrap text-right">
                       {(() => {

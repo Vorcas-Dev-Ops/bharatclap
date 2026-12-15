@@ -15,10 +15,21 @@ import { useEffect } from "react";
  * The hold is a fixed brand moment rather than a readiness gate: ten seconds,
  * counted from navigation start, then a cross-fade onto the page. Nothing the
  * page loads can shorten it, and the page being ready early cannot cut it short.
+ *
+ * Two safety nets back the overlay up, because a splash that can strand the
+ * page is worse than no splash at all:
+ *
+ *  - The gate script records the "seen" mark while the HTML is still parsing,
+ *    not after hydration. A reload that lands before the first page finished
+ *    hydrating - the normal case in development, where the first compile of a
+ *    route can take seconds - still skips the splash instead of paying for it
+ *    a second time.
+ *  - globals.css retires the overlay on a pure-CSS timer, so a client bundle
+ *    that never loads cannot leave the visitor staring at it forever.
  */
 const SPLASH_KEY = "bc-splash-shown";
 /** Total time the mark stays up, measured from navigation start. */
-const HOLD_MS = 30000;
+const HOLD_MS = 10000;
 /** Never less than this after paint, so a slow hydration cannot cause a blink. */
 const MIN_ON_SCREEN_MS = 1200;
 const FADE_MS = 380;

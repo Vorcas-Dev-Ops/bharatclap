@@ -21,6 +21,7 @@ import { LoginModal } from "@/components/services/booking/LoginModal";
 import TimeSlotModal from "@/components/services/booking/TimeSlotModal";
 import { ServiceDetailPreview } from "@/components/services/booking/ServiceDetailPreview";
 import { hasStoredSession } from "@/utils/sessionToken";
+import { resolveCatalogCategory, type CatalogCategoryOption, type GenderApplicability } from '@/lib/genderApplicability';
 
 // ─────────────────────────────────────────────
 // Types
@@ -35,7 +36,7 @@ interface ApiService {
   images: string[];
   avg_rating: number;
   total_reviews: number;
-  genderApplicability: "men" | "women";
+  genderApplicability: GenderApplicability;
   category_id: {
     _id: string;
     category_name: string;
@@ -75,7 +76,7 @@ interface SidebarService {
   name: string;
   image: string;
   minPrice: number;
-  gender: "men" | "women";
+  gender: GenderApplicability;
 }
 
 interface SubServiceItem {
@@ -120,6 +121,7 @@ interface BeautyCatalogPageProps {
   gender: "female" | "male";
   initialGroup?: string;
   initialTier?: string;
+  initialCategoryId?: string;
 }
 
 // ─────────────────────────────────────────────
@@ -249,6 +251,7 @@ const BeautyCatalogPage: React.FC<BeautyCatalogPageProps> = ({
   gender,
   initialGroup,
   initialTier,
+  initialCategoryId,
 }) => {
   const router = useRouter();
   const apiGender = gender === "female" ? "women" : "men";
@@ -269,7 +272,13 @@ const BeautyCatalogPage: React.FC<BeautyCatalogPageProps> = ({
     : "all"; // Hair and makeup have no tiers, so default is "all" to disable filtering
 
   // ── State ──
-  const [categoryId, setCategoryId] = useState<string | null>(null);
+  const [categoryOptions, setCategoryOptions] = useState<CatalogCategoryOption[]>([]);
+  const [categoriesLoaded, setCategoriesLoaded] = useState(false);
+  const selectedCategory = resolveCatalogCategory(categoryOptions, initialCategoryId);
+  const categoryId = selectedCategory?.id || selectedCategory?._id || null;
+  const scopedPath = useCallback((path: string, scope = initialCategoryId) => {
+    return scope === undefined ? path : `${path}?${new URLSearchParams({ category_id: scope })}`;
+  }, [initialCategoryId]);
   const [sidebarServices, setSidebarServices] = useState<SidebarService[]>([]);
   const [allSubServices, setAllSubServices] = useState<SubServiceItem[]>([]);
 
@@ -316,20 +325,20 @@ const BeautyCatalogPage: React.FC<BeautyCatalogPageProps> = ({
 
       if (tier === "all") {
         if (initialGroup !== group || initialTier) {
-          router.replace(`/beauty/${gender}/${group}`);
+          router.replace(scopedPath(`/beauty/${gender}/${group}`));
         }
       } else {
         if (initialGroup !== group || initialTier !== tier) {
-          router.replace(`/beauty/${gender}/${group}/${tier}`);
+          router.replace(scopedPath(`/beauty/${gender}/${group}/${tier}`));
         }
       }
     } else {
       // For hair and makeup, we don't have tiers in URL
       if (initialGroup !== group || initialTier) {
-        router.replace(`/beauty/${gender}/${group}`);
+        router.replace(scopedPath(`/beauty/${gender}/${group}`));
       }
     }
-  }, [initialGroup, initialTier, gender, router]);
+  }, [initialGroup, initialTier, gender, router, scopedPath]);
 
   const { cart: contextCart, addToCart, updateQuantity } = useCart();
   const [showLoginModal, setShowLoginModal] = useState(false);
@@ -355,40 +364,50 @@ const BeautyCatalogPage: React.FC<BeautyCatalogPageProps> = ({
 
   // ── Step 1: Find the "Beauty & Wellness" category ID ──
   useEffect(() => {
-    const findCategory = async () => {
+    const controller = new AbortController();
+    const loadCategories = async () => {
       try {
-        const res = await fetch(`${API_URL}/categories`);
-        if (!res.ok) throw new Error("Failed to fetch categories");
-        const cats: any[] = await res.json();
-        const bw = cats.find(
-          (c) =>
-            c.category_name?.toLowerCase().includes("beauty") ||
-            c.category_name?.toLowerCase().includes("wellness")
-        );
-        if (bw) setCategoryId(bw._id);
-        else throw new Error("Beauty & Wellness category not found");
-      } catch (err: any) {
-        setError(err.message);
-        setLoading(false);
+        const res = await fetch(`${API_URL}/categories`, { signal: controller.signal });
+        if (!res.ok) throw new Error('Failed to fetch categories');
+        const cats: CatalogCategoryOption[] = await res.json();
+        if (!controller.signal.aborted) {
+          setCategoryOptions(cats.filter(category => category.status !== 'inactive' && (category.id || category._id)));
+        }
+      } catch (err: unknown) {
+        if (!controller.signal.aborted) setError(err instanceof Error ? err.message : 'Failed to fetch categories');
+      } finally {
+        if (!controller.signal.aborted) {
+          setCategoriesLoaded(true);
+          setLoading(false);
+        }
       }
     };
-    findCategory();
+    void loadCategories();
+    return () => controller.abort();
   }, []);
 
   // ── Step 2: Once we have categoryId, fetch services + subservices ──
   useEffect(() => {
     if (!categoryId) return;
+    const controller = new AbortController();
 
     const fetchData = async () => {
       try {
         setLoading(true);
+        setError(null);
+        setActiveServiceId('all');
+        setSelectedSubId(null);
+        setSearchQuery('');
+        setSidebarServices([]);
+        setAllSubServices([]);
 
         // Fetch services (sidebar tabs) — filtered by category + gender
         const [svcRes, subRes] = await Promise.all([
           fetch(
-            `${API_URL}/services?category_id=${categoryId}`
+            `${API_URL}/services?category_id=${encodeURIComponent(categoryId)}&gender=${apiGender}`,
+            { signal: controller.signal }
           ),
-          fetch(`${API_URL}/sub-services?category_id=${categoryId}`),
+          fetch(`${API_URL}/sub-services?category_id=${encodeURIComponent(categoryId)}&gender=${apiGender}`, { signal: controller.signal })
         ]);
 
         if (!svcRes.ok || !subRes.ok)
@@ -396,6 +415,7 @@ const BeautyCatalogPage: React.FC<BeautyCatalogPageProps> = ({
 
         const services: ApiService[] = await svcRes.json();
         const subServices: ApiSubService[] = await subRes.json();
+        if (controller.signal.aborted) return;
 
         // Build sidebar service list
         const sidebar: SidebarService[] = services.map((svc) => ({
@@ -458,16 +478,16 @@ const BeautyCatalogPage: React.FC<BeautyCatalogPageProps> = ({
             };
           });
 
-        setAllSubServices(mapped);
+        if (!controller.signal.aborted) setAllSubServices(mapped);
       } catch (err: any) {
-        setError(err.message);
+        if (!controller.signal.aborted) setError(err.message);
       } finally {
-        setLoading(false);
+        if (!controller.signal.aborted) setLoading(false);
       }
     };
 
     fetchData();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    return () => controller.abort();
   }, [categoryId, apiGender]);
 
   // ── Service group → DB service keyword mapping ──
@@ -727,7 +747,7 @@ const BeautyCatalogPage: React.FC<BeautyCatalogPageProps> = ({
     // Also reset sidebar to show all
     setActiveServiceId("all");
     setSelectedSubId(null);
-    router.push(`/beauty/${gender}/${group}`);
+    router.push(scopedPath(`/beauty/${gender}/${group}`));
   };
 
   const handleTierSelect = (tierId: string) => {
@@ -735,9 +755,9 @@ const BeautyCatalogPage: React.FC<BeautyCatalogPageProps> = ({
     setActiveTier(nextTier);
     setSelectedSubId(null);
     if (nextTier === "all") {
-      router.push(`/beauty/${gender}/${activeGroup}`);
+      router.push(scopedPath(`/beauty/${gender}/${activeGroup}`));
     } else {
-      router.push(`/beauty/${gender}/${activeGroup}/${nextTier}`);
+      router.push(scopedPath(`/beauty/${gender}/${activeGroup}/${nextTier}`));
     }
   };
 
@@ -769,6 +789,36 @@ const BeautyCatalogPage: React.FC<BeautyCatalogPageProps> = ({
             {gender === "female" ? "For Women" : "For Men"} ·{" "}
             {filteredSubs.length} service{filteredSubs.length !== 1 ? "s" : ""}
           </p>
+        </div>
+
+        <div className="max-w-4xl mx-auto text-left space-y-2">
+          <label htmlFor="beauty-category" className="text-sm font-semibold text-gray-700">Category</label>
+          <select
+            id="beauty-category"
+            value={categoryId || ''}
+            disabled={!categoriesLoaded}
+            onChange={(event) => {
+              setSidebarServices([]);
+              setAllSubServices([]);
+              setSelectedSubId(null);
+              setError(null);
+              const path = `/beauty/${gender}/${activeGroup}${initialTier ? `/${initialTier}` : ''}`;
+              router.replace(scopedPath(path, event.target.value));
+            }}
+            className="w-full rounded-xl border border-gray-200 bg-white px-4 py-3 text-sm text-gray-900"
+          >
+            <option value="" disabled>Select a category</option>
+            {categoryOptions.map(category => (
+              <option key={category.id || category._id} value={category.id || category._id}>
+                {category.category_name || category.name}
+              </option>
+            ))}
+          </select>
+          {categoriesLoaded && !categoryId && (
+            <p role={initialCategoryId !== undefined ? 'alert' : 'status'} className="text-sm text-gray-600">
+              {initialCategoryId !== undefined ? 'Selected category not found. Choose a category to continue.' : 'Choose a category to browse services for this audience.'}
+            </p>
+          )}
         </div>
 
         {/* Large Search Input */}
@@ -992,7 +1042,7 @@ const BeautyCatalogPage: React.FC<BeautyCatalogPageProps> = ({
             )}
 
             {/* Empty */}
-            {!loading && !error && filteredSubs.length === 0 && (
+            {!loading && !error && categoryId && filteredSubs.length === 0 && (
               <div className="bg-white rounded-3xl p-12 text-center border border-dashed border-gray-200">
                 <div className="w-16 h-16 bg-gray-50 rounded-full flex items-center justify-center mx-auto mb-6">
                   <Search className="w-6 h-6 text-gray-300" />

@@ -6,6 +6,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { X, Layers, Save, Tag, Activity, Palette, Users, Upload, Image as ImageIcon, Trash2 } from 'lucide-react';
 import CategoryIcon from '@/components/common/CategoryIcon';
 import DescriptionField from '../common/DescriptionField';
+import { GENDER_APPLICABILITIES, applicabilityLabel, isGenderApplicability } from '@/lib/genderApplicability';
 import { fileToOptimizedDataUrl, optimizeDataUrl } from '@/utils/imageCompressor';
 
 interface CategoryModalProps {
@@ -31,6 +32,7 @@ const CategoryModal: React.FC<CategoryModalProps> = ({ isOpen, onClose, category
     description: '',
     status: 'active',
     requiresGenderSelection: false,
+    defaultGenderApplicability: '',
   });
 
   useEffect(() => {
@@ -53,6 +55,7 @@ const CategoryModal: React.FC<CategoryModalProps> = ({ isOpen, onClose, category
           description: category.description || '',
           status: category.status || 'active',
           requiresGenderSelection: category.requiresGenderSelection ?? false,
+          defaultGenderApplicability: category.defaultGenderApplicability ?? '',
         });
       } else {
         setFormData({
@@ -65,6 +68,7 @@ const CategoryModal: React.FC<CategoryModalProps> = ({ isOpen, onClose, category
           description: '',
           status: 'active',
           requiresGenderSelection: false,
+          defaultGenderApplicability: '',
         });
       }
     } else {
@@ -93,6 +97,10 @@ const CategoryModal: React.FC<CategoryModalProps> = ({ isOpen, onClose, category
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (formData.requiresGenderSelection && !isGenderApplicability(formData.defaultGenderApplicability)) {
+      setError('Choose a default applicability before enabling gender selection.');
+      return;
+    }
     if (isNameDuplicate) {
       setError(`A category named "${formData.category_name.trim()}" already exists. Please choose a different name.`);
       return;
@@ -121,6 +129,7 @@ const CategoryModal: React.FC<CategoryModalProps> = ({ isOpen, onClose, category
 
       await onSave({
         ...payload,
+        defaultGenderApplicability: payload.defaultGenderApplicability || undefined,
         icon: optimizedIcon,
         image: optimizedImage,
         serviceCount: category ? category.serviceCount : 0,
@@ -369,11 +378,13 @@ const CategoryModal: React.FC<CategoryModalProps> = ({ isOpen, onClose, category
                     <Users size={13} className="text-blue-500" />
                     <div>
                       <p className="text-[10px] font-black text-gray-700 tracking-widest">REQUIRES GENDER SELECTION</p>
-                      <p className="text-[9px] text-gray-400 font-medium">Show Male / Female / Unisex on services</p>
+                      <p className="text-[9px] text-gray-400 font-medium">Configure Men / Women / Unisex applicability</p>
                     </div>
                   </div>
                   <button
                     type="button"
+                    aria-label="Requires gender selection"
+                    aria-pressed={formData.requiresGenderSelection}
                     onClick={() => setFormData({ ...formData, requiresGenderSelection: !formData.requiresGenderSelection })}
                     className={`relative w-11 h-6 flex items-center p-0.5 rounded-full transition-all duration-300 flex-shrink-0 ${
                       formData.requiresGenderSelection ? 'bg-blue-600' : 'bg-gray-200'
@@ -384,6 +395,23 @@ const CategoryModal: React.FC<CategoryModalProps> = ({ isOpen, onClose, category
                     }`} />
                   </button>
                 </div>
+
+                {formData.requiresGenderSelection && (
+                  <div className="space-y-2">
+                    <label htmlFor="category-gender-default" className="text-xs font-bold text-gray-700">Default applicability</label>
+                    <select
+                      id="category-gender-default"
+                      required
+                      value={formData.defaultGenderApplicability}
+                      onChange={(e) => setFormData({ ...formData, defaultGenderApplicability: e.target.value })}
+                      className="w-full px-4 py-3 bg-white border border-gray-200 rounded-2xl text-xs"
+                    >
+                      <option value="">Select a default</option>
+                      {GENDER_APPLICABILITIES.map(g => <option key={g} value={g}>{applicabilityLabel(g)}</option>)}
+                    </select>
+                    <p className="text-xs text-gray-500">Used for new services and catalog requests without an audience. Existing services stay unchanged.</p>
+                  </div>
+                )}
 
                 {/* Description */}
                 <DescriptionField

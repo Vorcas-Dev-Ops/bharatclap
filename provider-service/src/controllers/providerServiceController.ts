@@ -1,4 +1,5 @@
 import { Request, Response } from 'express';
+import { normalizeProviderGender } from '@bharatclap/shared';
 import { getDb } from '../config/db';
 import { AuthRequest } from '../middleware/authMiddleware';
 import { ProviderRepository } from '../repositories/providerRepository';
@@ -70,19 +71,11 @@ export const addProviderService = async (
     if (allSubserviceIds.length > 0) {
       const catalogData = await getCatalogBatch(allSubserviceIds, [], [], []);
       
-      const normalizeGender = (g?: string | null): 'MALE' | 'FEMALE' | 'ANY' => {
-        if (!g) return 'ANY';
-        const up = g.trim().toUpperCase();
-        if (up === 'MALE' || up === 'MEN' || up === 'MAN') return 'MALE';
-        if (up === 'FEMALE' || up === 'WOMEN' || up === 'WOMAN') return 'FEMALE';
-        return 'ANY';
-      };
-
       const providerDoc = await ProviderRepository.findById(provider_id);
-      const provGender = normalizeGender(providerDoc?.gender);
+      const provGender = normalizeProviderGender(providerDoc?.gender);
 
       for (const sub of catalogData.subservices || []) {
-        const subReqGender = normalizeGender(sub.required_gender || sub.genderApplicability);
+        const subReqGender = normalizeProviderGender(sub.required_gender || sub.genderApplicability);
         if (subReqGender !== 'ANY' && provGender !== 'ANY' && provGender !== subReqGender) {
           res.status(400).json({
             code: 'GENDER_REQUIREMENT_NOT_MET',

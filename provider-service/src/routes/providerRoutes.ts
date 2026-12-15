@@ -67,13 +67,16 @@ router.post('/referral/apply',                      protect, providerOnly, apply
 router.post('/internal/referral/trigger-job-reward', internalAuth, triggerFirstJobRewardController);
 
 // ── Admin Provider Referral Routes ──────────────────────────────────────────
-router.get('/admin/referrals/campaigns',             protect, admin, getAdminCampaignsController);
-router.post('/admin/referrals/campaigns',            protect, admin, createAdminCampaignController);
-router.put('/admin/referrals/campaigns/:id',        protect, admin, updateAdminCampaignController);
-router.post('/admin/referrals/campaigns/:id/duplicate', protect, admin, duplicateAdminCampaignController);
-router.get('/admin/referrals/analytics',             protect, admin, getAdminReferralAnalyticsController);
-router.get('/admin/referrals/list',                  protect, admin, getAdminReferralsListController);
-router.post('/admin/referrals/:id/fraud-review',     protect, admin, processFraudReviewController);
+// Referral campaigns and the referral audit are provider-surface reads/writes:
+// they are gated on the canonical `providers:*` cells so the admin menu and
+// the API agree on who may see them.
+router.get('/admin/referrals/campaigns',             protect, admin, checkPermission('providers', 'view'), getAdminCampaignsController);
+router.post('/admin/referrals/campaigns',            protect, admin, checkPermission('providers', 'update'), createAdminCampaignController);
+router.put('/admin/referrals/campaigns/:id',        protect, admin, checkPermission('providers', 'update'), updateAdminCampaignController);
+router.post('/admin/referrals/campaigns/:id/duplicate', protect, admin, checkPermission('providers', 'update'), duplicateAdminCampaignController);
+router.get('/admin/referrals/analytics',             protect, admin, checkPermission('providers', 'view'), getAdminReferralAnalyticsController);
+router.get('/admin/referrals/list',                  protect, admin, checkPermission('providers', 'view'), getAdminReferralsListController);
+router.post('/admin/referrals/:id/fraud-review',     protect, admin, checkPermission('providers', 'update'), processFraudReviewController);
 
 // ── Rate Limiters ─────────────────────────────────────────────────────────
 import rateLimit, { ipKeyGenerator } from 'express-rate-limit';
@@ -235,25 +238,30 @@ router.get('/admin/settlement-batches/:id',  protect, admin, checkPermission('pa
 router.post('/admin/adjustments',             protect, admin, checkPermission('wallet', 'credit_wallet'), adminFinanceLimiter, createManualAdjustmentAdmin);
 
 // ── Subscription & Wallet Center Admin Routes ───────────────────────────────
-router.get('/admin/subscription-policies',             protect, admin, getSubscriptionPolicies);
+// Reads are gated on the canonical cell for each surface: `subscription:view`
+// for the subscription screens, `wallet:view` for the wallet centre. The
+// coarse `admin` guard alone let every sub-role read every one of them.
+router.get('/admin/subscription-policies',             protect, admin, checkPermission('subscription', 'view'), getSubscriptionPolicies);
 router.post('/admin/subscription-policies',            protect, admin, checkPermission('subscription', 'update'), adminFinanceLimiter, upsertSubscriptionPolicy);
 router.post('/admin/:id/subscription',                 protect, admin, checkPermission('subscription', 'update'), adminFinanceLimiter, updateProviderSubscriptionAdmin);
-router.get('/admin/subscription-stats',                protect, admin, getSubscriptionDashboardStatsAdmin);
-router.get('/admin/subscription-audit-logs',           protect, admin, getProviderAuditLogsAdmin);
-router.get('/admin/:providerId/subscription-audit-logs', protect, admin, getProviderAuditLogsAdmin);
-router.get('/admin/wallet-center-stats',               protect, admin, getWalletCenterStatsAdmin);
+router.get('/admin/subscription-stats',                protect, admin, checkPermission('subscription', 'view'), getSubscriptionDashboardStatsAdmin);
+router.get('/admin/subscription-audit-logs',           protect, admin, checkPermission('subscription', 'view'), getProviderAuditLogsAdmin);
+router.get('/admin/:providerId/subscription-audit-logs', protect, admin, checkPermission('subscription', 'view'), getProviderAuditLogsAdmin);
+router.get('/admin/wallet-center-stats',               protect, admin, checkPermission('wallet', 'view'), getWalletCenterStatsAdmin);
 
 // ── Lead Package Management & Purchase Routes ──────────────────────────────
-router.get('/admin/lead-packages',                     protect, admin, getLeadPackagesAdmin);
-router.post('/admin/lead-packages',                    protect, admin, createLeadPackageAdmin);
-router.put('/admin/lead-packages/:id',                 protect, admin, updateLeadPackageAdmin);
-router.delete('/admin/lead-packages/:id',              protect, admin, deleteLeadPackageAdmin);
-router.get('/admin/lead-packages/stats',               protect, admin, getLeadPackageDashboardStatsAdmin);
-router.post('/admin/lead-packages/adjust',              protect, admin, adminAdjustLeads);
+// Lead packages are bought with provider wallet balances, so they are a
+// provider surface: `providers:view` to read, `providers:update` to change.
+router.get('/admin/lead-packages',                     protect, admin, checkPermission('providers', 'view'), getLeadPackagesAdmin);
+router.post('/admin/lead-packages',                    protect, admin, checkPermission('providers', 'update'), createLeadPackageAdmin);
+router.put('/admin/lead-packages/:id',                 protect, admin, checkPermission('providers', 'update'), updateLeadPackageAdmin);
+router.delete('/admin/lead-packages/:id',              protect, admin, checkPermission('providers', 'update'), deleteLeadPackageAdmin);
+router.get('/admin/lead-packages/stats',               protect, admin, checkPermission('providers', 'view'), getLeadPackageDashboardStatsAdmin);
+router.post('/admin/lead-packages/adjust',              protect, admin, checkPermission('providers', 'update'), adminAdjustLeads);
 
 // ── Dispatch Settings & Load Balancing Admin Routes ────────────────────────
-router.get('/admin/dispatch-settings',                 protect, admin, getDispatchSettingsAdmin);
-router.post('/admin/dispatch-settings',                protect, admin, updateDispatchSettingsAdmin);
+router.get('/admin/dispatch-settings',                 protect, admin, checkPermission('providers', 'view'), getDispatchSettingsAdmin);
+router.post('/admin/dispatch-settings',                protect, admin, checkPermission('providers', 'update'), updateDispatchSettingsAdmin);
 
 // ── Subscription Eligibility Enforcement (Pause / Resume) ─────────────────
 //
@@ -281,9 +289,11 @@ router.get('/admin/:id/dispatch-pause',                protect, admin, checkPerm
 router.post('/admin/:id/dispatch-pause',               protect, admin, checkAnyPermission([['providers', 'update'], ['subscription', 'update']]), setProviderDispatchPauseAdmin);
 
 // ── Category Dispatch Rules Admin Routes ───────────────────────────────────
-router.get('/admin/category-rules',                    protect, admin, getCategoryRulesAdmin);
-router.post('/admin/category-rules',                   protect, admin, upsertCategoryRuleAdmin);
-router.get('/admin/performance-analytics',             protect, admin, getAdminProviderPerformanceAnalytics);
+// Category capacity rules are a catalogue of categories, so they carry the
+// `catalog:*` cells (the admin menu shows them under Catalog).
+router.get('/admin/category-rules',                    protect, admin, checkPermission('catalog', 'view'), getCategoryRulesAdmin);
+router.post('/admin/category-rules',                   protect, admin, checkPermission('catalog', 'update'), upsertCategoryRuleAdmin);
+router.get('/admin/performance-analytics',             protect, admin, checkPermission('providers', 'view'), getAdminProviderPerformanceAnalytics);
 
 // ── Enterprise Wallet Security & Audit Admin Routes ───────────────────────
 router.post('/admin/wallet-adjustment',                protect, admin, checkPermission('wallet', 'credit_wallet'), adminFinanceLimiter, createWalletAdjustmentAdmin);
@@ -334,12 +344,16 @@ router.post('/internal/active-subservices', internalAuth, getActiveSubservices);
 router.get('/stats',                    internalAuth, getProviderStats);
 // ── Public endpoints ──────────────────────────────────────────────────────────
 if (process.env.NODE_ENV === 'development') {
-  router.get('/dump-ps', protect, admin, async (req, res) => {
+  // Development-only raw dumps. They bypass every repository filter and
+  // return whole rows, so they carry a matrix cell as well as the admin
+  // guard: `providers:view` is held by operations_admin, support_admin and
+  // super_admin, and by nobody else.
+  router.get('/dump-ps', protect, admin, checkPermission('providers', 'view'), async (req, res) => {
     const psList = await getDb().query(`SELECT * FROM provider.provider_services LIMIT 100`);
     res.json(psList.rows);
   });
 
-  router.get('/debug-jobrequests', protect, admin, async (req, res) => {
+  router.get('/debug-jobrequests', protect, admin, checkPermission('providers', 'view'), async (req, res) => {
     const docs = await getDb().query(`SELECT * FROM provider.job_requests ORDER BY created_at DESC LIMIT 10`);
     res.json(docs.rows);
   });

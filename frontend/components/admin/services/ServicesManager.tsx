@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect } from 'react';
 import { apiClient } from '@/config/api';
+import { applicabilityLabel } from '@/lib/genderApplicability';
 import { entityId, categoryName, serviceName, subServiceName } from '@/utils/entity';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
@@ -10,7 +11,6 @@ import {
   Search,
   Pencil,
   Trash2,
-  RefreshCw,
   Home,
   Layers,
   Wrench,
@@ -37,6 +37,7 @@ import SubServiceModal from '../sub-services/SubServiceModal';
 import CategoryIcon from '@/components/common/CategoryIcon';
 import RelatedServicesModal from './RelatedServicesModal';
 import ServiceContentModal from './ServiceContentModal';
+import ServiceIconsLoader from '@/components/common/ServiceIconsLoader';
 
 type ViewState = "category" | "service";
 
@@ -150,8 +151,8 @@ export default function ServicesManager() {
     setLoading(true);
     try {
       const [srvRes, subRes] = await Promise.all([
-        apiClient.get(`/services?category_id=${categoryId}&includeInactive=true`),
-        apiClient.get(`/sub-services?category_id=${categoryId}&includeInactive=true`),
+        apiClient.get(`/services/admin?category_id=${categoryId}&includeInactive=true`),
+        apiClient.get(`/sub-services/admin?category_id=${categoryId}&includeInactive=true`),
       ]);
       const sData = Array.isArray(srvRes.data) ? srvRes.data : (srvRes.data?.data || []);
       const subData = Array.isArray(subRes.data) ? subRes.data : (subRes.data?.data || []);
@@ -537,7 +538,7 @@ export default function ServicesManager() {
                                   : 'bg-purple-50 border-purple-100 text-purple-600'
                               }`}>
                                 <Users size={9} className="inline mr-1 -mt-0.5" />
-                                {service.genderApplicability === 'women' ? 'Women Only' : service.genderApplicability === 'men' ? 'Men Only' : service.genderApplicability}
+                                {applicabilityLabel(service.genderApplicability)}
                               </span>
                             )}
                             <span className="text-[10px] font-black text-gray-400">
@@ -856,7 +857,7 @@ export default function ServicesManager() {
       <div className="min-h-[400px]">
         {loading ? (
           <div className="flex flex-col items-center justify-center h-64 gap-4">
-            <RefreshCw size={32} className="text-blue-600 animate-spin" />
+            <ServiceIconsLoader size={56} />
             <span className="text-[10px] font-black text-gray-400 uppercase tracking-widest">Loading Catalog...</span>
           </div>
         ) : view === "category" ? (

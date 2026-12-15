@@ -44,7 +44,7 @@ export function setProvider(p: TelephonyProvider | null): void {
 
 // ─── Open Session ───────────────────────────────────────────────────────────
 
-export async function openSession(bookingId: string): Promise<{ session: any; created: boolean }> {
+export async function openSession(bookingId: string, bookingVersion?: number): Promise<{ session: any; created: boolean }> {
   // Canonicalize first: display codes (BK...) are valid input but session rows
   // store booking_id as uuid, so every subsequent lookup must use the uuid.
   const canonicalId = await repo.resolveCanonicalBookingId(bookingId);
@@ -108,6 +108,7 @@ export async function openSession(bookingId: string): Promise<{ session: any; cr
         status: 'active',
         validFrom: now,
         validUntil,
+        bookingVersion: bookingVersion ?? 0,
       });
     });
   } catch (err: any) {

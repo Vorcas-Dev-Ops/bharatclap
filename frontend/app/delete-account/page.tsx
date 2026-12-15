@@ -4,6 +4,7 @@ import React, { useState } from "react";
 import { Trash2, AlertTriangle, ShieldCheck, CheckCircle2, Lock, ArrowRight, RefreshCw, Phone, Mail, ExternalLink, FileText } from "lucide-react";
 import { apiClient } from "@/config/api";
 import { API_BASE } from "@/utils/apiBase";
+import { DEFAULT_ACCOUNT_SUBJECT_TYPE, type AccountSubjectType } from "@/lib/labels";
 
 export default function PublicDeleteAccountPage() {
   const [step, setStep] = useState<number>(1); // 1: Identifier, 2: OTP, 3: Warning/Obligations, 4: Confirm, 5: Success
@@ -14,7 +15,7 @@ export default function PublicDeleteAccountPage() {
   const [errorMsg, setErrorMsg] = useState("");
   const [userId, setUserId] = useState("");
   const [deletionToken, setDeletionToken] = useState("");
-  const [accountType, setAccountType] = useState<"CUSTOMER" | "PROVIDER">("CUSTOMER");
+  const [accountType, setAccountType] = useState<AccountSubjectType>(DEFAULT_ACCOUNT_SUBJECT_TYPE);
   const [requestId, setRequestId] = useState("");
   const [obligations, setObligations] = useState<string[]>([]);
 
@@ -71,7 +72,7 @@ export default function PublicDeleteAccountPage() {
         }
         setUserId(res.data.user_id);
         setDeletionToken(res.data.deletion_token);
-        setAccountType(res.data.account_type || "CUSTOMER");
+        setAccountType(res.data.account_type || DEFAULT_ACCOUNT_SUBJECT_TYPE);
         setStep(3); // Warning & Consequences
       }
     } catch (err: any) {

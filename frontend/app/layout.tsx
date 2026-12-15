@@ -127,9 +127,13 @@ export default async function RootLayout({
             purpose — gating it behind hydration would let the page paint first,
             which is exactly what a splash exists to prevent — so the one thing
             that must happen ahead of paint is retiring it for repeat visits.
-            Same session key the component writes on dismiss. */}
+            The mark is written here rather than in the component because the
+            component only runs after hydration: a reload that lands while the
+            first page is still hydrating would otherwise find no mark, pay for
+            the splash again, and look like it was stuck. Same session key the
+            component writes on dismiss. */}
         <Script id="bharatclap-splash-gate" strategy="beforeInteractive">
-          {`try{if(sessionStorage.getItem('bc-splash-shown')){document.documentElement.setAttribute('data-splash','off')}}catch(e){}`}
+          {`try{if(sessionStorage.getItem('bc-splash-shown')){document.documentElement.setAttribute('data-splash','off')}else{sessionStorage.setItem('bc-splash-shown','1')}}catch(e){}`}
         </Script>
         <SplashScreen />
         <Script src="https://checkout.razorpay.com/v1/checkout.js" strategy="lazyOnload" />

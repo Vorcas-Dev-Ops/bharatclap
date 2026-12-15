@@ -382,6 +382,22 @@ export const updateMyProviderProfile = async (req: AuthRequest, res: Response): 
       const cleanBank = String(bank_details.bankName || bank_details.bank_name || '').trim();
 
       if (cleanHolder && cleanIfsc) {
+        // Whether the account really changed has to be known BEFORE the write:
+        // a change invalidates the RazorpayX onboarding that was built from the
+        // old details.
+        const prevRes = await db.query(
+          `SELECT account_holder_name, account_number_last4, ifsc_code
+             FROM provider.provider_bank_details
+            WHERE provider_id = $1`,
+          [provider.id]
+        );
+        const prev = prevRes.rows[0];
+        const accountChanged =
+          !prev ||
+          String(prev.account_holder_name || '').trim().toLowerCase() !== cleanHolder.toLowerCase() ||
+          String(prev.ifsc_code || '').trim().toUpperCase() !== cleanIfsc ||
+          (!!cleanAccount && String(prev.account_number_last4 || '') !== cleanAccount.slice(-4));
+
         const encryptedAccount = cleanAccount ? encrypt(cleanAccount) : null;
         await db.query(
           `INSERT INTO provider.provider_bank_details (
@@ -389,13 +405,51 @@ export const updateMyProviderProfile = async (req: AuthRequest, res: Response): 
            ) VALUES ($1, $2, $3, $4, $5, $6, 'pending')
            ON CONFLICT (provider_id) DO UPDATE SET
              account_holder_name = EXCLUDED.account_holder_name,
-             account_number_last4 = EXCLUDED.account_number_last4,
+             -- An empty account number must never wipe the stored last four
+             -- digits: the encrypted value is kept, so the mask has to be too.
+             account_number_last4 = COALESCE(NULLIF(EXCLUDED.account_number_last4, ''), provider.provider_bank_details.account_number_last4),
              account_number_encrypted = COALESCE(EXCLUDED.account_number_encrypted, provider.provider_bank_details.account_number_encrypted),
              ifsc_code = EXCLUDED.ifsc_code,
              bank_name = EXCLUDED.bank_name,
+             -- The cooldown anchor only moves when the account really changed.
+             -- A partner who has never had a payout account has nothing that
+             -- could be taken over, so the first save leaves it unset.
+             details_changed_at = CASE WHEN $7::boolean THEN NOW() ELSE provider.provider_bank_details.details_changed_at END,
              updated_at = NOW()`,
-          [provider.id, cleanHolder, cleanAccount.slice(-4), encryptedAccount, cleanIfsc, cleanBank]
+          [provider.id, cleanHolder, cleanAccount.slice(-4), encryptedAccount, cleanIfsc, cleanBank, accountChanged]
         );
+
+        if (accountChanged) {
+          // The RazorpayX fund account was built from the OLD details. Keeping
+          // it would pay out to an account that no longer matches the stored
+          // bank row, so it is dropped: the onboarding backfill builds a new
+          // one from these details and the payout stays on hold until RazorpayX
+          // verifies it.
+          const invalidated = await db.query(
+            `UPDATE provider.providers
+                SET razorpay_fund_account_id = NULL,
+                    razorpay_account_status = NULL,
+                    updated_at = NOW()
+              WHERE id = $1 AND razorpay_fund_account_id IS NOT NULL`,
+            [provider.id]
+          );
+          if (invalidated.rowCount) {
+            await db.query(
+              `UPDATE provider.provider_bank_details
+                  SET status = 'pending',
+                      razorpay_validation_id = NULL,
+                      failure_reason = NULL,
+                      manual_attention_required = FALSE,
+                      manual_attention_reason = NULL,
+                      updated_at = NOW()
+                WHERE provider_id = $1`,
+              [provider.id]
+            );
+            console.log(
+              `[PROFILE] Bank details changed for provider ${provider.id} - the previous RazorpayX fund account was dropped and has to be verified again.`
+            );
+          }
+        }
       }
     }
 

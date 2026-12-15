@@ -20,7 +20,7 @@ import {
 // source exists; otherwise the card self-labels "Not fully calculated".
 export default function FinanceRevenue() {
   const [filter, setFilter] = useState<FinanceDateFilter>(DEFAULT_DATE_FILTER);
-  const { data, loading, errorStatus, errorMessage, refetch } = useFinanceData<RevenueResponse>(
+  const { data, errorStatus, errorMessage, refetch } = useFinanceData<RevenueResponse>(
     '/v1/admin/finance/revenue',
     toQueryParams(filter)
   );
@@ -41,7 +41,7 @@ export default function FinanceRevenue() {
 
       <FinanceDateFilterBar value={filter} onChange={setFilter} />
 
-      <FinanceGate section="revenue" loading={loading} errorStatus={errorStatus} errorMessage={errorMessage} onRetry={refetch}>
+      <FinanceGate section="revenue" errorStatus={errorStatus} errorMessage={errorMessage} onRetry={refetch}>
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
           <FinanceKpiCard
             label="Recognized Revenue"

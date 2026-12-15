@@ -1,16 +1,18 @@
 import { Request, Response } from 'express';
-import { CategoryRepository } from '../repositories/categoryRepository';
+import { CategoryEntity, CategoryRepository } from '../repositories/categoryRepository';
 import { BannerRepository } from '../repositories/bannerRepository';
 import { OfferRepository } from '../repositories/offerRepository';
 import { getCache, setCache, invalidateCategoryCacheSelective, recordCacheHit } from '../utils/cacheManager';
 import { processAndStoreImage, deleteStoredImage } from '../utils/imageStorage';
+import { GenderPolicyError, readApplicability, parseGenderToggle, categoryDefault } from '../utils/genderPolicy';
 
 // @desc    Get all categories
 // @route   GET /api/categories
 // @access  Public
 export const getCategories = async (req: Request, res: Response): Promise<void> => {
   try {
-    const cacheKey = 'catalog:categories:all';
+    const activeOnly = req.query.activeOnly === 'true';
+    const cacheKey = `catalog:categories:gender-v2:visibility-v1:active:${activeOnly}`;
     const cachedData = await getCache(cacheKey);
 
     if (cachedData) {
@@ -19,12 +21,16 @@ export const getCategories = async (req: Request, res: Response): Promise<void> 
       return;
     }
 
-    const categories = await CategoryRepository.findAll();
+    const categories = await CategoryRepository.findAll(activeOnly);
 
     await setCache(cacheKey, categories, 3600);
 
     res.json(categories);
   } catch (error: any) {
+    if (error instanceof GenderPolicyError) {
+      res.status(error.status).json({ message: error.message, code: error.code });
+      return;
+    }
     res.status(500).json({ message: error.message });
   }
 };
@@ -34,7 +40,7 @@ export const getCategories = async (req: Request, res: Response): Promise<void> 
 // @access  Public
 export const getCategoryById = async (req: Request, res: Response): Promise<void> => {
   try {
-    const cacheKey = `catalog:categories:id:${req.params.id}`;
+    const cacheKey = `catalog:categories:gender-v2:id:${req.params.id}`;
     const cachedData = await getCache(cacheKey);
 
     if (cachedData) {
@@ -54,14 +60,21 @@ export const getCategoryById = async (req: Request, res: Response): Promise<void
 
     res.json(category);
   } catch (error: any) {
+    if (error instanceof GenderPolicyError) {
+      res.status(error.status).json({ message: error.message, code: error.code });
+      return;
+    }
     res.status(500).json({ message: error.message });
   }
 };
 
 export const createCategory = async (req: Request, res: Response): Promise<void> => {
   try {
-    const { name, category_name, code, slug, icon, image, description, status, requiresGenderSelection } = req.body;
+    const { name, category_name, code, slug, icon, image, description, status } = req.body;
+    const requiresGenderSelection = parseGenderToggle(req.body);
+    const defaultGenderApplicability = readApplicability(req.body, 'defaultGenderApplicability', 'default_gender_applicability');
 
+    if (requiresGenderSelection) categoryDefault({ requiresGenderSelection, defaultGenderApplicability });
     const targetName = (name || category_name || '').trim();
     if (!targetName) {
       res.status(400).json({ message: 'Category name is required' });
@@ -101,7 +114,8 @@ export const createCategory = async (req: Request, res: Response): Promise<void>
         icon: processedImage,
         image: processedImage,
         description: description || targetName,
-        requiresGenderSelection: requiresGenderSelection || false,
+        requiresGenderSelection: requiresGenderSelection ?? false,
+        defaultGenderApplicability,
         status: status || 'active',
       });
 
@@ -115,6 +129,10 @@ export const createCategory = async (req: Request, res: Response): Promise<void>
       throw dbErr;
     }
   } catch (error: any) {
+    if (error instanceof GenderPolicyError) {
+      res.status(error.status).json({ message: error.message, code: error.code });
+      return;
+    }
     if (error?.code === '23505') {
       const constraint = error?.constraint || '';
       const detail = error?.detail || '';
@@ -146,9 +164,15 @@ export const updateCategory = async (req: Request, res: Response): Promise<void>
       return;
     }
 
-    const { name, category_name, code, slug, icon, image, description, status, requiresGenderSelection } = req.body;
+    const { name, category_name, code, slug, icon, image, description, status } = req.body;
+    const requiresGenderSelection = parseGenderToggle(req.body);
+    const defaultGenderApplicability = readApplicability(req.body, 'defaultGenderApplicability', 'default_gender_applicability');
 
-    const updates: Record<string, any> = {};
+    if (requiresGenderSelection === true) {
+      categoryDefault({ requiresGenderSelection, defaultGenderApplicability: defaultGenderApplicability ?? category.defaultGenderApplicability });
+    }
+    const updates: Partial<CategoryEntity> = {};
+    if (defaultGenderApplicability !== undefined) updates.defaultGenderApplicability = defaultGenderApplicability;
 
     if (code !== undefined) {
       const formattedCode = String(code).trim().toUpperCase();
@@ -224,6 +248,10 @@ export const updateCategory = async (req: Request, res: Response): Promise<void>
       throw dbErr;
     }
   } catch (error: any) {
+    if (error instanceof GenderPolicyError) {
+      res.status(error.status).json({ message: error.message, code: error.code });
+      return;
+    }
     if (error?.code === '23505') {
       const constraint = error?.constraint || '';
       const detail = error?.detail || '';
@@ -264,6 +292,10 @@ export const deleteCategory = async (req: Request, res: Response): Promise<void>
 
     res.json({ message: 'Category deleted successfully' });
   } catch (error: any) {
+    if (error instanceof GenderPolicyError) {
+      res.status(error.status).json({ message: error.message, code: error.code });
+      return;
+    }
     res.status(500).json({ message: error.message });
   }
 };
@@ -275,7 +307,7 @@ export const getHomeBundle = async (req: Request, res: Response): Promise<void> 
   try {
     res.setHeader('Cache-Control', 'public, max-age=60, s-maxage=120, stale-while-revalidate=300');
 
-    const cacheKey = 'catalog:home:bundle';
+    const cacheKey = 'catalog:home:bundle:gender-v2';
     const cachedData = await getCache(cacheKey);
 
     if (cachedData) {
@@ -304,6 +336,10 @@ export const getHomeBundle = async (req: Request, res: Response): Promise<void> 
 
     res.json(bundle);
   } catch (error: any) {
+    if (error instanceof GenderPolicyError) {
+      res.status(error.status).json({ message: error.message, code: error.code });
+      return;
+    }
     res.status(500).json({ message: error.message });
   }
 };

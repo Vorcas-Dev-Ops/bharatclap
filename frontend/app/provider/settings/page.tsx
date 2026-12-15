@@ -46,12 +46,13 @@ import { clearAuthState } from "@/utils/auth";
 import DeleteAccountModal from "@/components/common/DeleteAccountModal";
 import PhoneChangeModal from "@/components/common/PhoneChangeModal";
 import { hasStoredSession } from "@/utils/sessionToken";
+import { DATE_MEDIUM } from '@/lib/format';
 
 export default function SettingsPage() {
   const router = useRouter();
 
   // Primary Data State
-  const [loading, setLoading] = useState(true);
+  const [, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [providerData, setProviderData] = useState<any>(null);
   const [userData, setUserData] = useState<any>(null);
@@ -113,9 +114,13 @@ export default function SettingsPage() {
     account_holder: "",
     bank_name: "",
     account_number: "",
-    ifsc_code: "",
-    upi_id: ""
+    ifsc_code: ""
   });
+  // The API never returns the full account number - only the last four digits.
+  // It is kept apart from the editable field so the partner sees the stored
+  // account without the input being pre-filled with a value that can never be
+  // submitted.
+  const [bankAccountLast4, setBankAccountLast4] = useState("");
 
   // Action Loading States
   const [savingProfile, setSavingProfile] = useState(false);
@@ -160,12 +165,12 @@ export default function SettingsPage() {
           travelRadius: p.travel_radius || (p.serviceRadius ? p.serviceRadius / 1000 : 15)
         });
         if (p.bank_details) {
+          setBankAccountLast4(p.bank_details.account_number_last4 || "");
           setBankForm({
             account_holder: p.bank_details.account_holder || p.bank_details.account_holder_name || "",
             bank_name: p.bank_details.bank_name || "",
-            account_number: p.bank_details.account_number_last4 ? `•••• •••• ${p.bank_details.account_number_last4}` : "",
-            ifsc_code: p.bank_details.ifsc_code || "",
-            upi_id: p.bank_details.upi_id || ""
+            account_number: "",
+            ifsc_code: p.bank_details.ifsc_code || ""
           });
         }
       }
@@ -399,14 +404,27 @@ export default function SettingsPage() {
 
   // Bank & Payout Details Save
   const handleSaveBank = async () => {
+    const accountNumber = bankForm.account_number.replace(/\D/g, "");
+
+    if (!bankForm.account_holder.trim() || !bankForm.bank_name.trim() || !bankForm.ifsc_code.trim()) {
+      showToast('error', "Enter the account holder name, the bank name and the IFSC code.");
+      return;
+    }
+    if (accountNumber.length < 8) {
+      showToast('error', "Enter the full account number to save your payout account.");
+      return;
+    }
+
     setSavingBank(true);
     try {
+      // The endpoint reads the camelCase names. Sending snake_case here made
+      // every save fail with "All bank details fields are required", and the
+      // old `|| "1234567890"` fallback stored a fabricated account number.
       await apiClient.post("/providers/bank-details", {
-        account_holder: bankForm.account_holder,
-        bank_name: bankForm.bank_name,
-        account_number: bankForm.account_number.replace(/\D/g, "") || "1234567890",
-        ifsc_code: bankForm.ifsc_code,
-        upi_id: bankForm.upi_id
+        accountHolderName: bankForm.account_holder.trim(),
+        bankName: bankForm.bank_name.trim(),
+        accountNumber,
+        ifscCode: bankForm.ifsc_code.trim().toUpperCase()
       });
       showToast('success', "Bank details saved securely!");
       setEditBankDetailsOpen(false);
@@ -469,43 +487,13 @@ export default function SettingsPage() {
     try {
       const d = new Date(raw);
       if (!isNaN(d.getTime())) {
-        return `Verified on ${d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}`;
+        return `Verified on ${d.toLocaleDateString('en-IN', DATE_MEDIUM)}`;
       }
     } catch (_) {}
     return "Verified Provider";
   };
 
   const perfStats = calculatePerformance();
-
-  if (loading) {
-    return (
-      <div className="w-full space-y-6">
-        <div className="bg-white p-6 rounded-2xl border border-slate-100 shadow-sm animate-pulse flex items-center justify-between">
-          <div className="space-y-2">
-            <div className="h-6 w-48 bg-slate-200 rounded-lg"></div>
-            <div className="h-4 w-72 bg-slate-100 rounded-lg"></div>
-          </div>
-          <div className="h-10 w-28 bg-slate-200 rounded-xl"></div>
-        </div>
-
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          <div className="lg:col-span-2 space-y-6">
-            {[1, 2, 3].map((i) => (
-              <div key={i} className="bg-white p-6 rounded-2xl border border-slate-100 shadow-sm animate-pulse space-y-4">
-                <div className="h-5 w-40 bg-slate-200 rounded-lg"></div>
-                <div className="h-16 bg-slate-100 rounded-xl"></div>
-                <div className="h-16 bg-slate-100 rounded-xl"></div>
-              </div>
-            ))}
-          </div>
-          <div className="space-y-6">
-            <div className="bg-slate-800 p-6 rounded-2xl h-44 animate-pulse"></div>
-            <div className="bg-white p-6 rounded-2xl border border-slate-100 shadow-sm h-48 animate-pulse"></div>
-          </div>
-        </div>
-      </div>
-    );
-  }
 
   if (error) {
     return (
@@ -784,15 +772,15 @@ export default function SettingsPage() {
               </div>
               <div className="p-3 bg-slate-50/80 rounded-xl border border-slate-100">
                 <span className="text-[10px] font-black text-slate-400 uppercase tracking-wider block mb-1">Bank Name</span>
-                <span className="font-bold text-slate-900">{bankForm.bank_name || "HDFC Bank Ltd."}</span>
+                <span className="font-bold text-slate-900">{bankForm.bank_name || "Not added"}</span>
               </div>
               <div className="p-3 bg-slate-50/80 rounded-xl border border-slate-100">
                 <span className="text-[10px] font-black text-slate-400 uppercase tracking-wider block mb-1">Account Number</span>
-                <span className="font-bold text-slate-900 tracking-wider">{bankForm.account_number || "•••• •••• 4921"}</span>
+                <span className="font-bold text-slate-900 tracking-wider">{bankAccountLast4 ? `•••• •••• ${bankAccountLast4}` : "Not added"}</span>
               </div>
               <div className="p-3 bg-slate-50/80 rounded-xl border border-slate-100">
-                <span className="text-[10px] font-black text-slate-400 uppercase tracking-wider block mb-1">IFSC & UPI ID</span>
-                <span className="font-bold text-slate-900">{bankForm.ifsc_code || "HDFC0001892"} | {bankForm.upi_id || "provider@upi"}</span>
+                <span className="text-[10px] font-black text-slate-400 uppercase tracking-wider block mb-1">IFSC Code</span>
+                <span className="font-bold text-slate-900">{bankForm.ifsc_code || "Not added"}</span>
               </div>
             </div>
           </div>
@@ -1166,12 +1154,12 @@ export default function SettingsPage() {
                     type="text" 
                     value={bankForm.account_number} 
                     onChange={(e) => setBankForm(b => ({ ...b, account_number: e.target.value.replace(/\D/g, '') }))} 
-                    placeholder="Enter account number" 
+                    placeholder={bankAccountLast4 ? `Enter the full account number (currently ending ${bankAccountLast4})` : "Enter account number"} 
                     className="w-full p-2.5 border rounded-xl font-mono" 
                   />
                   {bankForm.account_number.length >= 9 && bankForm.account_holder && (
                     <p className="text-[10px] text-emerald-600 font-bold flex items-center gap-1 mt-1">
-                      <CheckCircle2 size={12} className="text-emerald-500" /> RazorpayX Verified Payee: {bankForm.account_holder}
+                      <CheckCircle2 size={12} className="text-emerald-500" /> Account holder: {bankForm.account_holder}
                     </p>
                   )}
                 </div>
@@ -1202,10 +1190,6 @@ export default function SettingsPage() {
                     Bank Name <span className="text-red-500 font-bold">*</span>
                   </label>
                   <input aria-label="Auto-filled via IFSC" type="text" value={bankForm.bank_name} onChange={(e) => setBankForm(b => ({ ...b, bank_name: e.target.value }))} placeholder="Auto-filled via IFSC" className="w-full p-2.5 border rounded-xl font-medium" />
-                </div>
-                <div>
-                  <label className="font-bold text-slate-700 block mb-1">UPI ID (Optional)</label>
-                  <input type="text" value={bankForm.upi_id} onChange={(e) => setBankForm(b => ({ ...b, upi_id: e.target.value }))} className="w-full p-2.5 border rounded-xl font-medium" />
                 </div>
               </div>
               <div className="flex items-center justify-end gap-3 pt-3 border-t border-slate-100">

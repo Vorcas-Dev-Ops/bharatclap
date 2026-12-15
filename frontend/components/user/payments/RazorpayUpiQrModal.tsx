@@ -6,6 +6,7 @@ import QRCodeDisplay from "@/components/common/QRCodeDisplay";
 import { apiClient } from "@/config/api";
 import { API_BASE } from "@/utils/apiBase";
 import { authHeaders } from "@/utils/sessionToken";
+import ServiceIconsLoader from '@/components/common/ServiceIconsLoader';
 
 interface RazorpayUpiQrModalProps {
   isOpen: boolean;
@@ -149,7 +150,7 @@ export default function RazorpayUpiQrModal({
             <div className="p-5 bg-slate-50 border border-slate-100 rounded-3xl inline-block shadow-inner">
               {loading ? (
                 <div className="w-48 h-48 flex items-center justify-center text-slate-400">
-                  <RefreshCw className="w-6 h-6 animate-spin text-[#1D2B83]" />
+                  <ServiceIconsLoader size={48} />
                 </div>
               ) : qrData?.qr_payload ? (
                 <QRCodeDisplay value={qrData.qr_payload} size={190} className="mx-auto" />

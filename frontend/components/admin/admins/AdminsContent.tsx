@@ -6,6 +6,8 @@ import { API_URL } from '@/config/api';
 import { authFetch } from '@/utils/authFetch';
 import { useAuth } from '@/context/AuthContext';
 import ConfirmationModal from '../common/ConfirmationModal';
+import ServiceIconsLoader from '@/components/common/ServiceIconsLoader';
+import { DATE_SHORT } from '@/lib/format';
 
 type AdminRow = {
   id: string;
@@ -47,7 +49,7 @@ const formatDate = (value: string | null) => {
   if (!value) return 'Never';
   const parsed = new Date(value);
   if (Number.isNaN(parsed.getTime())) return 'Never';
-  return parsed.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
+  return parsed.toLocaleDateString('en-IN', DATE_SHORT);
 };
 
 const AdminsContent = () => {
@@ -318,7 +320,7 @@ const AdminsContent = () => {
 
       {loading && !data && (
         <div className="h-64 w-full flex items-center justify-center">
-          <div className="animate-spin rounded-full h-10 w-10 border-t-2 border-b-2 border-blue-600" />
+          <ServiceIconsLoader size={64} />
         </div>
       )}
 

@@ -21,12 +21,13 @@ import { connectSocket, disconnectSocket } from "@/services/socket";
 import { startJobRing, stopJobRing } from "@/services/jobRingtone";
 import Link from "next/link";
 import { hasStoredSession } from "@/utils/sessionToken";
+import ServiceIconsLoader from '@/components/common/ServiceIconsLoader';
 
 
 export default function ProviderDashboard() {
   const [user, setUser] = React.useState<any>(null);
   const [providerData, setProviderData] = React.useState<any>(null);
-  const [loading, setLoading] = React.useState(true);
+  const [, setLoading] = React.useState(true);
   const [jobRequests, setJobRequests] = React.useState<any[]>([]);
   const [bookings, setBookings] = React.useState<any[]>([]);
   const [banners, setBanners] = React.useState<any[]>([]);
@@ -417,14 +418,6 @@ export default function ProviderDashboard() {
     }
   };
 
-  if (loading) {
-    return (
-      <div className="flex items-center justify-center h-full min-h-[400px]">
-        <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-[#1D2B83]"></div>
-      </div>
-    );
-  }
-
   // KYC Status Overlay
   if (providerData && providerData.kyc_status !== 'verified') {
     return (
@@ -603,7 +596,7 @@ export default function ProviderDashboard() {
       <div className="w-full">
         {bannersLoading ? (
           <div className="flex items-center justify-center h-40 bg-slate-50 rounded-3xl border border-slate-100">
-            <div className="w-8 h-8 border-4 border-[#1D2B83] border-t-transparent rounded-full animate-spin"></div>
+            <ServiceIconsLoader size={56} />
             <span className="ml-3 text-slate-500 font-medium text-sm">Loading promotions...</span>
           </div>
         ) : bannersError ? (

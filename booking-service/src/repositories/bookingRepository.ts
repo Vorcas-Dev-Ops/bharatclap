@@ -6,6 +6,7 @@ import {
   deriveLifecycleState,
   type BookingLifecycleState,
 } from '../services/bookingLifecycle';
+import { OPEN_PAYMENT_STATUSES, sqlPaymentStatusList } from '@bharatclap/shared';
 
 export interface BookingSlotHold {
   id: string;
@@ -449,7 +450,7 @@ export class BookingRepository {
              EXISTS (
                SELECT 1 FROM payment.payments pay
                WHERE pay.booking_id = b.id
-                 AND pay.payment_status IN ('Created', 'Attempted', 'Authorized')
+                 AND pay.payment_status IN (${sqlPaymentStatusList(OPEN_PAYMENT_STATUSES)})
              ) AS payment_attempt_open,
              COALESCE((
                SELECT json_agg(json_build_object(

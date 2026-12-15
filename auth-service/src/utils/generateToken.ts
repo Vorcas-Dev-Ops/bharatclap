@@ -1,17 +1,18 @@
 import jwt from 'jsonwebtoken';
+import { isAdminSessionRole } from '@bharatclap/shared';
 
 export const getAccessTokenExpiryDuration = (role?: string): string => {
   if (role === 'provider') {
     return process.env.PROVIDER_JWT_EXPIRES_IN || '365d';
   }
-  return process.env.JWT_EXPIRES_IN || '365d';
+  return process.env.JWT_EXPIRES_IN || '15m';
 };
 
 export const getRefreshTokenExpiryDuration = (role?: string): string => {
   if (role === 'provider') {
     return process.env.PROVIDER_REFRESH_EXPIRES || '365d';
   }
-  if (role === 'admin' || role === 'super_admin' || role === 'operations_admin' || role === 'finance_admin' || role === 'support_admin') {
+  if (isAdminSessionRole(role)) {
     return process.env.ADMIN_REFRESH_EXPIRES || '30d';
   }
   return process.env.CUSTOMER_REFRESH_EXPIRES || '90d';
@@ -36,13 +37,13 @@ export const getRefreshTokenMaxAgeMs = (role?: string): number => {
 };
 
 export const accessTokenTtlFor = (client?: 'web' | 'mobile', role?: string): string => {
-  if (role === 'admin' || role === 'super_admin' || role === 'operations_admin' || role === 'finance_admin' || role === 'support_admin') {
+  if (isAdminSessionRole(role)) {
     return '7d';
   }
   if (role === 'provider') {
     return process.env.PROVIDER_JWT_EXPIRES_IN || '365d';
   }
-  return client === 'web' ? '24h' : (process.env.JWT_EXPIRES_IN || '365d');
+  return client === 'web' ? '24h' : (process.env.JWT_EXPIRES_IN || '15m');
 };
 
 export const generateAccessToken = (

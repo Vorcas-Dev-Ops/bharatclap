@@ -14,10 +14,14 @@
  *              (31st in April, 30/31 in Feb) is SKIPPED, never rolled forward.
  */
 
-export type RecurrenceFrequency = 'daily' | 'weekly' | 'monthly';
+// ponytail: the frequency vocabulary is shared with the API contract (the
+// zod schema, the repository and the controller all read the same list).
+import type { RecurringFrequency } from '@bharatclap/shared';
+
+export type { RecurringFrequency };
 
 export interface RecurrencePlanFields {
-  frequency: RecurrenceFrequency;
+  frequency: RecurringFrequency;
   days_of_week?: number[] | null;
   day_of_month?: number | null;
   /** 'HH:MM' or 'HH:MM:SS' (local to `timezone`). */

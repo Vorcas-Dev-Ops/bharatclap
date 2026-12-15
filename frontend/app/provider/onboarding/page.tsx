@@ -38,6 +38,7 @@ import { API_URL } from "@/config/api";
 import { lookupRazorpayIfsc } from "@/utils/razorpayIfsc";
 import CategoryIcon from "@/components/common/CategoryIcon";
 import { authHeaders, hasStoredSession } from "@/utils/sessionToken";
+import { configuredAudience, fetchAudienceCatalog, GENDER_APPLICABILITIES, isGenderApplicability, type GenderApplicability } from '@/lib/genderApplicability';
 
 interface Category {
   id?: string;
@@ -47,6 +48,8 @@ interface Category {
   icon?: string;
   image?: string;
   description?: string;
+  requiresGenderSelection?: boolean;
+  defaultGenderApplicability?: GenderApplicability;
 }
 
 interface Service {
@@ -85,7 +88,7 @@ export default function ProviderOnboardingPage() {
   // Wizard Steps (1-6)
   // 1: Basic Info, 2: Select Services, 3: Service Location, 4: Professional Details, 5: KYC & Bank, 6: Profile Preview
   const [currentStep, setCurrentStep] = useState<number>(1);
-  const [loading, setLoading] = useState<boolean>(true);
+  const [, setLoading] = useState<boolean>(true);
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [error, setError] = useState<string>("");
 
@@ -107,6 +110,15 @@ export default function ProviderOnboardingPage() {
   const [selectedCategoryId, setSelectedCategoryId] = useState<string>("");
   const [selectedServiceIds, setSelectedServiceIds] = useState<string[]>([]);
   const [selectedSubServiceIds, setSelectedSubServiceIds] = useState<string[]>([]);
+  const [categoryGenders, setCategoryGenders] = useState<Record<string, GenderApplicability>>({});
+  const [servicesLoading, setServicesLoading] = useState(false);
+  const [catalogError, setCatalogError] = useState("");
+  const selectedCategory = categories.find((c) => (c._id || c.id) === selectedCategoryId);
+  const explicitAudience = categoryGenders[selectedCategoryId];
+  const selectedAudience = selectedCategory?.requiresGenderSelection
+    ? (isGenderApplicability(explicitAudience) ? explicitAudience : configuredAudience(selectedCategory))
+    : undefined;
+  const needsAudience = Boolean(selectedCategory?.requiresGenderSelection && !selectedAudience);
 
   // ── Step 3: Service Location & Radius ──
   const [selectedCity, setSelectedCity] = useState("Bengaluru");
@@ -197,6 +209,7 @@ export default function ProviderOnboardingPage() {
             if (draft.full_name) setFullName(draft.full_name);
             if (draft.profile_photo) setProfilePhoto(draft.profile_photo);
             if (draft.category_id) setSelectedCategoryId(draft.category_id);
+            if (draft.category_genders) setCategoryGenders(draft.category_genders);
             if (draft.service_ids) setSelectedServiceIds(draft.service_ids);
             if (draft.subservice_ids) setSelectedSubServiceIds(draft.subservice_ids);
             if (draft.city) setSelectedCity(draft.city);
@@ -261,42 +274,35 @@ export default function ProviderOnboardingPage() {
 
   // When selected category changes, fetch its services
   useEffect(() => {
-    if (!selectedCategoryId) return;
-    const fetchServices = async () => {
-      try {
-        const res = await fetch(`${API_URL}/services?category_id=${selectedCategoryId}`);
-        if (res.ok) {
-          const data = await res.json();
-          const items = Array.isArray(data) ? data : data.data || [];
-          setServices(items);
-        }
-      } catch {}
-    };
-    fetchServices();
-  }, [selectedCategoryId]);
+    const controller = new AbortController();
+    setServices([]);
+    setCatalogError("");
+    setServicesLoading(false);
+    if (!selectedCategory || needsAudience) return () => controller.abort();
+    setServicesLoading(true);
+    fetchAudienceCatalog<Service>(API_URL, { categoryId: selectedCategoryId }, selectedAudience, controller.signal)
+      .then(items => { if (!controller.signal.aborted) setServices(items); })
+      .catch(err => {
+        if (!controller.signal.aborted) setCatalogError(err.message || 'Failed to load services.');
+      })
+      .finally(() => { if (!controller.signal.aborted) setServicesLoading(false); });
+    return () => controller.abort();
+  }, [selectedCategory, selectedCategoryId, selectedAudience, needsAudience]);
 
   // When selected services change, fetch their subservices
   useEffect(() => {
-    if (selectedServiceIds.length === 0) {
-      setSubServices([]);
-      return;
-    }
-    const fetchSubServices = async () => {
-      try {
-        const allSubs: SubService[] = [];
-        for (const sId of selectedServiceIds) {
-          const res = await fetch(`${API_URL}/sub-services?service_id=${sId}`);
-          if (res.ok) {
-            const data = await res.json();
-            const items = Array.isArray(data) ? data : data.data || [];
-            allSubs.push(...items);
-          }
-        }
-        setSubServices(allSubs);
-      } catch {}
-    };
-    fetchSubServices();
-  }, [selectedServiceIds]);
+    const controller = new AbortController();
+    setSubServices([]);
+    if (!selectedServiceIds.length || needsAudience) return () => controller.abort();
+    Promise.all(selectedServiceIds.map(serviceId =>
+      fetchAudienceCatalog<SubService>(API_URL, { serviceId }, selectedAudience, controller.signal)
+    ))
+      .then(lists => { if (!controller.signal.aborted) setSubServices(lists.flat()); })
+      .catch(err => {
+        if (!controller.signal.aborted) setCatalogError(err.message || 'Failed to load specializations.');
+      });
+    return () => controller.abort();
+  }, [selectedServiceIds, selectedAudience, needsAudience]);
 
   // Handle IFSC lookup
   const handleIfscChange = async (val: string) => {
@@ -325,6 +331,7 @@ export default function ProviderOnboardingPage() {
         business_name: businessName,
         profile_photo: profilePhoto,
         category_id: selectedCategoryId,
+        category_genders: categoryGenders,
         service_ids: selectedServiceIds,
         subservice_ids: selectedSubServiceIds,
         city: selectedCity,
@@ -383,6 +390,8 @@ export default function ProviderOnboardingPage() {
     // Step 2 Validation
     if (currentStep === 2) {
       if (!selectedCategoryId) return setError("Please select at least one primary service category.");
+      if (needsAudience) return setError("Please select a service audience.");
+      if (servicesLoading || catalogError) return setError(catalogError || "Please wait for services to load.");
       if (selectedServiceIds.length === 0) return setError("Please select at least one service offering.");
     }
 
@@ -476,6 +485,7 @@ export default function ProviderOnboardingPage() {
             business_name: businessName,
             profile_photo: profilePhoto,
             category_id: selectedCategoryId,
+            category_genders: categoryGenders,
             service_ids: selectedServiceIds,
             subservice_ids: selectedSubServiceIds,
             city: selectedCity,
@@ -550,17 +560,6 @@ export default function ProviderOnboardingPage() {
     }
   };
 
-  if (loading) {
-    return (
-      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-4">
-        <div className="flex flex-col items-center gap-3">
-          <div className="w-10 h-10 border-4 border-[#1D2B83] border-t-transparent rounded-full animate-spin" />
-          <p className="text-xs font-bold text-slate-500">Loading onboarding details...</p>
-        </div>
-      </div>
-    );
-  }
-
   const stepTitles = [
     { num: 1, label: "Basic Info", icon: User },
     { num: 2, label: "Services", icon: Layers },
@@ -569,8 +568,6 @@ export default function ProviderOnboardingPage() {
     { num: 5, label: "KYC & Bank", icon: ShieldCheck },
     { num: 6, label: "Review", icon: CheckCircle2 },
   ];
-
-  const selectedCategory = categories.find((c) => (c._id || c.id) === selectedCategoryId);
 
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col font-sans pb-16">
@@ -784,6 +781,8 @@ export default function ProviderOnboardingPage() {
                         type="button"
                         onClick={() => {
                           setSelectedCategoryId(catId);
+                          setServices([]);
+                          setSubServices([]);
                           setSelectedServiceIds([]);
                           setSelectedSubServiceIds([]);
                         }}
@@ -809,6 +808,34 @@ export default function ProviderOnboardingPage() {
                 </div>
               </div>
 
+              {selectedCategory?.requiresGenderSelection && (
+                <fieldset className="space-y-2">
+                  <legend className="text-xs font-black uppercase tracking-wider text-slate-500 mb-2">Service audience</legend>
+                  <div className="flex gap-2">
+                    {GENDER_APPLICABILITIES.map(audience => (
+                      <button
+                        key={audience}
+                        type="button"
+                        aria-pressed={selectedAudience === audience}
+                        onClick={() => {
+                          if (selectedAudience === audience) return;
+                          setCategoryGenders(prev => ({ ...prev, [selectedCategoryId]: audience }));
+                          setServices([]);
+                          setSubServices([]);
+                          setSelectedServiceIds([]);
+                          setSelectedSubServiceIds([]);
+                        }}
+                        className={`px-4 py-2 rounded-xl text-xs font-bold border ${selectedAudience === audience ? 'bg-blue-50 border-blue-800 text-blue-900' : 'border-slate-200 text-slate-600'}`}
+                      >
+                        {audience === 'unisex' ? 'Shared only' : audience === 'men' ? 'Men' : 'Women'}
+                      </button>
+                    ))}
+                  </div>
+                  <p className="text-xs text-slate-500">Men and Women include shared services. Changing audience clears current service selections.</p>
+                </fieldset>
+              )}
+              {catalogError && <p role="alert" className="text-xs text-red-600">{catalogError}</p>}
+
               {/* Service Offerings */}
               {selectedCategoryId && (
                 <div className="pt-4 border-t border-slate-100">
@@ -816,8 +843,12 @@ export default function ProviderOnboardingPage() {
                     Select Services Under {selectedCategory?.category_name || selectedCategory?.name} <span className="text-red-500">*</span>
                   </label>
 
-                  {services.length === 0 ? (
+                  {needsAudience ? (
+                    <p className="text-xs text-amber-700">No default audience is configured. Select Men, Women, or Shared only above.</p>
+                  ) : servicesLoading ? (
                     <p className="text-xs text-slate-400 italic">Loading services...</p>
+                  ) : services.length === 0 ? (
+                    <p className="text-xs text-slate-400 italic">No services available for this selection.</p>
                   ) : (
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       {services.map((svc) => {

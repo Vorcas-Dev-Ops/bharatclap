@@ -9,10 +9,13 @@ export const startLocationCleanupCron = () => {
       const cutoffTime = new Date(Date.now() - timeoutMs);
       const pool = getDb();
 
-      // Find stale online providers
+      // Find stale online providers — but NEVER touch providers who are
+      // currently on a job (is_busy = TRUE).  The availability API is the
+      // only path that may transition a busy provider.
       const staleRes = await pool.query(
         `SELECT id FROM provider.providers
          WHERE is_online = TRUE
+           AND is_busy = FALSE
            AND COALESCE(last_active_at, live_location_updated_at, updated_at) < $1`,
         [cutoffTime]
       );

@@ -1,18 +1,13 @@
 "use client";
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import {
   LayoutDashboard,
   Users,
-  Briefcase,
   CalendarCheck,
-  List,
   Layers,
-  LayoutGrid,
-  MapPin,
-  Image as ImageIcon,
   BarChart2,
   X,
   ChevronRight,
@@ -20,9 +15,6 @@ import {
   LogOut,
   Settings,
   Ticket,
-  Crown,
-  PieChart,
-  Activity,
   CreditCard,
   Gift,
   ShieldCheck
@@ -33,253 +25,38 @@ import { useSettings } from '@/context/SettingsContext';
 
 import { API_URL, apiClient } from '@/config/api';
 
-type SubMenuItem = {
-  name: string;
-  href: string;
+import {
+  ADMIN_MENU,
+  isMenuGroup,
+  visibleMenuFor,
+  type AdminPermissionKey,
+  type MenuIconKey,
+  type MenuItem,
+  type MenuLeaf,
+} from './adminMenu';
+
+/**
+ * The icons of the menu.
+ *
+ * The menu itself lives in `./adminMenu` as plain data (no React, no icon
+ * imports) so the node test runner can assert its visibility; the components
+ * are mapped here, where they belong.
+ */
+const MENU_ICONS: Record<MenuIconKey, React.ComponentType<{ size?: number; strokeWidth?: number }>> = {
+  dashboard: LayoutDashboard,
+  orders: CalendarCheck,
+  people: Users,
+  catalog: Layers,
+  finance: CreditCard,
+  wallet: Gift,
+  growth: Ticket,
+  insights: BarChart2,
+  system: ShieldCheck,
 };
 
-type SidebarItem = {
-  name: string;
-  href?: string;
-  icon: any;
-  subItems?: SubMenuItem[];
-};
+export type { AdminPermissionKey };
 
-const sidebarLinks: SidebarItem[] = [
-  { name: 'Dashboard', href: '/admin/dashboard', icon: LayoutDashboard },
-  {
-    name: 'Orders',
-    icon: CalendarCheck,
-    subItems: [
-      { name: 'Bookings', href: '/admin/bookings' },
-      { name: 'Recurring & Amendments', href: '/admin/recurring' },
-      { name: 'Slot Holds', href: '/admin/slot-holds' },
-      { name: 'Live Tracking', href: '/admin/live-tracking' },
-      { name: 'Live Support & Chat', href: '/admin/chat' },
-    ]
-  },
-  {
-    name: 'People',
-    icon: Users,
-    subItems: [
-      { name: 'Providers', href: '/admin/providers' },
-      { name: 'Users', href: '/admin/users' },
-    ]
-  },
-  {
-    name: 'Catalog',
-    icon: Layers,
-    subItems: [
-      { name: 'Services', href: '/admin/services' },
-      { name: 'Locations', href: '/admin/locations' },
-      { name: 'Accessories', href: '/admin/accessories' },
-      { name: 'Timeslot Rules', href: '/admin/timeslot' },
-    ]
-  },
-  {
-    name: 'Finance',
-    icon: CreditCard,
-    subItems: [
-      { name: 'Finance Dashboard', href: '/admin/finance' },
-      { name: 'Payments', href: '/admin/payments' },
-      { name: 'Booking Payments', href: '/admin/booking-payments' },
-      { name: 'Refunds', href: '/admin/refunds' },
-      { name: 'Payouts', href: '/admin/payouts' },
-      { name: 'Settlements', href: '/admin/settlements' },
-      { name: 'COD Collections', href: '/admin/cod-collections' },
-      { name: 'Fee & Commission Engine', href: '/admin/fee-rules' },
-    ]
-  },
-  {
-    name: 'Plans & Wallet',
-    icon: Gift,
-    subItems: [
-      { name: 'Wallet & Subscription Center', href: '/admin/wallet-center' },
-      { name: 'Lead Packages', href: '/admin/packages' },
-      { name: 'Provider Subscriptions', href: '/admin/providers/subscriptions' },
-      { name: 'Subscription Policies', href: '/admin/settings/policies' },
-      { name: 'Provider Starter Kit', href: '/admin/starter-kit' },
-    ]
-  },
-  {
-    name: 'Growth',
-    icon: Ticket,
-    subItems: [
-      { name: 'Offers & Coupons', href: '/admin/offers' },
-      { name: 'Banners', href: '/admin/banners' },
-      { name: 'Notifications', href: '/admin/notifications' },
-      { name: 'Referral Campaigns', href: '/admin/referrals/campaigns' },
-      { name: 'Provider Referrals Audit', href: '/admin/referrals' },
-    ]
-  },
-  {
-    name: 'Insights',
-    icon: BarChart2,
-    subItems: [
-      { name: 'Reports', href: '/admin/reports' },
-      { name: 'Revenue Analytics', href: '/admin/analytics/revenue' },
-      { name: 'Provider Analytics', href: '/admin/analytics/provider' },
-      { name: 'Dispatch & Load Balancing', href: '/admin/settings/dispatch' },
-      { name: 'Category Capacity Rules', href: '/admin/settings/categories' },
-    ]
-  },
-  {
-    name: 'System',
-    icon: ShieldCheck,
-    subItems: [
-      // Only super_admin carries `admins: 'edit'`, so this entry disappears for
-      // finance, operations and support accounts.
-      { name: 'Administrators', href: '/admin/admins' },
-      { name: 'OTP Audit Log', href: '/admin/otp-log' },
-      { name: 'System Logs', href: '/admin/logs/system' },
-      { name: 'User Error Logs', href: '/admin/logs/user-errors' },
-      { name: 'Provider Error Logs', href: '/admin/logs/provider-errors' },
-    ]
-  }
-];
-
-const PERMISSIONS = {
-  super_admin: {
-    dashboard: 'edit',
-    users: 'edit',
-    admins: 'edit',
-    providers: 'edit',
-    bookings: 'edit',
-    services: 'edit',
-    locations: 'edit',
-    accessories: 'edit',
-    offers: 'edit',
-    banners: 'edit',
-    memberships: 'edit',
-    payments: 'edit',
-    refunds: 'edit',
-    payouts: 'edit',
-    commissions: 'edit',
-    starterKit: 'edit',
-    reports: 'edit',
-    settings: 'edit',
-    notifications: 'edit',
-  },
-  operations_admin: {
-    dashboard: 'edit',
-    users: 'none',
-    admins: 'none',
-    providers: 'edit',
-    bookings: 'edit',
-    services: 'edit',
-    locations: 'edit',
-    accessories: 'edit',
-    offers: 'edit',
-    banners: 'edit',
-    memberships: 'edit',
-    payments: 'view',
-    refunds: 'view',
-    payouts: 'view',
-    commissions: 'view',
-    starterKit: 'view',
-    reports: 'view',
-    settings: 'none',
-    notifications: 'edit',
-  },
-  finance_admin: {
-    dashboard: 'view',
-    users: 'none',
-    admins: 'none',
-    providers: 'none',
-    bookings: 'view',
-    services: 'none',
-    locations: 'none',
-    accessories: 'none',
-    offers: 'none',
-    banners: 'none',
-    memberships: 'none',
-    payments: 'edit',
-    refunds: 'edit',
-    payouts: 'edit',
-    commissions: 'edit',
-    starterKit: 'edit',
-    reports: 'view',
-    settings: 'none',
-    notifications: 'view',
-  },
-  support_admin: {
-    dashboard: 'view',
-    users: 'view',
-    admins: 'none',
-    providers: 'view',
-    bookings: 'view',
-    services: 'view',
-    locations: 'view',
-    accessories: 'view',
-    offers: 'view',
-    banners: 'view',
-    memberships: 'view',
-    payments: 'view',
-    refunds: 'view',
-    payouts: 'view',
-    commissions: 'view',
-    starterKit: 'view',
-    reports: 'view',
-    settings: 'none',
-    notifications: 'view',
-  }
-};
-
-const getPermissionKey = (name: string): string => {
-  switch (name) {
-    case 'Dashboard': return 'dashboard';
-    case 'Users': return 'users';
-    case 'Administrators': return 'admins';
-    // OTP audit log is gated by the same users:view RBAC as the backend route,
-    // so its visibility tracks the 'users' permission key exactly.
-    case 'OTP Audit Log': return 'users';
-    case 'Providers': return 'providers';
-    case 'Live Tracking': return 'providers';
-    case 'Bookings': return 'bookings';
-    case 'Recurring & Amendments': return 'bookings';
-    case 'Slot Holds': return 'bookings';
-    case 'Services': return 'services';
-    case 'Locations': return 'locations';
-    case 'Accessories': return 'accessories';
-    case 'Timeslot Rules': return 'services';
-    case 'Lead Packages': return 'providers';
-    case 'Dispatch & Load Balancing': return 'providers';
-    case 'Category Capacity Rules': return 'services';
-    case 'Provider Subscriptions': return 'providers';
-    case 'Wallet & Subscription Center': return 'payments';
-    case 'Subscription Policies': return 'settings';
-    case 'Offers & Coupons': return 'offers';
-    case 'Banners': return 'banners';
-    case 'Memberships': return 'memberships';
-    case 'Wallet Center': return 'payments';
-    case 'Finance Dashboard': return 'payments';
-    case 'Payments': return 'payments';
-    case 'Refunds': return 'refunds';
-    case 'Refund Policy': return 'refunds';
-    case 'Payouts': return 'payouts';
-    case 'Settlements': return 'payouts';
-    case 'Commissions': return 'commissions';
-    case 'Commission Rules': return 'commissions';
-    case 'Fee & Commission Engine': return 'commissions';
-    case 'COD Collections': return 'payments';
-    case 'Provider Starter Kit': return 'starterKit';
-    case 'Reports': return 'reports';
-    case 'Revenue Analytics': return 'reports';
-    case 'Provider Analytics': return 'reports';
-    case 'Provider Referrals Audit': return 'providers';
-    case 'Referral Campaigns': return 'providers';
-    case 'System Logs': return 'settings';
-    case 'User Error Logs': return 'settings';
-    case 'Provider Error Logs': return 'settings';
-    case 'Notifications': return 'notifications';
-    case 'Send Notification': return 'notifications';
-    case 'Scheduled': return 'notifications';
-    case 'Sent History': return 'notifications';
-    case 'Drafts': return 'notifications';
-    case 'Templates': return 'notifications';
-    default: return 'dashboard';
-  }
-};
+const menu: MenuItem[] = ADMIN_MENU;
 
 import { useAuth } from '@/context/AuthContext';
 
@@ -294,26 +71,41 @@ const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose }) => {
   const [isSettingsMenuOpen, setIsSettingsMenuOpen] = useState(false);
   const { platformName, platformLogo } = useSettings();
   const { user: adminUser, logout } = useAuth();
-  
-  const rawRole = adminUser?.admin_role?.toLowerCase();
-  const roleKey = (rawRole && PERMISSIONS[rawRole as keyof typeof PERMISSIONS]) ? (rawRole as keyof typeof PERMISSIONS) : 'super_admin';
-  const adminRole: keyof typeof PERMISSIONS = roleKey;
+
+  /**
+   * The permissions this admin actually holds, as resolved by the server.
+   *
+   * There is NO local permission matrix here any more. The list comes from
+   * `GET /api/users/me`, which resolves it from the canonical matrix
+   * (`@bharatclap/shared`) — the same one the APIs enforce. If the list is
+   * missing (not an admin, an unknown role, a response from an older
+   * backend) the menu is EMPTY: the sidebar fails closed.
+   */
+  const granted = useMemo<Set<string>>(
+    () => new Set(adminUser?.effective_permissions ?? []),
+    [adminUser?.effective_permissions]
+  );
+
+  const visibleMenu = useMemo<MenuItem[]>(
+    () => visibleMenuFor(adminUser?.effective_permissions),
+    [adminUser?.effective_permissions]
+  );
 
   const isPathActive = (targetHref: string) => {
     if (pathname === targetHref) return true;
     if (targetHref === '/admin/dashboard') return false;
-    
+
     if (pathname.startsWith(`${targetHref}/`)) {
       let hasMoreSpecificMatch = false;
-      sidebarLinks.forEach(link => {
+      menu.forEach(link => {
         const checkHref = (h: string) => {
           if (h !== targetHref && h.length > targetHref.length && (pathname === h || pathname.startsWith(`${h}/`))) {
             hasMoreSpecificMatch = true;
           }
         };
-        if (link.subItems) {
-          link.subItems.forEach(s => checkHref(s.href));
-        } else if (link.href) {
+        if (isMenuGroup(link)) {
+          link.children.forEach(s => checkHref(s.href));
+        } else {
           checkHref(link.href);
         }
       });
@@ -323,42 +115,28 @@ const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose }) => {
   };
 
   useEffect(() => {
-    sidebarLinks.forEach(link => {
-      if (link.subItems) {
-        const isActive = link.subItems.some(sub => isPathActive(sub.href));
+    menu.forEach(link => {
+      if (isMenuGroup(link)) {
+        const isActive = link.children.some(sub => isPathActive(sub.href));
         if (isActive) {
-          setOpenMenu(link.name);
+          setOpenMenu(link.label);
         }
       }
     });
   }, [pathname]);
 
-  const toggleMenu = (name: string) => {
-    setOpenMenu(prev => prev === name ? null : name);
+  const toggleMenu = (label: string) => {
+    setOpenMenu(prev => prev === label ? null : label);
   };
 
   const handleSignOut = async () => {
     await logout();
   };
 
-  const filteredLinks = sidebarLinks.map(link => {
-    if (link.subItems) {
-      const allowedSubItems = link.subItems.filter(sub => {
-        const key = getPermissionKey(sub.name);
-        const perm = PERMISSIONS[adminRole]?.[key as keyof typeof PERMISSIONS['super_admin']] || 'none';
-        return perm !== 'none';
-      });
-      if (allowedSubItems.length === 0) return null;
-      return { ...link, subItems: allowedSubItems };
-    } else {
-      const key = getPermissionKey(link.name);
-      const perm = PERMISSIONS[adminRole]?.[key as keyof typeof PERMISSIONS['super_admin']] || 'none';
-      if (perm === 'none') return null;
-      return link;
-    }
-  }).filter(Boolean) as SidebarItem[];
-
-  const hasSettingsAccess = PERMISSIONS[adminRole]?.settings !== 'none';
+  // The Platform Settings screen is the admin BFF's own settings surface
+  // (`GET/PUT /v1/admin/settings` → SETTINGS_EDIT), which only super_admin
+  // holds.
+  const hasSettingsAccess = granted.has('SETTINGS_EDIT');
 
   return (
     <aside
@@ -390,14 +168,18 @@ const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose }) => {
       {/* Main Navigation */}
       <div className="flex-1 px-3 py-4 flex flex-col overflow-y-auto dark-scrollbar">
         <nav className="space-y-2">
-          {filteredLinks.map((link) => {
-            const hasSubItems = !!link.subItems;
-            const isActive = !hasSubItems 
-              ? isPathActive(link.href!)
-              : link.subItems!.some(sub => isPathActive(sub.href));
+          {visibleMenu.map((link) => {
+            const group = isMenuGroup(link) ? link : null;
+            const leaf = group ? null : (link as MenuLeaf);
+            const hasSubItems = !!group;
+            const isActive = !hasSubItems
+              ? isPathActive(leaf!.href)
+              : group!.children.some(sub => isPathActive(sub.href));
 
-            const isOpenMenu = openMenu === link.name;
-            const Icon = link.icon;
+            const isOpenMenu = openMenu === link.label;
+            const Icon = group
+              ? MENU_ICONS[group.icon]
+              : (leaf && leaf.icon ? MENU_ICONS[leaf.icon] : null);
 
             const content = (
               <>
@@ -409,10 +191,10 @@ const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose }) => {
                 )}
                 <div className="flex items-center gap-4 relative z-10">
                   <div className={`transition-all duration-300 ${isActive ? 'text-white' : 'group-hover:text-blue-400 group-hover:scale-110'}`}>
-                    <Icon size={22} strokeWidth={isActive ? 2.5 : 2} />
+                    {Icon ? <Icon size={22} strokeWidth={isActive ? 2.5 : 2} /> : null}
                   </div>
                   <span className={`text-[13px] font-bold tracking-tight transition-transform duration-300 ${isActive && !hasSubItems ? 'translate-x-1' : 'group-hover:translate-x-1'}`}>
-                    {link.name}
+                    {link.label}
                   </span>
                 </div>
                 {hasSubItems ? (
@@ -424,10 +206,10 @@ const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose }) => {
             );
 
             return (
-              <div key={link.name} className="flex flex-col">
+              <div key={link.label} className="flex flex-col">
                 {hasSubItems ? (
                   <button type="button"
-                    onClick={() => toggleMenu(link.name)}
+                    onClick={() => toggleMenu(link.label)}
                     className={`flex items-center justify-between gap-3 px-3 py-3 rounded-xl transition-all duration-300 group relative overflow-hidden ${
                       isActive && !isOpenMenu
                         ? 'bg-blue-600/10 text-blue-400'
@@ -438,7 +220,7 @@ const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose }) => {
                   </button>
                 ) : (
                   <Link
-                    href={link.href!}
+                    href={leaf!.href}
                     className={`flex items-center justify-between gap-3 px-3 py-3 rounded-xl transition-all duration-300 group relative overflow-hidden ${
                       isActive
                         ? 'bg-blue-600 text-white shadow-lg shadow-blue-600/30'
@@ -448,10 +230,10 @@ const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose }) => {
                     {content}
                   </Link>
                 )}
-                
+
                 <AnimatePresence>
                   {hasSubItems && isOpenMenu && (
-                    <motion.div 
+                    <motion.div
                       initial={{ height: 0, opacity: 0 }}
                       animate={{ height: 'auto', opacity: 1 }}
                       exit={{ height: 0, opacity: 0 }}
@@ -459,11 +241,11 @@ const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose }) => {
                       className="overflow-hidden"
                     >
                       <div className="mt-2 mb-2 ml-4 pl-3 border-l border-white/10 space-y-2 flex flex-col">
-                        {link.subItems!.map((sub) => {
+                        {group!.children.map((sub) => {
                           const isSubActive = isPathActive(sub.href);
                           return (
                             <Link
-                              key={sub.name}
+                              key={sub.label}
                               href={sub.href}
                               className={`flex items-center gap-3 px-3 py-2.5 rounded-lg transition-all duration-300 group relative overflow-hidden ${
                                 isSubActive
@@ -472,7 +254,7 @@ const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose }) => {
                               }`}
                             >
                               <span className={`text-[12px] font-bold tracking-tight transition-transform duration-300 ${isSubActive ? 'translate-x-1' : 'group-hover:translate-x-1'}`}>
-                                {sub.name}
+                                {sub.label}
                               </span>
                             </Link>
                           );
@@ -491,15 +273,15 @@ const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose }) => {
       <div className="p-4 border-t border-white/5 bg-white/[0.01] relative">
         <AnimatePresence>
           {isSettingsMenuOpen && hasSettingsAccess && (
-            <motion.div 
+            <motion.div
               initial={{ opacity: 0, y: 10 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: 10 }}
               className="absolute bottom-full left-4 right-4 mb-2 bg-[#1E293B] border border-white/10 rounded-xl shadow-2xl overflow-hidden z-50"
             >
               <div className="flex flex-col py-2">
-                <Link 
-                  href="/admin/settings" 
+                <Link
+                  href="/admin/settings"
                   onClick={() => setIsSettingsMenuOpen(false)}
                   className="px-4 py-2.5 text-xs font-bold text-gray-300 hover:text-white hover:bg-white/5 transition-colors"
                 >
@@ -511,7 +293,7 @@ const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose }) => {
         </AnimatePresence>
 
         {hasSettingsAccess ? (
-          <button type="button" 
+          <button type="button"
             onClick={() => setIsSettingsMenuOpen(!isSettingsMenuOpen)}
             className={`w-full flex items-center justify-between gap-3 p-2.5 rounded-xl border transition-all cursor-pointer group mb-3 ${isSettingsMenuOpen ? 'bg-white/10 border-white/20' : 'bg-white/5 border-white/5 hover:border-white/10'}`}
           >
@@ -531,7 +313,7 @@ const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose }) => {
             </div>
           </button>
         ) : (
-          <div 
+          <div
             className="w-full flex items-center gap-3 p-2.5 rounded-xl border border-white/5 bg-white/5 mb-3"
           >
             <div className="w-8 h-8 rounded-lg overflow-hidden bg-blue-600 flex-shrink-0 flex items-center justify-center font-bold text-white shadow-inner text-xs">

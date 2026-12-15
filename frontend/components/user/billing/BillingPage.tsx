@@ -10,6 +10,7 @@ import {
   CheckCircle, XCircle, Clock, ReceiptText
 } from "lucide-react";
 import { authHeaders } from "@/utils/sessionToken";
+import { DATE_SHORT } from '@/lib/format';
 
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -36,14 +37,14 @@ const statusCfg: Record<string, { label: string; cls: string; icon: React.Elemen
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 const fmt = (d: string) =>
-  d ? new Date(d).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" }) : "—";
+  d ? new Date(d).toLocaleDateString("en-IN", DATE_SHORT) : "—";
 
 const fmtINR = (n: number) => `₹${n.toLocaleString("en-IN")}`;
 
 // ─── Main Component ───────────────────────────────────────────────────────────
 const BillingPage = () => {
   const [payments, setPayments] = useState<Payment[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [search, setSearch] = useState("");
   const [view, setView] = useState<ViewMode>("history");
@@ -90,23 +91,6 @@ const BillingPage = () => {
 
     return matchView && matchSearch;
   });
-
-  // ─── Skeleton ──────────────────────────────────────────────────────────────
-  if (loading) {
-    return (
-      <main className="min-h-screen bg-slate-50">
-        <Navbar />
-        <div className="max-w-7xl mx-auto px-4 py-10">
-          <div className="h-8 w-40 bg-slate-200 rounded-xl animate-pulse mb-8" />
-          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-            <div className="lg:col-span-2 bg-white rounded-2xl border border-slate-100 shadow-sm h-64 animate-pulse" />
-            <div className="bg-white rounded-2xl border border-slate-100 shadow-sm h-64 animate-pulse" />
-          </div>
-        </div>
-        <Footer />
-      </main>
-    );
-  }
 
   // ─── Error ─────────────────────────────────────────────────────────────────
   if (error) {

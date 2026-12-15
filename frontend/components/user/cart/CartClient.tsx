@@ -19,6 +19,7 @@ import CelebrationModal from "@/components/common/CelebrationModal";
 import { useRouter } from "next/navigation";
 import { isCityServiceable } from "@/config/cities";
 import { authHeaders, hasStoredSession } from "@/utils/sessionToken";
+import { DATE_MEDIUM } from '@/lib/format';
 
 // ponytail: compute end time from "HH:MM AM/PM" + duration in minutes
 function computeEndSlot(start: string, durationMin: number): string {
@@ -161,7 +162,7 @@ export default function CartClient() {
         const usedSlot = prefStartParam || activePrefStart || cart?.items?.[0]?.selected_time_slot || "";
         setLastBookingDetails({
           id: firstBooking?.booking_id || data?.order_id || "N/A",
-          date: bookingDateObj.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }),
+          date: bookingDateObj.toLocaleDateString('en-IN', DATE_MEDIUM),
           slot: usedSlot,
           address: defaultAddress?.address_line || [defaultAddress?.address_line_1, defaultAddress?.area_locality].filter(Boolean).join(", ") || "Address"
         });

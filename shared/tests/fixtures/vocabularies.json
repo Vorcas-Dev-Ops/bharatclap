@@ -1,0 +1,13 @@
+{
+  "monthLabels": ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"],
+  "weekdayLabelsMonFirst": ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
+  "weekdayLabelsSunFirst": ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"],
+  "peakHourLabels": ["9am", "11am", "1pm", "3pm", "5pm", "7pm", "9pm"],
+  "addressTypes": ["Home", "Work", "Other"],
+  "recurringFrequencies": ["daily", "weekly", "monthly"],
+  "recurringPlanActions": ["pause", "resume", "cancel"],
+  "genderApplicabilities": ["men", "women", "unisex"],
+  "settlementPendingStatuses": ["pending_hold", "ready_for_payout", "processing"],
+  "otpPurposes": ["LOGIN_REGISTRATION", "PASSWORD_RESET", "PHONE_CHANGE", "ACCOUNT_DELETION"],
+  "accountSubjectTypes": ["CUSTOMER", "PROVIDER"]
+}

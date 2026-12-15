@@ -6,7 +6,7 @@ import { OtpRepository } from '../repositories/otpRepository';
 import { AccountDeletionRepository } from '../repositories/accountDeletionRepository';
 import { AuthRequest } from '../middleware/authMiddleware';
 import { checkUserObligations, ObligationCheckError } from '../utils/deletionWorker';
-import { withTransaction } from '@bharatclap/shared';
+import { withTransaction, DEFAULT_ACCOUNT_SUBJECT_TYPE, type AccountSubjectType } from '@bharatclap/shared';
 import { getDb } from '../config/db';
 import { hashOtp } from '../utils/otpHash';
 import { normalizeIdentifier } from '../utils/phoneUtils';
@@ -232,7 +232,7 @@ export const initiateAccountDeletion = async (req: AuthRequest, res: Response): 
       res.status(404).json({ message: 'Account not found' });
       return;
     }
-    const accountType: 'CUSTOMER' | 'PROVIDER' = user.role === 'provider' ? 'PROVIDER' : 'CUSTOMER';
+    const accountType: AccountSubjectType = user.role === 'provider' ? 'PROVIDER' : DEFAULT_ACCOUNT_SUBJECT_TYPE;
     const reason = String(req.body?.reason || 'User requested account deletion').trim().slice(0, 500);
 
     const obligations = await checkUserObligations(user.id, accountType);

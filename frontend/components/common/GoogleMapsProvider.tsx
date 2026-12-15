@@ -16,7 +16,15 @@
 
 import React, { createContext, useContext, useState, useEffect } from "react";
 import { LoadScript } from "@react-google-maps/api";
-import { GOOGLE_MAPS_API_KEY } from "@/utils/geocode";
+
+/**
+ * The Google Maps JS SDK key.
+ *
+ * It lives here (and not in utils/geocode any more): geocoding runs on
+ * OpenStreetMap — Google Maps Platform needs billing on the Cloud project, so
+ * the key is optional and the whole app degrades to OSM + GPS without it.
+ */
+const GOOGLE_MAPS_API_KEY = process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY || "";
 
 type Library = "places" | "drawing" | "geometry" | "visualization";
 

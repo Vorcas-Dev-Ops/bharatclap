@@ -91,6 +91,30 @@ export const getUsersBatch = async (rawIds: any[]) => {
   }
 };
 
+/**
+ * Users whose name, email or phone matches the keyword.
+ *
+ * auth-service owns the user directory, so a partner search that has to look
+ * at names or phone numbers is resolved there instead of reading auth.users
+ * from this service. The provider row itself only carries the partner code and
+ * the raw id, so without this the admin search box could only ever match an
+ * identifier.
+ */
+export const searchUsersInternal = async (keyword: string) => {
+  if (!keyword || !keyword.trim()) return [];
+  try {
+    const { data } = await internalClient.post(
+      `${AUTH_SERVICE_URL}/api/users/internal/search`,
+      { keyword: keyword.trim() },
+      { headers: internalHeaders() }
+    );
+    return Array.isArray(data) ? data : [];
+  } catch (error) {
+    console.error('[INTERNAL API] searchUsersInternal failed:', error);
+    return [];
+  }
+};
+
 // ponytail: drop validation cache so token revocation is immediate across services
 export const getUserById = async (id: string, token?: string) => {
   try {

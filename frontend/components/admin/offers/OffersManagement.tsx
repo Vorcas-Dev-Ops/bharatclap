@@ -35,7 +35,7 @@ const OffersManagement = () => {
   const { message: messageApi } = App.useApp();
   const [activeTab, setActiveTab] = useState('coupons');
   const [coupons, setCoupons] = useState<any[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [, setLoading] = useState(true);
   const [stats, setStats] = useState({
     totalCoupons: 0,
     activeOffers: 0,

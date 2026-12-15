@@ -7,6 +7,8 @@ import Link from 'next/link';
 import Sidebar from './Sidebar';
 import Header from './Header';
 import { useAuth } from '@/context/AuthContext';
+import ServiceIconsLoader from '@/components/common/ServiceIconsLoader';
+import { isAdminSessionRole } from '@/config/adminRoles';
 
 export default function AdminLayout({ children, title }: { children: React.ReactNode; title?: string }) {
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -20,7 +22,7 @@ export default function AdminLayout({ children, title }: { children: React.React
     if (isLoginPage) return; // Don't redirect on login page
     if (!isLoading && !isReconnecting) {
       const role = user?.role?.toLowerCase();
-      const isAdmin = role === 'admin' || role === 'super_admin';
+      const isAdmin = isAdminSessionRole(role);
       if (!isAuthenticated || !isAdmin) {
         // Carry the page they asked for, so signing in returns them there instead
         // of dropping them on the dashboard. Same param name as middleware.ts.
@@ -38,7 +40,7 @@ export default function AdminLayout({ children, title }: { children: React.React
   if (isReconnecting && !user) {
     return (
       <div className="h-screen w-full flex flex-col items-center justify-center bg-slate-50 gap-4 p-4 text-center">
-        <div className="animate-spin rounded-full h-12 w-12 border-t-2 border-b-2 border-amber-500"></div>
+        <ServiceIconsLoader size={72} />
         <h2 className="text-lg font-bold text-slate-800">Backend Unavailable</h2>
         <p className="text-sm text-slate-500 max-w-sm">Reconnecting to server... Please wait while we restore your session.</p>
         <div className="flex items-center gap-3 mt-2">
@@ -59,10 +61,10 @@ export default function AdminLayout({ children, title }: { children: React.React
     );
   }
 
-  if (isLoading || !isAuthenticated || (user?.role !== 'admin' && user?.role !== 'super_admin')) {
+  if (isLoading || !isAuthenticated || !isAdminSessionRole(user?.role)) {
     return (
       <div className="h-screen w-full flex items-center justify-center bg-slate-50">
-        <div className="animate-spin rounded-full h-12 w-12 border-t-2 border-b-2 border-indigo-600"></div>
+        <ServiceIconsLoader size={72} />
       </div>
     );
   }

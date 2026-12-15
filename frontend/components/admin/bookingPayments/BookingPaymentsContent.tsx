@@ -7,8 +7,9 @@ import BookingDetails from '../bookings/BookingDetails';
 import { apiClient } from '@/config/api';
 import { useDebounce } from '@/hooks/useDebounce';
 import { downloadCsv } from '@/lib/csv';
+import { DATE_DAY_MONTH_SHORT, NUMBER_WHOLE } from '@/lib/format';
 
-const inr = (n: any) => `₹${Number(n || 0).toLocaleString('en-IN', { maximumFractionDigits: 0 })}`;
+const inr = (n: any) => `₹${Number(n || 0).toLocaleString('en-IN', NUMBER_WHOLE)}`;
 
 // Mirrors booking-service deriveSettlementState(). Delinquent = awaiting_remit ∪ awaiting_payment.
 const STATE_META: Record<string, { label: string; cls: string }> = {
@@ -209,7 +210,7 @@ const BookingPaymentsContent: React.FC = () => {
               <td className="px-6 py-3 whitespace-nowrap text-sm text-gray-600">{b.provider?.name || <span className="text-gray-300 font-bold">Unassigned</span>}</td>
               <td className="px-6 py-3 whitespace-nowrap text-sm text-gray-600">{b.subservice?.service_name || b.subservice?.name || 'N/A'}</td>
               <td className="px-6 py-3 whitespace-nowrap text-[11px] font-bold uppercase tracking-wider text-gray-500">
-                {b.scheduled_at ? new Date(b.scheduled_at).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' }) : '—'}
+                {b.scheduled_at ? new Date(b.scheduled_at).toLocaleDateString('en-IN', DATE_DAY_MONTH_SHORT) : '—'}
               </td>
               <td className="px-6 py-3 whitespace-nowrap text-sm font-black text-gray-800">{inr(b.payable_amount)}</td>
               <td className="px-6 py-3 whitespace-nowrap">

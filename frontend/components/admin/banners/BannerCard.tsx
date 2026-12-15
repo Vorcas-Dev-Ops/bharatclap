@@ -13,6 +13,7 @@ import {
   MapPin,
   Users,
 } from "lucide-react";
+import { DATE_SHORT } from '@/lib/format';
 
 export interface Banner {
   _id: string;
@@ -107,7 +108,7 @@ const BannerCard: React.FC<BannerCardProps> = ({
     try {
       const d = new Date(dateVal);
       if (isNaN(d.getTime())) return null;
-      return d.toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" });
+      return d.toLocaleDateString("en-GB", DATE_SHORT);
     } catch {
       return null;
     }

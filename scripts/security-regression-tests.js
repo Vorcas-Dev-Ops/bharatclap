@@ -8,7 +8,7 @@
 const assert = require('assert');
 const crypto = require('crypto');
 const path = require('path');
-const jwt = require(path.resolve(__dirname, '../admin-service/node_modules/jsonwebtoken'));
+const jwt = require('jsonwebtoken');
 
 console.log('====================================================');
 console.log('  BHARATCLAP SECURITY REGRESSION TEST SUITE (RUN 2)  ');

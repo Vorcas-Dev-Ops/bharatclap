@@ -56,6 +56,25 @@ export const apiClient = axios.create({
 // is the httpOnly cookie; this only shortens the window where a page reload
 // has to wait for a cookie round-trip.
 apiClient.interceptors.request.use((config) => {
+  // The axios baseURL already carries the '/api' prefix (utils/apiBase.ts exports
+  // API_BASE, which always ends in '/api'). Call sites are allowed to spell the
+  // full path themselves -- `${API_URL}/locations` is one of the two shapes
+  // utils/apiBase.ts documents -- and axios then joined that '/api/...' path onto
+  // the '/api' baseURL, producing '/api/api/locations'. The gateway has no such
+  // route, so every one of those calls came back 404:
+  //   GET  /api/api/locations      -> location filter always empty
+  //   GET  /api/api/categories     -> service filter always empty
+  //   GET  /api/api/sub-services   -> "No Services" on every partner row
+  //   PUT  /api/api/users/:id      -> admin partner edits silently dropped
+  // The prefix is stripped here, once, so both URL shapes resolve to the same
+  // request. Absolute URLs are left alone: axios ignores the baseURL for those,
+  // and in production API_URL is absolute, so `${API_URL}/x` is already correct.
+  if (typeof config.url === 'string' && config.url.startsWith('/api/')) {
+    config.url = config.url.slice('/api'.length);
+  } else if (config.url === '/api') {
+    config.url = '/';
+  }
+
   if (isBrowser) {
     if (getIsLoggingOut()) {
       return config;

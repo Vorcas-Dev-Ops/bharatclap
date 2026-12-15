@@ -377,13 +377,14 @@ export async function insertSessionInTx(
     validFrom: Date;
     validUntil: Date;
     recordCalls?: boolean;
+    bookingVersion?: number;
   }
 ): Promise<CallSession> {
   const { rows } = await client.query(
     `INSERT INTO masking.call_sessions
        (booking_id, virtual_number_id, customer_phone, provider_phone,
-        status, valid_from, valid_until, record_calls)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+        status, valid_from, valid_until, record_calls, booking_version)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
      RETURNING *`,
     [
       params.bookingId,
@@ -394,6 +395,7 @@ export async function insertSessionInTx(
       params.validFrom,
       params.validUntil,
       params.recordCalls ?? false,
+      params.bookingVersion ?? 0,
     ]
   );
   return rows[0];
@@ -417,5 +419,123 @@ export async function dbLookupRoute(virtualNumber: string, callerPhone: string):
   const s = rows[0] as CallSession;
   const dest = callerPhone === s.customer_phone ? s.provider_phone : s.customer_phone;
   return { session_id: s.id, dest_phone: dest, record_calls: s.record_calls, valid_until: s.valid_until };
+}
+
+// ─── Outbox Command Handler ────────────────────────────────────────────────
+
+export interface CommandReceipt {
+  applied: boolean;
+  session_id: string | null;
+  previous_status: SessionStatus | null;
+  new_status: SessionStatus | null;
+  booking_version: number;
+}
+
+/**
+ * Apply a masking lifecycle command from the transactional outbox.
+ *
+ * Version guard: the incoming booking_version must be >= the stored
+ * booking_version on the live session (if any). A stale command (lower
+ * version) returns { applied: false } so the caller can treat it as a
+ * no-op rather than an error.
+ *
+ * open_session: idempotent — if a live session already exists at the same
+ * or higher version, returns applied:false. Otherwise updates the version.
+ *
+ * cancel_session: idempotent — if no live session exists, returns
+ * applied:false. Otherwise cancels it.
+ */
+export async function applyMaskingCommand(params: {
+  commandId: string;
+  bookingId: string;
+  bookingVersion: number;
+  commandType: 'open_session' | 'cancel_session';
+}): Promise<CommandReceipt> {
+  const db = getDb();
+
+  // Check for existing live session
+  const { rows: existing } = await db.query(
+    `SELECT id, status, booking_version FROM masking.call_sessions
+     WHERE booking_id = $1 AND status IN ('pending','active','grace')
+     LIMIT 1`,
+    [params.bookingId]
+  );
+
+  if (params.commandType === 'open_session') {
+    if (existing.length > 0) {
+      const session = existing[0];
+      // Already have a live session — only update if the new version is higher
+      if (Number(session.booking_version) >= params.bookingVersion) {
+        return {
+          applied: false,
+          session_id: session.id,
+          previous_status: session.status,
+          new_status: session.status,
+          booking_version: Number(session.booking_version),
+        };
+      }
+      // Update the existing session's version stamp
+      await db.query(
+        `UPDATE masking.call_sessions SET booking_version = $1 WHERE id = $2`,
+        [params.bookingVersion, session.id]
+      );
+      return {
+        applied: true,
+        session_id: session.id,
+        previous_status: session.status,
+        new_status: session.status,
+        booking_version: params.bookingVersion,
+      };
+    }
+    // No live session exists — the session must be opened by the in-process
+    // masking module (it has the phone numbers etc.). The outbox command is
+    // a signal that the booking is ready; the actual session creation happens
+    // via the booking-service masking hooks.
+    return {
+      applied: false,
+      session_id: null,
+      previous_status: null,
+      new_status: null,
+      booking_version: params.bookingVersion,
+    };
+  }
+
+  // cancel_session
+  if (existing.length === 0) {
+    return {
+      applied: false,
+      session_id: null,
+      previous_status: null,
+      new_status: null,
+      booking_version: params.bookingVersion,
+    };
+  }
+
+  const session = existing[0];
+  // Version guard: don't cancel if the stored version is already higher
+  if (Number(session.booking_version) > params.bookingVersion) {
+    return {
+      applied: false,
+      session_id: session.id,
+      previous_status: session.status,
+      new_status: session.status,
+      booking_version: Number(session.booking_version),
+    };
+  }
+
+  await db.query(
+    `UPDATE masking.call_sessions
+     SET status = 'cancelled', closed_at = now(), booking_version = $1
+     WHERE id = $2`,
+    [params.bookingVersion, session.id]
+  );
+
+  return {
+    applied: true,
+    session_id: session.id,
+    previous_status: session.status,
+    new_status: 'cancelled',
+    booking_version: params.bookingVersion,
+  };
 }
 

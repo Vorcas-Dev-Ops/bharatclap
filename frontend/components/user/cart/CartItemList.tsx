@@ -6,6 +6,7 @@ import { Plus, Minus, Trash2, Clock, Calendar, Pencil, AlertCircle } from "lucid
 import { catalogImageUrl } from "@/utils/catalogImage";
 import { useCart } from "@/context/CartContext";
 import TimeSlotModal from "@/components/services/booking/TimeSlotModal";
+import { DATE_WEEKDAY_MEDIUM } from '@/lib/format';
 
 interface CartItemListProps {
   items: any[];
@@ -34,9 +35,7 @@ export default function CartItemList({ items, removeFromCart, updateQuantity }: 
   /** Format "2026-05-28" → "28 May 2026 (Wed)" */
   const formatDate = (iso: string) => {
     try {
-      return new Date(iso + "T00:00:00").toLocaleDateString("en-IN", {
-        day: "numeric", month: "short", year: "numeric", weekday: "short",
-      });
+      return new Date(iso + "T00:00:00").toLocaleDateString("en-IN", DATE_WEEKDAY_MEDIUM);
     } catch { return iso; }
   };
 

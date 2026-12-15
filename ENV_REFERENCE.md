@@ -14,8 +14,8 @@ This document lists all environment variables used by BharatClap microservices a
 | `NODE_ENV` | Environment stage (`development`, `production`, `test`) | `development` | Yes |
 | `PORT` | HTTP Port for the service | Service specific | Yes |
 | `SERVICE_NAME` | Identifier used in structured JSON logs | Service specific | Yes |
-| `PG_URI` | PostgreSQL connection string (only datastore) | `postgresql://postgres:postgres@127.0.0.1:5432/bharatclap` | Yes |
-| `DATABASE_URL` | Alternative alias for `PG_URI`, read first by `createPgPool()` | `postgresql://postgres:postgres@127.0.0.1:5432/bharatclap` | No |
+| `PG_URI` | PostgreSQL connection string (only datastore) | `postgresql://postgres:postgres@127.0.0.1:5432/bharatclap_migration_test` | Yes |
+| `DATABASE_URL` | Alternative alias for `PG_URI`, read first by `createPgPool()` | `postgresql://postgres:postgres@127.0.0.1:5432/bharatclap_migration_test` | No |
 | `REDIS_URL` | Redis connection URL | `redis://127.0.0.1:6379` | Yes |
 | `JWT_SECRET` | Secret key for signing JWT access tokens | `dev_jwt_secret_key` | **Yes (32+ chars)** |
 | `JWT_REFRESH_SECRET` | Secret key for signing JWT refresh tokens | `dev_jwt_refresh_secret` | **Yes (32+ chars)** |
@@ -26,6 +26,32 @@ This document lists all environment variables used by BharatClap microservices a
 | `PG_STATEMENT_TIMEOUT_MS` | Server-side statement timeout; the database aborts the query itself | `15000` | **Yes** |
 | `PG_QUERY_TIMEOUT_MS` | Client-side query timeout, a little longer than the server-side one | `20000` | **Yes** |
 | `PG_SLOW_QUERY_MS` | Threshold from which a query is logged with its duration | `1000` | No |
+
+---
+
+## Database Schema Layout
+
+The application keeps its data in **ten per-domain schemas** in a single
+database, and the services always qualify their table names
+(`SELECT * FROM auth.admins`). The schemas are created by the migrations:
+`auth`, `catalog`, `booking`, `provider`, `payment`, `accounting`,
+`notification`, `masking`, `logs` and `migration` (the ledger itself).
+
+Postgres defaults `search_path` to `"$user", public`, so a SQL client that
+browses "the tables of this database" sees only the leftover PostGIS objects
+in `public` and reports an empty database. The database therefore carries a
+database-level `search_path` that lists every application schema:
+
+```sql
+ALTER DATABASE bharatclap_migration_test
+  SET search_path TO public, auth, catalog, booking, provider, payment,
+                    accounting, notification, masking, logs, migration;
+```
+
+Apply it with `scripts/database_search_path.sql`. It is a database-level
+setting, so it is deliberately **not** a numbered migration: it belongs to no
+`migration.schema_migrations` ledger row, and it only reaches sessions that
+are opened after it was applied (an open client has to reconnect).
 
 ---
 

@@ -16,7 +16,7 @@ import {
   trackNotificationOpen,
   registerDeviceToken,
 } from '../controllers/campaignController';
-import { protect, admin } from '../middleware/authMiddleware';
+import { protect, admin, checkPermission } from '../middleware/authMiddleware';
 
 const router = express.Router();
 
@@ -29,24 +29,24 @@ router.post('/register-token', protect, registerDeviceToken);
 router.use(['/campaigns', '/templates', '/test-targets', '/send-test'], protect, admin);
 
 // Campaigns
-router.get('/campaigns', getCampaigns);
-router.get('/campaigns/scheduled', getScheduledCampaigns);
-router.post('/campaigns', createCampaign);
-router.post('/campaigns/test', sendTestNotification);
-router.post('/send-test', sendTestNotification);
-router.get('/campaigns/estimate', estimateAudience);
-router.post('/campaigns/estimate', estimateAudience);
-router.post('/campaigns/:id/send-now', sendCampaignNow);
-router.put('/campaigns/:id', updateCampaign);
-router.delete('/campaigns/:id', deleteCampaign);
+router.get('/campaigns', checkPermission('notifications', 'view'), getCampaigns);
+router.get('/campaigns/scheduled', checkPermission('notifications', 'view'), getScheduledCampaigns);
+router.post('/campaigns', checkPermission('notifications', 'update'), createCampaign);
+router.post('/campaigns/test', checkPermission('notifications', 'update'), sendTestNotification);
+router.post('/send-test', checkPermission('notifications', 'update'), sendTestNotification);
+router.get('/campaigns/estimate', checkPermission('notifications', 'view'), estimateAudience);
+router.post('/campaigns/estimate', checkPermission('notifications', 'view'), estimateAudience);
+router.post('/campaigns/:id/send-now', checkPermission('notifications', 'update'), sendCampaignNow);
+router.put('/campaigns/:id', checkPermission('notifications', 'update'), updateCampaign);
+router.delete('/campaigns/:id', checkPermission('notifications', 'update'), deleteCampaign);
 
 // Test targets
-router.get('/test-targets', getTestTargets);
+router.get('/test-targets', checkPermission('notifications', 'view'), getTestTargets);
 
 // Templates
-router.get('/templates', getTemplates);
-router.post('/templates', createTemplate);
-router.put('/templates/:id', updateTemplate);
-router.delete('/templates/:id', deleteTemplate);
+router.get('/templates', checkPermission('notifications', 'view'), getTemplates);
+router.post('/templates', checkPermission('notifications', 'update'), createTemplate);
+router.put('/templates/:id', checkPermission('notifications', 'update'), updateTemplate);
+router.delete('/templates/:id', checkPermission('notifications', 'update'), deleteTemplate);
 
 export default router;

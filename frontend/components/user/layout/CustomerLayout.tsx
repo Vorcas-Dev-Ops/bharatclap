@@ -6,6 +6,8 @@ import { motion, AnimatePresence } from 'framer-motion';
 import CustomerSidebar from './CustomerSidebar';
 import CustomerHeader from './CustomerHeader';
 import { useAuth } from '@/context/AuthContext';
+import ServiceIconsLoader from '@/components/common/ServiceIconsLoader';
+import { isAdminSessionRole } from '@/config/adminRoles';
 
 export default function CustomerLayout({ children }: { children: React.ReactNode }) {
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -20,7 +22,7 @@ export default function CustomerLayout({ children }: { children: React.ReactNode
       }
 
       const role = user?.role?.toLowerCase();
-      if (role === 'admin' || role === 'super_admin') {
+      if (isAdminSessionRole(role)) {
         window.location.replace('/admin/dashboard');
       } else if (role === 'provider') {
         window.location.replace('/provider/dashboard');
@@ -31,7 +33,7 @@ export default function CustomerLayout({ children }: { children: React.ReactNode
   if (isLoading || !isAuthenticated || user?.role !== 'customer') {
     return (
       <div className="h-screen w-full flex items-center justify-center bg-[#FCF8FF]">
-        <div className="animate-spin rounded-full h-12 w-12 border-t-2 border-b-2 border-[#1D2B83]"></div>
+        <ServiceIconsLoader size={72} />
       </div>
     );
   }

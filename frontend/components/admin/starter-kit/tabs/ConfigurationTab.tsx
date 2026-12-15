@@ -5,6 +5,7 @@ import { message } from 'antd';
 import { Save, Plus, Trash2, Edit3, X, Settings, Package, Shirt, Wallet, Truck, ShieldCheck, Layers, Percent, Calendar, Clock, ChevronDown } from 'lucide-react';
 import { authFetch } from '@/utils/authFetch';
 import { API_URL } from '@/config/api';
+import { useStarterKitPermissions } from '../permissions';
 
 interface ConfigurationTabProps {
   isEditing?: boolean;
@@ -14,12 +15,19 @@ interface ConfigurationTabProps {
 export default function ConfigurationTab({ isEditing: externalIsEditing, setIsEditing: externalSetIsEditing }: ConfigurationTabProps) {
   const [messageApi, contextHolder] = message.useMessage();
   const [internalIsEditing, setInternalIsEditing] = useState(false);
-  const [loading, setLoading] = useState(true);
+  const [, setLoading] = useState(true);
   const [kitId, setKitId] = useState<string | null>(null);
   const [kitImages, setKitImages] = useState<any>({});
 
   const isEditing = externalIsEditing !== undefined ? externalIsEditing : internalIsEditing;
   const setIsEditing = externalSetIsEditing || setInternalIsEditing;
+
+  // The Edit / Save buttons live in the parent, but the FORM must not be
+  // editable without the permission either: a parent that hands down
+  // `isEditing` cannot be trusted to have checked it. The write itself is
+  // guarded by `providers:update` in provider-service.
+  const { canManage } = useStarterKitPermissions();
+  const editing = canManage && isEditing;
 
   // Form States
   const [name, setName] = useState('Flavo Professional Starter Kit');
@@ -109,6 +117,14 @@ export default function ConfigurationTab({ isEditing: externalIsEditing, setIsEd
   };
 
   const handleSave = async () => {
+    // The button that reaches this handler is already hidden without
+    // `providers:update`; the guard here is what makes the hidden trigger
+    // harmless too.
+    if (!canManage) {
+      messageApi.error('You do not have permission to change the Starter Kit configuration');
+      return;
+    }
+
     const payload = {
       name, description, status, items, sizes, price, gst, delivery, convenience,
       estimatedDays, shippingPartner, enableLiveTracking,
@@ -152,15 +168,6 @@ export default function ConfigurationTab({ isEditing: externalIsEditing, setIsEd
     setItems([...items, { name: 'New Item', description: 'Item description', stock: 100 }]);
   };
 
-  if (loading) {
-    return (
-      <div className="w-full space-y-3 animate-pulse p-2">
-        <div className="h-36 bg-slate-200 rounded-2xl"></div>
-        <div className="h-36 bg-slate-200 rounded-2xl"></div>
-      </div>
-    );
-  }
-
   // Exact calculations matching mockup (Base: 639, GST: 115.02, Delivery: 50, Conv: 127.80 -> 931.82)
   const gstVal = Number((price * (gst / 100)).toFixed(2));
   const convFeeVal = Number((price * (convenience / 100)).toFixed(2));
@@ -199,7 +206,7 @@ export default function ConfigurationTab({ isEditing: externalIsEditing, setIsEd
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
             <div>
               <label className="block text-[11px] font-bold text-slate-500 mb-1">Starter Kit Name</label>
-              {isEditing ? (
+              {editing ? (
                 <input 
                   type="text" 
                   value={name} 
@@ -215,7 +222,7 @@ export default function ConfigurationTab({ isEditing: externalIsEditing, setIsEd
 
             <div>
               <label className="block text-[11px] font-bold text-slate-500 mb-1">Status</label>
-              {isEditing ? (
+              {editing ? (
                 <select 
                   value={status} 
                   onChange={e => setStatus(e.target.value)} 
@@ -235,7 +242,7 @@ export default function ConfigurationTab({ isEditing: externalIsEditing, setIsEd
 
           <div>
             <label className="block text-[11px] font-bold text-slate-500 mb-1">Description</label>
-            {isEditing ? (
+            {editing ? (
               <textarea 
                 rows={2} 
                 value={description} 
@@ -260,7 +267,7 @@ export default function ConfigurationTab({ isEditing: externalIsEditing, setIsEd
               </div>
               <h2 className="text-sm font-bold text-slate-900">Included Items</h2>
             </div>
-            {isEditing && (
+            {editing && (
               <button 
                 type="button" 
                 onClick={addItem} 
@@ -295,7 +302,7 @@ export default function ConfigurationTab({ isEditing: externalIsEditing, setIsEd
                       <span className="text-[9px] font-bold text-slate-400 block uppercase tracking-wider">STOCK</span>
                       <span className="text-xs font-black text-slate-900">{item.stock}</span>
                     </div>
-                    {isEditing && (
+                    {editing && (
                       <button 
                         type="button" 
                         onClick={() => removeItem(idx)} 
@@ -336,7 +343,7 @@ export default function ConfigurationTab({ isEditing: externalIsEditing, setIsEd
                   <span className="font-black text-xs text-blue-600">{s.size}</span>
                   <div className="flex items-center gap-1">
                     <span className="text-[10px] text-slate-400 font-medium">Stock:</span>
-                    {isEditing && sIdx !== -1 ? (
+                    {editing && sIdx !== -1 ? (
                       <input 
                         type="number" 
                         value={s.stock} 
@@ -366,7 +373,7 @@ export default function ConfigurationTab({ isEditing: externalIsEditing, setIsEd
             <div>
               <label className="block text-[10px] font-bold text-slate-500 mb-0.5">Kit Price (₹)</label>
               <input 
-                disabled={!isEditing} 
+                disabled={!editing}
                 type="number" 
                 value={price} 
                 onChange={(e) => setPrice(parseInt(e.target.value, 10) || 0)} 
@@ -376,7 +383,7 @@ export default function ConfigurationTab({ isEditing: externalIsEditing, setIsEd
             <div>
               <label className="block text-[10px] font-bold text-slate-500 mb-0.5">GST (%)</label>
               <input 
-                disabled={!isEditing} 
+                disabled={!editing}
                 type="number" 
                 value={gst} 
                 onChange={(e) => setGst(parseInt(e.target.value, 10) || 0)} 
@@ -386,7 +393,7 @@ export default function ConfigurationTab({ isEditing: externalIsEditing, setIsEd
             <div>
               <label className="block text-[10px] font-bold text-slate-500 mb-0.5">Delivery Charge (₹)</label>
               <input 
-                disabled={!isEditing} 
+                disabled={!editing}
                 type="number" 
                 value={delivery} 
                 onChange={(e) => setDelivery(parseInt(e.target.value, 10) || 0)} 
@@ -396,7 +403,7 @@ export default function ConfigurationTab({ isEditing: externalIsEditing, setIsEd
             <div>
               <label className="block text-[10px] font-bold text-slate-500 mb-0.5">Convenience Fee (%)</label>
               <input 
-                disabled={!isEditing} 
+                disabled={!editing}
                 type="number" 
                 value={convenience} 
                 onChange={(e) => setConvenience(parseInt(e.target.value, 10) || 0)} 
@@ -430,7 +437,7 @@ export default function ConfigurationTab({ isEditing: externalIsEditing, setIsEd
             <div>
               <label className="block text-[10px] font-bold text-slate-500 mb-0.5">Estimated Days</label>
               <input 
-                disabled={!isEditing} 
+                disabled={!editing}
                 type="number" 
                 value={estimatedDays} 
                 onChange={e => setEstimatedDays(parseInt(e.target.value, 10) || 0)} 
@@ -441,7 +448,7 @@ export default function ConfigurationTab({ isEditing: externalIsEditing, setIsEd
               <label className="block text-[10px] font-bold text-slate-500 mb-0.5">Shipping Partner</label>
               <div className="relative">
                 <select 
-                  disabled={!isEditing} 
+                  disabled={!editing}
                   value={shippingPartner} 
                   onChange={e => setShippingPartner(e.target.value)} 
                   className="w-full px-3 py-1.5 rounded-xl bg-slate-50 border border-slate-200/80 text-xs font-bold text-slate-900 outline-none focus:border-blue-500 appearance-none cursor-pointer disabled:opacity-90 pr-8"
@@ -455,7 +462,7 @@ export default function ConfigurationTab({ isEditing: externalIsEditing, setIsEd
             </div>
             <label className="flex items-center gap-2 pt-1 cursor-pointer">
               <input 
-                disabled={!isEditing} 
+                disabled={!editing}
                 type="checkbox" 
                 checked={enableLiveTracking} 
                 onChange={e => setEnableLiveTracking(e.target.checked)} 

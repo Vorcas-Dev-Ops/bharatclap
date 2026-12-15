@@ -4,6 +4,8 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { Modal, Button as AntButton, Tag, message, Popconfirm, Spin } from 'antd';
 import { Repeat, Pause, Play, XOctagon, History, BadgeCheck, BadgeX } from 'lucide-react';
 import { apiClient } from '@/config/api';
+import { DATE_DAY_MONTH } from '@/lib/format';
+import { WEEKDAY_LABELS_SUN_FIRST, type RecurringPlanAction } from '@/lib/labels';
 
 /**
  * Customer-facing recurring plan management: view, pause, resume, cancel,
@@ -42,7 +44,7 @@ interface Plan {
   subservice_name?: string | null;
 }
 
-const DAY_LABELS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const DAY_LABELS: string[] = [...WEEKDAY_LABELS_SUN_FIRST];
 
 const RUN_STATUS_COLOR: Record<string, string> = {
   CREATED: 'green',
@@ -102,7 +104,7 @@ const UserRecurringPlans: React.FC = () => {
     }
   };
 
-  const transition = async (planId: string, verb: 'pause' | 'resume' | 'cancel') => {
+  const transition = async (planId: string, verb: RecurringPlanAction) => {
     try {
       setBusyPlan(planId);
       await apiClient.post(`/bookings/recurring-plans/${planId}/${verb}`, {});
@@ -228,7 +230,7 @@ const UserRecurringPlans: React.FC = () => {
                       {(runs || []).map((r) => (
                         <div key={r.id} className="flex items-center justify-between gap-2 text-[11px]">
                           <span className="font-semibold text-gray-600">
-                            {new Date(r.scheduled_for).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}
+                            {new Date(r.scheduled_for).toLocaleDateString('en-IN', DATE_DAY_MONTH)}
                             {' '}
                             <Tag color={RUN_STATUS_COLOR[r.status] || 'default'} className="m-0 ml-1">{r.status}</Tag>
                             {r.reason && <span className="text-gray-400 ml-1">({r.reason.replace(/_/g, ' ')})</span>}

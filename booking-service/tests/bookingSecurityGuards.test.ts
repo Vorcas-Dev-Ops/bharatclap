@@ -40,6 +40,11 @@ const pool: any = {
 jest.mock('../src/config/db', () => ({ __esModule: true, default: pool, getDb: jest.fn(() => pool) }));
 
 jest.mock('@bharatclap/shared', () => {
+  // Keep every real export (the shared vocabulary modules included) and
+  // override only the edges this suite needs to control. A wholesale
+  // replacement made every NEW shared export invisible to the code under
+  // test, which is how a pure refactor ends up failing a suite.
+  const actual = jest.requireActual('@bharatclap/shared');
   class NotFoundError extends Error {
     status = 404;
     constructor(message: string) { super(message); this.name = 'NotFoundError'; }
@@ -49,6 +54,7 @@ jest.mock('@bharatclap/shared', () => {
     constructor(message: string, code?: string) { super(message); this.code = code; this.name = 'BusinessError'; }
   }
   return {
+    ...actual,
     __esModule: true,
     NotFoundError,
     BusinessError,

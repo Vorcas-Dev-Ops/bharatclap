@@ -21,10 +21,12 @@ import { handleAuthenticationFailure } from "@/utils/auth";
 import { message, Popconfirm } from "antd";
 import AddressFormModal from "./AddressFormModal";
 import { authHeaders, hasStoredSession } from "@/utils/sessionToken";
+import ServiceIconsLoader from '@/components/common/ServiceIconsLoader';
+import { type AddressType } from '@/lib/labels';
 
 export interface IAddress {
   _id: string;
-  address_type: "Home" | "Work" | "Other";
+  address_type: AddressType;
   label?: string;
   house_no_building: string;
   address_line_1: string;
@@ -252,7 +254,7 @@ export default function AddressModal({ isOpen, onClose, onAddressSelect }: Addre
                 {/* ── Address list ── */}
                 {loading ? (
                   <div className="flex justify-center py-10">
-                    <Loader2 className="w-8 h-8 text-[#1D2B83] animate-spin" />
+                    <ServiceIconsLoader size={56} />
                   </div>
                 ) : addresses.length === 0 ? (
                   <div className="text-center py-12 opacity-60">

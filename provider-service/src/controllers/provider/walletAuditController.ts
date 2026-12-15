@@ -1,5 +1,5 @@
 import { Request, Response } from 'express';
-import { Money } from '@bharatclap/shared';
+import { Money, WALLET_AUDIT_DEBIT_TYPES, WALLET_CREDIT_TYPES } from '@bharatclap/shared';
 import { ProviderRepository } from '../../repositories/providerRepository';
 import { recordWalletChangeAndAudit } from '../../services/walletLedgerService';
 import { getReconciliationDashboardStats, runWalletReconciliationJob } from '../../utils/reconciliation';
@@ -310,8 +310,8 @@ export const getHistoricalBalanceController = async (req: Request, res: Response
     );
 
     const transactions = result.rows;
-    const creditTypes = ['recharge', 'refund', 'credit', 'initial_credit', 'release'];
-    const debitTypes = ['deduction', 'debit', 'adjustment'];
+    const creditTypes = WALLET_CREDIT_TYPES;
+    const debitTypes = WALLET_AUDIT_DEBIT_TYPES;
 
     const historicalBalance = transactions.reduce((acc: number, tx: any) => {
       const amt = Number(tx.amount);

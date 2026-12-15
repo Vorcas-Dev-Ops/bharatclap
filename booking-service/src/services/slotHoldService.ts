@@ -3,6 +3,7 @@ import { mapBookingRow } from '../repositories/bookingRepository';
 import { SlotHoldRepository, SlotHoldEntity } from '../repositories/slotHoldRepository';
 import { logBookingActivity } from '../utils/activityLogger';
 import { sendNotification, sendProviderNotification, triggerRefundEvaluationInternal } from '../utils/internalApi';
+import { isOfflineSettledMethod } from '@bharatclap/shared';
 
 /**
  * Slot reservation for the scheduled-booking saga.
@@ -39,10 +40,9 @@ const istTimeKey = (value: Date): string => {
  * "Skip online authorization" branch applies and the hold is finalised at once.
  */
 const settlesOnAssignment = (paymentMethod?: string | null, paymentStatus?: string | null): boolean => {
-  const method = String(paymentMethod || '').toLowerCase();
   const status = String(paymentStatus || '').toLowerCase();
   if (status === 'paid' || status === 'completed') return true;
-  return method === 'cod' || method === 'cash' || method === 'provider_upi';
+  return isOfflineSettledMethod(paymentMethod);
 };
 
 export interface AcquiredHold {

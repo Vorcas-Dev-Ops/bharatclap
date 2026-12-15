@@ -5,6 +5,7 @@ import { Wallet, ShieldAlert, AlertTriangle, CheckCircle, Search, Mail, Phone, D
 import { authFetch } from '@/utils/authFetch';
 import { API_URL } from '@/config/api';
 import { message } from 'antd';
+import ServiceIconsLoader from '@/components/common/ServiceIconsLoader';
 
 interface WalletDetails {
   providerId: string;
@@ -194,7 +195,7 @@ export default function WalletManagerTab() {
                 <tr>
                   <td colSpan={6} className="px-6 py-12 text-center">
                     <div className="flex items-center justify-center gap-3">
-                      <div className="animate-spin rounded-full h-6 w-6 border-b-2 border-[#1D2B83]"></div>
+                      <ServiceIconsLoader size={48} />
                       <span className="text-slate-500 font-bold text-sm">Loading partner wallets...</span>
                     </div>
                   </td>

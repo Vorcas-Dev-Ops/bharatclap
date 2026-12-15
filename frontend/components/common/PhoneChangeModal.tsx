@@ -5,6 +5,7 @@ import { motion, AnimatePresence } from "framer-motion";
 import { X, Smartphone, ShieldCheck, AlertTriangle, CheckCircle2, Loader2 } from "lucide-react";
 import { apiClient } from "@/config/api";
 import { otpDeliveryFailure } from "@/utils/otpDelivery";
+import ServiceIconsLoader from '@/components/common/ServiceIconsLoader';
 
 interface PhoneChangeModalProps {
   isOpen: boolean;
@@ -167,7 +168,7 @@ const PhoneChangeModal: React.FC<PhoneChangeModalProps> = ({ isOpen, onClose, cu
 
           {statusLoading ? (
             <div className="flex flex-col items-center py-12 gap-3">
-              <Loader2 className="w-8 h-8 animate-spin text-[#1D2B83]" />
+              <ServiceIconsLoader size={56} />
               <p className="text-sm font-medium text-slate-400">Checking availability...</p>
             </div>
           ) : step === "unavailable" ? (

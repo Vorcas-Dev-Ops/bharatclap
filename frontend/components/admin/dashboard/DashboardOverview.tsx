@@ -40,6 +40,7 @@ import {
    ArrowRight,
 } from 'lucide-react';
 import { authFetch } from '@/utils/authFetch';
+import { DATE_SHORT } from '@/lib/format';
 
 
 const formatINR = (val: number) => {
@@ -54,7 +55,7 @@ const fmtDay = (iso?: string) => {
    if (!iso) return '';
    const d = new Date(iso);
    if (isNaN(d.getTime())) return '';
-   return d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
+   return d.toLocaleDateString('en-IN', DATE_SHORT);
 };
 
 // "How long this job has been waiting to be assigned". Only ever rendered on the

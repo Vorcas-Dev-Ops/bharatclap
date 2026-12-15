@@ -1,5 +1,6 @@
 import { Pool } from 'pg';
 import { getDb } from '../config/db';
+import { GenderApplicability, matchingApplicabilities } from '../utils/genderPolicy';
 
 export interface SubServiceEntity {
   id: string;
@@ -139,6 +140,7 @@ export class SubServiceRepository {
   static async findSubServices(options: {
     serviceId?: string;
     categoryId?: string;
+    gender?: GenderApplicability;
     subserviceIds?: string[];
     includeInactive?: boolean;
     page?: number;
@@ -148,7 +150,12 @@ export class SubServiceRepository {
     const values: any[] = [];
 
     if (!options.includeInactive) {
-      conditions.push(`ss.status = 'active'`);
+      conditions.push(
+        `ss.status = 'active'`,
+        `s.status = 'active'`,
+        `c.status = 'active'`,
+        'c.deleted_at IS NULL',
+      );
     }
 
     if (options.serviceId && options.serviceId !== 'all') {
@@ -159,6 +166,11 @@ export class SubServiceRepository {
     if (options.categoryId && options.categoryId !== 'all') {
       values.push(options.categoryId);
       conditions.push(`(s.category_id = public.try_uuid($${values.length}) OR c.legacy_mongo_id = $${values.length})`);
+    }
+
+    if (options.gender) {
+      values.push(matchingApplicabilities(options.gender));
+      conditions.push(`s.gender_applicability = ANY($${values.length}::text[])`);
     }
 
     if (options.subserviceIds) {

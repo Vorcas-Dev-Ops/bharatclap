@@ -1,5 +1,10 @@
 import { Pool, PoolClient } from 'pg';
-import { Money } from '@bharatclap/shared';
+import {
+  Money,
+  PENDING_PAYMENT_STATUSES,
+  sqlPaymentStatusList,
+  type PaymentStatus,
+} from '@bharatclap/shared';
 import { getDb } from '../config/db';
 
 export interface PaymentEntity {
@@ -33,17 +38,14 @@ export interface PaymentEntity {
   payment_link_status?: string;
 }
 
-export const PAYMENT_STATUSES = [
-  'Created',
-  'Attempted',
-  'Authorized',
-  'Captured',
-  'Failed',
-  'Refunded',
-  'Partially_Refunded',
-] as const;
-
-export type PaymentStatus = typeof PAYMENT_STATUSES[number];
+/**
+ * The canonical `payment.payments.payment_status` vocabulary lives in
+ * @bharatclap/shared so booking-service and payment-service cannot drift
+ * apart; it is re-exported here for the callers that already import from this
+ * repository.
+ */
+export { PAYMENT_STATUSES } from '@bharatclap/shared';
+export type { PaymentStatus } from '@bharatclap/shared';
 
 export class PaymentStateError extends Error {
   constructor(message: string) {
@@ -146,7 +148,7 @@ export class PaymentRepository {
       `SELECT * FROM payment.payments
        WHERE (booking_id = public.try_uuid($1)
          OR booking_id IN (SELECT id FROM booking.bookings WHERE legacy_mongo_id = $1 OR booking_id = $1))
-         AND payment_status IN ('Created', 'Attempted')
+         AND payment_status IN (${sqlPaymentStatusList(PENDING_PAYMENT_STATUSES)})
          AND razorpay_order_id IS NOT NULL
          AND created_at >= NOW() - ($2 || ' minutes')::interval
        ORDER BY created_at DESC LIMIT 1`,
@@ -797,7 +799,7 @@ export class PaymentRepository {
          COALESCE(SUM(amount) FILTER (WHERE payment_status = 'Captured' AND created_at >= CURRENT_DATE), 0)::numeric AS "todayRevenue",
          COALESCE(SUM(amount) FILTER (WHERE payment_status = 'Captured' AND created_at >= DATE_TRUNC('month', CURRENT_DATE)), 0)::numeric AS "monthRevenue",
          COUNT(*) FILTER (WHERE payment_status = 'Captured')::int                                           AS "successCount",
-         COUNT(*) FILTER (WHERE payment_status IN ('Created', 'Attempted'))::int                           AS "pendingCount",
+         COUNT(*) FILTER (WHERE payment_status IN (${sqlPaymentStatusList(PENDING_PAYMENT_STATUSES)}))::int             AS "pendingCount",
          COUNT(*) FILTER (WHERE payment_status IN ('Failed', 'Refunded', 'Cancelled'))::int                AS "failedCount"
        FROM payment.payments`
     );

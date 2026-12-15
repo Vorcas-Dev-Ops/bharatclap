@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect } from "react";
 import { API_URL, apiClient } from "@/config/api";
-import { Star, ThumbsUp, MessageSquare, Filter, ChevronDown, Check, Loader2 } from "lucide-react";
+import { Star, ThumbsUp, MessageSquare, Filter, ChevronDown, Check } from "lucide-react";
 
 export default function ReviewsPage() {
   const [reviews, setReviews] = useState<any[]>(() => {
@@ -14,12 +14,7 @@ export default function ReviewsPage() {
     }
     return [];
   });
-  const [loading, setLoading] = useState<boolean>(() => {
-    if (typeof window !== 'undefined') {
-      return !localStorage.getItem("provider_reviews_cache");
-    }
-    return true;
-  });
+  const [, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -65,15 +60,6 @@ export default function ReviewsPage() {
   };
 
   const { avg, breakdown } = calculateStats();
-
-  if (loading) {
-    return (
-      <div className="flex flex-col items-center justify-center py-24">
-        <Loader2 className="h-10 w-10 text-primary animate-spin mb-4" />
-        <p className="text-slate-500 font-medium">Loading your reviews...</p>
-      </div>
-    );
-  }
 
   if (error) {
     return (

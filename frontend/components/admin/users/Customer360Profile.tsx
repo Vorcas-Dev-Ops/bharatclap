@@ -4,8 +4,23 @@ import React, { useState, useEffect } from 'react';
 import { authFetch } from '@/utils/authFetch';
 import { API_URL } from '@/config/api';
 import {
-  User, ShieldCheck, MapPin, ShoppingBag, DollarSign, Gift, Star, ShieldAlert,
-  Bell, Activity, Lock, RefreshCw, Key, CreditCard, Award, Phone, Mail, Calendar
+  User,
+  ShieldCheck,
+  MapPin,
+  ShoppingBag,
+  DollarSign,
+  Gift,
+  Star,
+  ShieldAlert,
+  Bell,
+  Activity,
+  Lock,
+  Key,
+  CreditCard,
+  Award,
+  Phone,
+  Mail,
+  Calendar
 } from 'lucide-react';
 
 export interface Customer360Props {
@@ -29,7 +44,7 @@ export default function Customer360Profile({ userId }: Customer360Props) {
     | 'audit'
   >('overview');
 
-  const [loading, setLoading] = useState(true);
+  const [, setLoading] = useState(true);
   const [customer, setCustomer] = useState<any>(null);
   const [actionToast, setActionToast] = useState<string | null>(null);
 
@@ -124,15 +139,6 @@ export default function Customer360Profile({ userId }: Customer360Props) {
     setActionToast(`Action "${name}" triggered successfully.`);
     setTimeout(() => setActionToast(null), 4000);
   };
-
-  if (loading) {
-    return (
-      <div className="min-h-[450px] flex flex-col items-center justify-center space-y-4">
-        <RefreshCw className="w-8 h-8 text-indigo-600 animate-spin" />
-        <p className="text-xs font-semibold text-slate-500">Loading Customer 360° Profile...</p>
-      </div>
-    );
-  }
 
   return (
     <div className="space-y-6 pb-20 font-sans text-slate-800">

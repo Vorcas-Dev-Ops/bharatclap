@@ -99,8 +99,8 @@ export const protect = async (req: AuthRequest, res: Response, next: NextFunctio
         throw new Error('JWT_SECRET is not defined');
       }
 
-      // Verify token locally
-      const decoded = jwt.verify(token, secret) as {
+      // Verify token locally — algorithm pinned to HS256 to match the issuer
+      const decoded = jwt.verify(token, secret, { algorithms: ['HS256'] }) as {
         id: string;
         role?: string;
         subject_type?: string;

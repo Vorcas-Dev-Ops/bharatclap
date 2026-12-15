@@ -6,6 +6,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { X, Layers, Save, Tag, Activity, Palette, DollarSign, Clock, ImageIcon, Users, Upload, Plus, Trash2 } from 'lucide-react';
 import { fileToOptimizedDataUrl, optimizeDataUrl } from '@/utils/imageCompressor';
 import DescriptionField from '../common/DescriptionField';
+import { GENDER_APPLICABILITIES, initialServiceApplicability } from '@/lib/genderApplicability';
 
 interface ServiceModalProps {
   isOpen: boolean;
@@ -19,6 +20,8 @@ const ServiceModal: React.FC<ServiceModalProps> = ({ isOpen, onClose, service, c
   const [mounted, setMounted] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [urlInput, setUrlInput] = useState('');
+  const initializedRecord = useRef<string | null>(null);
+  const applicabilityChosen = useRef(false);
   const [formData, setFormData] = useState({
     service_name: '',
     slug: '',
@@ -27,7 +30,7 @@ const ServiceModal: React.FC<ServiceModalProps> = ({ isOpen, onClose, service, c
     duration: '',
     images: '', // stored as comma-separated in input
     is_featured: false,
-    genderApplicability: 'men',
+    genderApplicability: initialServiceApplicability(null, category),
     status: 'active'
   });
 
@@ -37,8 +40,21 @@ const ServiceModal: React.FC<ServiceModalProps> = ({ isOpen, onClose, service, c
   }, []);
 
   useEffect(() => {
+    if (isOpen) document.body.style.overflow = 'hidden';
+    return () => { document.body.style.overflow = 'unset'; };
+  }, [isOpen]);
+
+  useEffect(() => {
     if (isOpen) {
-      document.body.style.overflow = 'hidden';
+      const recordKey = service ? String(service.id || service._id) : 'new';
+      if (initializedRecord.current === recordKey) {
+        if (!service && !applicabilityChosen.current) {
+          setFormData(prev => ({ ...prev, genderApplicability: initialServiceApplicability(null, category) }));
+        }
+        return;
+      }
+      initializedRecord.current = recordKey;
+      applicabilityChosen.current = false;
       if (service) {
         const imagesValue = service.images || service.image || service.image_url || service.imageUrl || '';
         setFormData({
@@ -51,7 +67,7 @@ const ServiceModal: React.FC<ServiceModalProps> = ({ isOpen, onClose, service, c
             ? imagesValue.join(', ') 
             : String(imagesValue),
           is_featured: service.is_featured || false,
-          genderApplicability: service.genderApplicability || 'men',
+          genderApplicability: initialServiceApplicability(service, category),
           status: service.status || 'active'
         });
 
@@ -66,21 +82,19 @@ const ServiceModal: React.FC<ServiceModalProps> = ({ isOpen, onClose, service, c
           duration: '',
           images: '',
           is_featured: false,
-          genderApplicability: 'men',
+          genderApplicability: initialServiceApplicability(null, category),
           status: 'active'
         });
 
       }
     } else {
-      document.body.style.overflow = 'unset';
+      initializedRecord.current = null;
     }
-    return () => {
-      document.body.style.overflow = 'unset';
-    };
-  }, [isOpen, service]);
+  }, [isOpen, service, category]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if ((category?.requiresGenderSelection || service) && !formData.genderApplicability) return;
     const rawImages = formData.images.split(',').map(s => s.trim()).filter(s => s !== '');
     const optimizedImages = await Promise.all(
       rawImages.map(async (img) => {
@@ -97,7 +111,7 @@ const ServiceModal: React.FC<ServiceModalProps> = ({ isOpen, onClose, service, c
       base_price: Number(formData.base_price),
       duration: Number(formData.duration),
       images: optimizedImages,
-      genderApplicability: category.requiresGenderSelection ? formData.genderApplicability : undefined,
+      genderApplicability: (category.requiresGenderSelection || service) ? formData.genderApplicability || undefined : undefined,
     });
     // NOTE: do NOT call onClose() here — parent's async onSave handler closes the modal on success
   };
@@ -220,30 +234,37 @@ const ServiceModal: React.FC<ServiceModalProps> = ({ isOpen, onClose, service, c
                   onChange={(next) => setFormData({ ...formData, description: next })}
                 />
 
-                {/* Gender Applicability — only shown for gender-aware categories */}
-                {category?.requiresGenderSelection && (
+                {/* Existing services keep their applicability even when the category toggle changes. */}
+                {(category?.requiresGenderSelection || service) && (
                   <div className="space-y-2">
                     <label className="text-[10px] font-black text-gray-400 tracking-widest ml-1 flex items-center gap-2">
                       <Users size={12} className="text-blue-500" /> Applicable For
                     </label>
                     <div className="flex gap-2">
-                      {(['men', 'women'] as const).map(g => (
+                      {GENDER_APPLICABILITIES.map(g => (
                         <button
                           key={g}
                           type="button"
-                          onClick={() => setFormData({ ...formData, genderApplicability: g })}
+                          aria-pressed={formData.genderApplicability === g}
+                          onClick={() => {
+                            applicabilityChosen.current = true;
+                            setFormData({ ...formData, genderApplicability: g });
+                          }}
                           className={`flex-1 py-2.5 rounded-2xl text-[10px] font-black tracking-widest capitalize transition-all border ${
                             formData.genderApplicability === g
                               ? g === 'men'
                                 ? 'bg-blue-600 text-white border-blue-600 shadow-md shadow-blue-200'
-                                : 'bg-pink-500 text-white border-pink-500 shadow-md shadow-pink-200'
+                                : g === 'women'
+                                  ? 'bg-pink-500 text-white border-pink-500 shadow-md shadow-pink-200'
+                                  : 'bg-slate-700 text-white border-slate-700'
                               : 'bg-white text-gray-500 border-gray-100 hover:border-blue-200'
                           }`}
                         >
-                          {g === 'men' ? '♂ Men' : '♀ Women'}
+                          {g === 'men' ? 'Men' : g === 'women' ? 'Women' : 'Unisex'}
                         </button>
                       ))}
                     </div>
+                    {!formData.genderApplicability && <p role="alert" className="text-xs text-red-600">No default is configured. Choose an applicability to continue.</p>}
                   </div>
                 )}
 

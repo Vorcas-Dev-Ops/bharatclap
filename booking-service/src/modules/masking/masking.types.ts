@@ -10,6 +10,7 @@ export interface CallSession {
   valid_from: Date;
   valid_until: Date;
   closed_at: Date | null;
+  booking_version: number;
   created_at: Date;
 }
 

@@ -3,12 +3,13 @@ import { RefreshTokenRepository } from '../repositories/refreshTokenRepository';
 import { UserRepository } from '../repositories/userRepository';
 import { AdminRepository } from '../repositories/adminRepository';
 import { getDb } from '../config/db';
+import { isAdminSessionRole } from '@bharatclap/shared';
 
 export type SessionOwner = { userId?: string; adminId?: string };
 
 export const getMaxDevicesForRole = (role?: string): number => {
   if (role === 'provider') return 3;
-  if (role === 'admin' || role === 'super_admin' || role === 'operations_admin' || role === 'finance_admin' || role === 'support_admin') {
+  if (isAdminSessionRole(role)) {
     return 2;
   }
   return 5; // customer default
@@ -16,7 +17,7 @@ export const getMaxDevicesForRole = (role?: string): number => {
 
 export const getIdleTimeoutMs = (role?: string): number => {
   if (role === 'provider') return 3650 * 24 * 60 * 60 * 1000; // 10 years (persistent until manual logout)
-  if (role === 'admin' || role === 'super_admin' || role === 'operations_admin' || role === 'finance_admin' || role === 'support_admin') {
+  if (isAdminSessionRole(role)) {
     return 7 * 24 * 60 * 60 * 1000; // 7 days
   }
   return 30 * 24 * 60 * 60 * 1000; // 30 days for customer

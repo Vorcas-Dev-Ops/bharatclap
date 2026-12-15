@@ -197,7 +197,7 @@ const Categories = () => {
   );
 
   useEffect(() => {
-    // Listen for custom event from PromoBanners
+    // Listen for custom event from BannerSlot
     const handleOpenCategoryModal = (event: CustomEvent) => {
       const categorySlugOrUrl = event.detail.url; // e.g., "/services/bulk-booking"
 

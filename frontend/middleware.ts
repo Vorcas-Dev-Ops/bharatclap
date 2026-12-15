@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server.js";
 import type { NextRequest } from "next/server.js";
+import { isAdminSessionRole } from "./config/adminRoles.ts";
 
 interface JwtPayload {
   id?: unknown;
@@ -124,8 +125,7 @@ export async function middleware(request: NextRequest) {
   }
 
   if (isValidToken) {
-    const adminRoles = ["admin", "super_admin", "operations_admin", "support_admin", "finance_admin"];
-    if (pathname === "/admin/login" && adminRoles.includes(tokenRole)) {
+    if (pathname === "/admin/login" && isAdminSessionRole(tokenRole)) {
       return applyNoCacheHeaders(NextResponse.redirect(new URL("/admin/dashboard", request.url)));
     }
     if (pathname === "/provider/login" && tokenRole === "provider") {
@@ -133,7 +133,7 @@ export async function middleware(request: NextRequest) {
     }
     if (pathname === "/login" || pathname === "/signup") {
       let targetDashboard = "/";
-      if (adminRoles.includes(tokenRole)) {
+      if (isAdminSessionRole(tokenRole)) {
         targetDashboard = "/admin/dashboard";
       } else if (tokenRole === "provider") {
         targetDashboard = "/provider/dashboard";
@@ -169,11 +169,10 @@ export async function middleware(request: NextRequest) {
   // 3. Enforce RBAC exclusively from the verified token. Client-written
   // userRole/session_hint cookies are display hints, never authorization.
   if (isProtectedRoute) {
-    const adminRoles = ["admin", "super_admin", "operations_admin", "support_admin", "finance_admin"];
-    if (pathname.startsWith("/admin") && !adminRoles.includes(tokenRole)) {
+    if (pathname.startsWith("/admin") && !isAdminSessionRole(tokenRole)) {
       return applyNoCacheHeaders(NextResponse.redirect(new URL("/", request.url)));
     }
-    if (pathname.startsWith("/provider") && tokenRole !== "provider" && !adminRoles.includes(tokenRole)) {
+    if (pathname.startsWith("/provider") && tokenRole !== "provider" && !isAdminSessionRole(tokenRole)) {
       return applyNoCacheHeaders(NextResponse.redirect(new URL("/", request.url)));
     }
     if (pathname.startsWith("/user") && tokenRole !== "user" && tokenRole !== "customer") {

@@ -18,6 +18,7 @@ import { message, Tabs, Button, Tag, Modal } from "antd";
 import { API_URL, apiClient } from "@/config/api";
 import { motion, AnimatePresence } from "framer-motion";
 import { hasStoredSession } from "@/utils/sessionToken";
+import { DATE_MEDIUM } from '@/lib/format';
 
 interface Booking {
   _id: string;
@@ -184,7 +185,7 @@ export default function CancelledBookings() {
         <div className="space-y-6">
           {filteredGroups.map(([groupId, items]) => {
             const isExpanded = expandedGroups[groupId];
-            const bookingDate = items[0]?.scheduled_at ? new Date(items[0].scheduled_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : '';
+            const bookingDate = items[0]?.scheduled_at ? new Date(items[0].scheduled_at).toLocaleDateString('en-GB', DATE_MEDIUM) : '';
             
             // Calculate total refund
             const totalRefund = items.reduce((sum, item) => {

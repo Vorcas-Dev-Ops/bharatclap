@@ -17,6 +17,7 @@ import { authFetch } from '@/utils/authFetch';
 
 import { useDebounce } from '@/hooks/useDebounce';
 import { downloadCsv } from '@/lib/csv';
+import ServiceIconsLoader from '@/components/common/ServiceIconsLoader';
 
 // Compact page-number list: always show first/last, a window around current,
 // with ellipsis markers so large page counts don't flood the footer.
@@ -241,7 +242,7 @@ const UserTable: React.FC = () => {
                 <tr key="loading">
                   <td colSpan={6} className="px-6 py-32 text-center">
                     <div className="flex flex-col items-center gap-4">
-                      <RefreshCcw size={40} className="text-blue-500 animate-spin opacity-50" />
+                      <ServiceIconsLoader size={64} />
                       <p className="text-[10px] font-black text-blue-600 uppercase tracking-[0.2em] animate-pulse">Synchronizing Registry...</p>
                     </div>
                   </td>

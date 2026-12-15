@@ -9,15 +9,17 @@ import {
   Clock,
   MapPin,
   User,
-  Loader2,
   CircleDot,
 } from "lucide-react";
+import ServiceIconsLoader from '@/components/common/ServiceIconsLoader';
+import { DATE_WEEKDAY_LONG } from '@/lib/format';
+import { WEEKDAY_LABELS_SUN_FIRST } from '@/lib/labels';
 
 const MONTHS = [
   "January","February","March","April","May","June",
   "July","August","September","October","November","December",
 ];
-const DAYS = ["Sun","Mon","Tue","Wed","Thu","Fri","Sat"];
+const DAYS: string[] = [...WEEKDAY_LABELS_SUN_FIRST];
 
 function isSameDay(a: Date, b: Date) {
   return a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
@@ -136,7 +138,7 @@ export default function ProviderCalendarPage() {
 
       {loading ? (
         <div className="flex items-center justify-center h-64">
-          <Loader2 className="animate-spin text-blue-600" size={32} />
+          <ServiceIconsLoader size={56} />
         </div>
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
@@ -197,7 +199,7 @@ export default function ProviderCalendarPage() {
           {/* Selected Day Jobs */}
           <div className="bg-white/60 backdrop-blur-xl border border-white/60 rounded-2xl p-5 shadow-sm">
             <h3 className="text-sm font-black text-gray-900 mb-4">
-              {selectedDate.toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "long" })}
+              {selectedDate.toLocaleDateString("en-IN", DATE_WEEKDAY_LONG)}
             </h3>
 
             {selectedDayBookings.length === 0 ? (

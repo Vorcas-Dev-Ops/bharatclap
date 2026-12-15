@@ -34,7 +34,7 @@ interface DraftsTabProps {
 
 export default function DraftsTab({ onResumeDraft }: DraftsTabProps) {
   const [drafts, setDrafts] = useState<DraftCampaign[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [, setLoading] = useState(true);
   const [actionLoading, setActionLoading] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
 
@@ -74,15 +74,6 @@ export default function DraftsTab({ onResumeDraft }: DraftsTabProps) {
       setActionLoading(null);
     }
   };
-
-  if (loading) {
-    return (
-      <div className="bg-white rounded-2xl p-12 border border-slate-200 text-center">
-        <RefreshCw className="w-8 h-8 text-indigo-500 animate-spin mx-auto mb-3" />
-        <p className="text-sm font-medium text-slate-500">Loading saved drafts...</p>
-      </div>
-    );
-  }
 
   return (
     <div className="space-y-4">

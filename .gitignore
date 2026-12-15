@@ -227,9 +227,25 @@ postgis-extracted/
 #
 #   frontend/middleware.test.mjs        -> `npm test` (frontend)
 #   frontend/lib/csv.test.mjs           -> `npm test` (frontend)
+#   frontend/lib/genderApplicability.test.mjs -> `npm test` (frontend)
+#   frontend/lib/labels.test.mjs        -> `npm test` (frontend, shared-fixture mirror)
+#   frontend/config/adminRoles.test.mjs -> `npm test` (frontend, shared-fixture mirror)
+#   frontend/components/admin/layout/adminMenu.test.mjs -> `npm test` (frontend)
+#   frontend/components/admin/starter-kit/starterKitPermissions.test.mjs -> `npm test` (frontend)
+#   frontend/components/admin/detailLinks.test.mjs -> `npm test` (frontend)
 #   frontend/scripts/csv.test.mjs       -> `npm test` (frontend)
 #   frontend/scripts/check-client-urls.mjs -> `npm run lint:urls` + `postbuild`
 #   frontend/scripts/check-lint-baseline.mjs -> `npm run lint:baseline` (the ratchet)
+#
+# `scripts/audit-route-classification.mjs` is the route classifier that
+# regenerates docs/security-audit/route-classification.{json,txt}. The committed
+# inventory is only reproducible if the tool that produced it survives a fresh
+# checkout.
+#
+# `scripts/audit-duplicates.mjs` is the repo-wide duplicate scanner. It is a
+# maintenance tool, not scratch: its report lives in docs/duplicate-audit/ and
+# the `// ponytail:` marker convention points back at it, so it has to survive a
+# fresh checkout.
 #
 # `frontend/scripts/lint-baseline.json` is the ratchet's budget and is not
 # matched by any ignore rule, but it must be committed alongside the script.
@@ -237,9 +253,17 @@ postgis-extracted/
 !frontend/postcss.config.mjs
 !frontend/middleware.test.mjs
 !frontend/lib/csv.test.mjs
+!frontend/lib/genderApplicability.test.mjs
+!frontend/lib/labels.test.mjs
+!frontend/config/adminRoles.test.mjs
+!frontend/components/admin/layout/adminMenu.test.mjs
+!frontend/components/admin/starter-kit/starterKitPermissions.test.mjs
+!frontend/components/admin/detailLinks.test.mjs
 !frontend/scripts/check-client-urls.mjs
 !frontend/scripts/check-lint-baseline.mjs
 !frontend/scripts/csv.test.mjs
+!scripts/audit-duplicates.mjs
+!scripts/audit-route-classification.mjs
 
 # ========================
 # Local Tooling, Backups and Vendored Runtimes

@@ -1,4 +1,5 @@
 import type { Request } from 'express';
+import { MUTATING_HTTP_METHODS } from '../constants/httpMethods';
 
 export const ACCESS_COOKIE = 'access_token';
 
@@ -20,7 +21,7 @@ export const isCookieAuthenticated = (req: Request): boolean =>
 
 // Blocks cross-site form posts and fetches that carry cookies.
 // Bearer requests are exempt, so mobile clients are unaffected.
-const MUTATING = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
+const MUTATING = new Set<string>(MUTATING_HTTP_METHODS);
 
 export const requireCsrfForCookieAuth = (req: Request, res: any, next: () => void) => {
   if (!MUTATING.has(req.method)) return next();

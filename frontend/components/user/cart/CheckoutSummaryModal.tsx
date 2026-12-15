@@ -19,6 +19,7 @@ import {
 import { API_URL } from "@/config/api";
 import { authFetch } from "@/utils/authFetch";
 import { isCityServiceable } from "@/config/cities";
+import { DATE_DAY_MONTH } from '@/lib/format';
 
 interface CheckoutSummaryModalProps {
   isOpen: boolean;
@@ -267,7 +268,7 @@ export default function CheckoutSummaryModal({
                           : "bg-slate-50 text-slate-700 border-slate-200 hover:bg-blue-50"
                         }`}
                     >
-                      {item.label} ({new Date(item.value).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })})
+                      {item.label} ({new Date(item.value).toLocaleDateString('en-IN', DATE_DAY_MONTH)})
                     </button>
                   ))}
                 </div>

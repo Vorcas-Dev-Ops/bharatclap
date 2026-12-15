@@ -6,8 +6,8 @@ import {
   emitProviderLocationChanged,
 } from '../../services/socketService';
 import { getUsersBatch } from '../../utils/internalApi';
-import { calculateDistanceMeters } from '../../utils/geoHelper';
-import { LOCATION_CONFIG } from '../../config/locationConfig';
+import { validateLocationUpdate } from '../../utils/locationValidation';
+import { checkRateLimit, shouldWriteHistory, checkAgeOk } from '../../utils/locationRateLimiter';
 
 // ── The PostGIS live-location column ─────────────────────────────────────
 //
@@ -35,31 +35,147 @@ const hasLiveLocationColumn = async (db: any): Promise<boolean> => {
   return liveLocationColumnPresent;
 };
 
+// ── On-job context for the admin map ──────────────────────────────────────
+//
+// A coordinate on a map answers "where". The operator also needs "doing what"
+// and "whereabouts": the booking they are working, the service that booking
+// is for, and the area they cover. All three come from the database — none of
+// them is invented by the API.
+//
+// `booking.bookings.provider_id` holds the PARTNER'S USER id (auth.users.id),
+// NOT provider.providers.id. That is confirmed by the FK on
+// booking.booking_previous_providers (→ auth.users) and by the data itself.
+// Joining on providers.user_id is therefore correct; joining on providers.id
+// would silently match nothing.
+const ONGOING_BOOKING_STATUSES = [
+  'assigned',
+  'provider_accepted',
+  'accepted',
+  'confirmed',
+  'ready_confirmed',
+  'on_the_way',
+  'arrived',
+  'reached',
+  'otp_verified',
+  'in_progress',
+  'delayed',
+];
+
+interface OngoingBooking {
+  bookingId: string;
+  serviceName: string | null;
+  etaMinutes: number | null;
+}
+
+const loadOngoingBookings = async (
+  db: any,
+  userIds: string[]
+): Promise<Map<string, OngoingBooking>> => {
+  const map = new Map<string, OngoingBooking>();
+  if (userIds.length === 0) return map;
+  try {
+    const res = await db.query(
+      `SELECT b.provider_id, b.booking_id, b.estimated_arrival_time, b.estimated_travel_minutes,
+              ss.subservice_name, s.service_name
+         FROM booking.bookings b
+         LEFT JOIN catalog.subservices ss ON ss.id = b.subservice_id
+         LEFT JOIN catalog.services s ON s.id = ss.service_id
+        WHERE b.provider_id = ANY($1::uuid[])
+          AND b.deleted_at IS NULL
+          AND b.status = ANY($2::varchar[])
+        ORDER BY b.updated_at DESC`,
+      [userIds, ONGOING_BOOKING_STATUSES]
+    );
+    for (const row of res.rows) {
+      const key = String(row.provider_id);
+      // Rows arrive newest-first, so the first one wins for a partner.
+      if (map.has(key)) continue;
+      const etaMinutes =
+        row.estimated_travel_minutes != null
+          ? Number(row.estimated_travel_minutes)
+          : row.estimated_arrival_time
+            ? Math.max(
+                0,
+                Math.round((new Date(row.estimated_arrival_time).getTime() - Date.now()) / 60000)
+              )
+            : null;
+      map.set(key, {
+        bookingId: String(row.booking_id),
+        serviceName: row.service_name || row.subservice_name || null,
+        etaMinutes: Number.isFinite(etaMinutes as number) ? etaMinutes : null,
+      });
+    }
+  } catch (err: any) {
+    console.warn('[getLiveProvidersAdmin] booking enrichment failed:', err?.message || err);
+  }
+  return map;
+};
+
+/** The service a partner is registered for — used when they have no live job. */
+const loadRegisteredServices = async (
+  db: any,
+  providerIds: string[]
+): Promise<Map<string, string>> => {
+  const map = new Map<string, string>();
+  if (providerIds.length === 0) return map;
+  try {
+    const res = await db.query(
+      `SELECT DISTINCT ON (ps.provider_id)
+              ps.provider_id,
+              COALESCE(s.service_name, ss.subservice_name) AS service_name
+         FROM provider.provider_services ps
+         JOIN provider.provider_service_subservices pss ON pss.provider_service_id = ps.id
+         JOIN catalog.subservices ss ON ss.id = pss.subservice_id
+         JOIN catalog.services s ON s.id = ss.service_id
+        WHERE ps.provider_id = ANY($1::uuid[])
+          AND ps.is_active = TRUE
+          AND ss.deleted_at IS NULL
+          AND s.deleted_at IS NULL
+        ORDER BY ps.provider_id, ps.is_featured DESC NULLS LAST, service_name`,
+      [providerIds]
+    );
+    for (const row of res.rows) {
+      if (row.service_name) map.set(String(row.provider_id), String(row.service_name));
+    }
+  } catch (err: any) {
+    console.warn('[getLiveProvidersAdmin] service enrichment failed:', err?.message || err);
+  }
+  return map;
+};
+
+/** The area a partner works in — their registered work locations. */
+const loadWorkAreas = async (
+  db: any,
+  providerIds: string[]
+): Promise<Map<string, string>> => {
+  const map = new Map<string, string>();
+  if (providerIds.length === 0) return map;
+  try {
+    const res = await db.query(
+      `SELECT DISTINCT ON (provider_id) provider_id, name
+         FROM provider.provider_locations
+        WHERE provider_id = ANY($1::uuid[])
+          AND status = 'active'
+          AND name IS NOT NULL
+        ORDER BY provider_id, created_at`,
+      [providerIds]
+    );
+    for (const row of res.rows) {
+      if (row.name) map.set(String(row.provider_id), String(row.name));
+    }
+  } catch (err: any) {
+    console.warn('[getLiveProvidersAdmin] area enrichment failed:', err?.message || err);
+  }
+  return map;
+};
+
 // @desc    Update provider live location (HTTP)
 // @route   POST /api/providers/location/update
 // @access  Private/Provider
 export const updateProviderLocationHttp = async (req: AuthRequest, res: Response): Promise<void> => {
   try {
     const db = getDb();
-    const { lat, lng, heading, speed, accuracy, booking_id } = req.body;
-
-    if (lat === undefined || lng === undefined || isNaN(Number(lat)) || isNaN(Number(lng))) {
-      res.status(400).json({ message: 'Valid latitude and longitude are required' });
-      return;
-    }
-
-    const numericLat = Number(lat);
-    const numericLng = Number(lng);
-
-    if (numericLat < -90 || numericLat > 90 || numericLng < -180 || numericLng > 180) {
-      res.status(400).json({ message: 'Latitude must be between -90 and 90, Longitude between -180 and 180' });
-      return;
-    }
-
-    if (accuracy !== undefined && Number(accuracy) > LOCATION_CONFIG.LOCATION_ACCURACY_THRESHOLD) {
-      res.status(200).json({ message: `Location update ignored: accuracy exceeds ${LOCATION_CONFIG.LOCATION_ACCURACY_THRESHOLD}m` });
-      return;
-    }
+    const { heading, speed, booking_id } = req.body;
 
     const userIdStr = String(req.user?.id || req.user?._id);
     const provider = await ProviderRepository.findByUserId(userIdStr);
@@ -68,44 +184,90 @@ export const updateProviderLocationHttp = async (req: AuthRequest, res: Response
       return;
     }
 
+    // Reject offline / blocked / suspended providers — location updates must
+    // never sneak a provider back to online.
+    if (provider.availability_status === 'offline') {
+      res.status(403).json({ message: 'Provider is offline' });
+      return;
+    }
+    if (provider.status === 'blocked' || provider.status === 'suspended') {
+      res.status(403).json({ message: 'Provider account is not active' });
+      return;
+    }
+
+    // Shared rate limit (same pool as the socket handler, per provider).
+    if (!checkRateLimit(provider.id)) {
+      res.status(429).json({ message: 'Location updates too frequent' });
+      return;
+    }
+
+    // Shared validation — same function the socket handler uses.
+    const validation = validateLocationUpdate(req.body);
+    if (!validation.ok) {
+      const httpCode = validation.error.code === 'ACCURACY_EXCEEDS_THRESHOLD' ? 200 : 400;
+      res.status(httpCode).json({ message: validation.error.message });
+      return;
+    }
+    const { lat: numericLat, lng: numericLng, accuracy, ageMs, heartbeatOnly, gps } = validation.data;
+
     const timestamp = new Date();
     const currentStatus: 'idle' | 'on_job' | 'offline' = provider.is_busy ? 'on_job' : 'idle';
 
-    // Update location in PostGIS
-    await ProviderRepository.updateLocation(provider.id, numericLat, numericLng);
+    // ── Heartbeat-only (gps: weak | off) ─────────────────────────────────
+    // The device is alive but cannot position itself. Refresh liveness only —
+    // never move the marker, never write history, never clear the stale flag.
+    if (heartbeatOnly) {
+      await db.query(
+        `UPDATE provider.providers
+         SET last_active_at = NOW(), updated_at = NOW()
+         WHERE id = $1`,
+        [provider.id]
+      );
+      res.json({ message: 'Heartbeat recorded', heartbeat: true, gps });
+      return;
+    }
+
+    // Reject stale GPS fixes (age > 10 s).
+    if (!checkAgeOk(ageMs)) {
+      res.status(400).json({ message: 'GPS fix is too old' });
+      return;
+    }
+
+    // Update location in PostGIS.
+    // NOTE: is_online is NOT touched here — only the availability API manages it.
+    // tracking_stale IS cleared: a real fix proves the partner can see itself.
+    await ProviderRepository.updateLocation(provider.id, numericLat as number, numericLng as number);
     await db.query(
       `UPDATE provider.providers
-       SET is_online = TRUE,
-           availability_status = CASE WHEN availability_status = 'offline' OR availability_status IS NULL THEN 'available' ELSE availability_status END,
-           updated_at = NOW()
+       SET updated_at = NOW(),
+           last_active_at = NOW(),
+           tracking_stale = FALSE,
+           tracking_stale_since = NULL,
+           tracking_stale_reason = NULL
        WHERE id = $1`,
       [provider.id]
     );
 
-    // Also record in location history
-    try {
-      await db.query(
-        `INSERT INTO provider.provider_location_history (
-           provider_id, latitude, longitude, location, recorded_at
-         ) VALUES (
-           $1, $2, $3, ST_SetSRID(ST_MakePoint($4, $2), 4326)::geography, NOW()
-         )`,
-        [provider.id, numericLat, numericLng, numericLng]
-      );
-    } catch (historyErr: any) {
-      // The history is a diagnostic trail, not the source of truth — a failure
-      // here must not fail the location update. It IS logged, so a broken
-      // history insert is visible instead of silently lost.
-      console.warn('[updateProviderLocationHttp] location history insert failed:', historyErr?.message || historyErr);
+    // History (throttled — shared with socket, at most 1 row per minute).
+    if (shouldWriteHistory(provider.id)) {
+      try {
+        await db.query(
+          `INSERT INTO provider.provider_location_history (
+             provider_id, latitude, longitude, location, recorded_at
+           ) VALUES (
+             $1, $2, $3, ST_SetSRID(ST_MakePoint($4, $2), 4326)::geography, NOW()
+           )`,
+          [provider.id, numericLat, numericLng, numericLng]
+        );
+      } catch (historyErr: any) {
+        console.warn('[updateProviderLocationHttp] location history insert failed:', historyErr?.message || historyErr);
+      }
     }
 
-    // The socket delta is the ONLY consumer of the location event. The
-    // authoritative state lives in the database (`live_location` +
-    // `live_location_updated_at`), which the dispatch query reads directly.
     emitProviderLocationChanged({
       provider_id: provider.id,
       name: (req.user as any)?.name || 'Provider',
-      coordinates: [numericLng, numericLat],
+      coordinates: [numericLng as number, numericLat as number],
       heading: heading !== undefined ? Number(heading) : undefined,
       speed: speed !== undefined ? Number(speed) : 0,
       accuracy: accuracy !== undefined ? Number(accuracy) : undefined,
@@ -141,6 +303,8 @@ export const getLiveProvidersAdmin = async (req: Request, res: Response): Promis
     const provRes = await db.query(
       hasGeo
         ? `SELECT p.id, p.user_id, p.provider_code, p.availability_status, p.is_busy, p.is_online,
+                  p.tracking_stale, p.tracking_stale_since, p.tracking_stale_reason,
+                  p.last_active_at,
                   ST_Y(p.live_location::geometry) AS latitude,
                   ST_X(p.live_location::geometry) AS longitude,
                   p.live_location_updated_at,
@@ -148,6 +312,8 @@ export const getLiveProvidersAdmin = async (req: Request, res: Response): Promis
            FROM provider.providers p
            WHERE p.deleted_at IS NULL`
         : `SELECT p.id, p.user_id, p.provider_code, p.availability_status, p.is_busy, p.is_online,
+                  p.tracking_stale, p.tracking_stale_since, p.tracking_stale_reason,
+                  p.last_active_at,
                   NULL::float AS latitude,
                   NULL::float AS longitude,
                   NULL::timestamptz AS live_location_updated_at,
@@ -165,6 +331,16 @@ export const getLiveProvidersAdmin = async (req: Request, res: Response): Promis
     const userIds = allProviders.map((p) => String(p.user_id)).filter(Boolean);
     const users = userIds.length > 0 ? await getUsersBatch(userIds) : [];
     const userMap = new Map<string, any>(users.map((u: any) => [String(u.id || u._id), u]));
+
+    // On-job context. Each of these is best-effort: a missing booking, an
+    // unregistered service or no work area must degrade to "unknown", never to
+    // a 500 that would take the whole map down.
+    const providerIds = allProviders.map((p) => String(p.id));
+    const [ongoingBookings, registeredServices, workAreas] = await Promise.all([
+      loadOngoingBookings(db, userIds),
+      loadRegisteredServices(db, providerIds),
+      loadWorkAreas(db, providerIds),
+    ]);
 
     const result = allProviders.map((provider) => {
       const user = userMap.get(String(provider.user_id));
@@ -194,9 +370,32 @@ export const getLiveProvidersAdmin = async (req: Request, res: Response): Promis
         accuracy: null,
         isOnline: provider.availability_status !== 'offline',
         currentStatus,
+        // The heartbeat timestamp. A partner can be alive and heartbeating with
+        // no satellite fix — that is the difference between 'no_gps' and
+        // 'silent', and the operator needs both ages.
+        lastActiveAt: provider.last_active_at ?? null,
+        providerCode: provider.provider_code ?? null,
+        // A busy partner whose GPS has gone dark. The job is STILL assigned —
+        // this only tells the operator the partner cannot be located right now.
+        trackingStale: provider.tracking_stale === true,
+        trackingStaleSince: provider.tracking_stale_since ?? null,
+        // 'silent' (app gone) vs 'no_gps' (app alive, no satellite fix) — the
+        // operator response differs, so the map must not flatten them.
+        trackingStaleReason: provider.tracking_stale_reason ?? null,
         lastUpdatedAt: provider.live_location_updated_at ?? provider.updated_at,
         name: user?.name || `Provider ${provider.provider_code || provider.id.slice(-6)}`,
         phone: user?.phone || '',
+        // The booking this partner is working right now (null when they are
+        // not on a job) and the service it is for.
+        activeBooking: ongoingBookings.get(String(provider.user_id)) ?? null,
+        // The service the partner is registered for — used when they have no
+        // live booking to name one.
+        serviceName:
+          ongoingBookings.get(String(provider.user_id))?.serviceName ??
+          registeredServices.get(String(provider.id)) ??
+          null,
+        // The area they cover.
+        areaName: workAreas.get(String(provider.id)) ?? null,
       };
     });
 

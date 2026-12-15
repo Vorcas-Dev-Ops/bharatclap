@@ -1,18 +1,15 @@
 import { Request, Response } from 'express';
 import { NotificationRepository } from '../repositories/notificationRepository';
-import { AuthRequest } from '../middleware/authMiddleware';
+import { AuthRequest, roleToRecipientType } from '../middleware/authMiddleware';
 import { notificationQueue } from '../config/queue';
 import { enqueueEmail } from '../config/emailQueue';
 import { renderEmail, emailTemplates } from '../utils/emailLayout';
 import { EmailRepository } from '../repositories/emailRepository';
 import { getInternalServiceKey } from '@bharatclap/shared';
 
-/** Maps the authenticated principal to the notification recipient vocabulary. */
-const tokenRole = (req: AuthRequest): 'customer' | 'provider' | 'admin' => {
-  if (req.user?.role === 'provider') return 'provider';
-  if (req.user?.role === 'admin' || req.user?.role === 'super_admin') return 'admin';
-  return 'customer';
-};
+// ponytail: the mapping itself lives in the middleware that authenticates the
+// principal; this used to repeat its body line for line.
+const tokenRole = (req: AuthRequest) => roleToRecipientType(req.user?.role);
 
 // @desc    Get user notifications
 // @route   GET /api/notifications?since=ISO8601&page=1&limit=20

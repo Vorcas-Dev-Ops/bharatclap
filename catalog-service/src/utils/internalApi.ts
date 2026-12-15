@@ -47,14 +47,29 @@ export const getUsersBatch = async (ids: string[]) => {
   }
 };
 
-export const getUserById = async (id: string, token: string) => {
+/**
+ * Authoritative auth state for a principal: role, admin_role, status,
+ * token_version, isDeleted and permissions.
+ *
+ * This MUST be read from the INTERNAL endpoint. The public
+ * `GET /api/users/:id` returns a deliberately reduced "safe profile" that
+ * omits `token_version`, `admin_role` and `permissions`, so resolving live
+ * auth state from it yields token_version 0 for every principal. A caller
+ * that compared the token claim against that value rejected every admin whose
+ * session had ever been invalidated once, and it could never see the
+ * assigned sub-role at all.
+ */
+export const getUserAuthState = async (id: string) => {
+  // Resolved outside the try so a missing service key surfaces as a server
+  // misconfiguration instead of a misleading "user not found".
+  const headers = internalHeaders();
   try {
-    const { data } = await internalClient.get(`${AUTH_SERVICE_URL}/api/users/${id}`, {
-      headers: { Authorization: token }
+    const { data } = await internalClient.get(`${AUTH_SERVICE_URL}/api/users/internal/${id}`, {
+      headers
     });
     return data;
   } catch (error) {
-    console.error(`[INTERNAL API] getUserById ${id} failed:`, error);
+    console.error(`[INTERNAL API] getUserAuthState ${id} failed:`, error);
     return null;
   }
 };

@@ -11,6 +11,12 @@ import {
 } from '../../utils/internalApi';
 import { GracePolicyRepository } from '../../repositories/gracePolicyRepository';
 import { maskPhone } from '../../modules/masking/masking.validators';
+import {
+  OPEN_PAYMENT_STATUSES,
+  resolveSettlementType,
+  sqlPaymentStatusList,
+  type SettlementType,
+} from '@bharatclap/shared';
 
 /**
  * Number-masking privacy: an app party must never receive the *other* party's
@@ -122,7 +128,7 @@ export const getAllBookings = async (req: AuthRequest, res: Response): Promise<v
               EXISTS (
                 SELECT 1 FROM payment.payments pay
                 WHERE pay.booking_id = b.id
-                  AND pay.payment_status IN ('Created', 'Attempted', 'Authorized')
+                  AND pay.payment_status IN (${sqlPaymentStatusList(OPEN_PAYMENT_STATUSES)})
               ) AS payment_attempt_open
        FROM booking.bookings b
        LEFT JOIN auth.users u ON u.id = b.user_id
@@ -269,7 +275,7 @@ export const getMyBookings = async (req: AuthRequest, res: Response): Promise<vo
               EXISTS (
                 SELECT 1 FROM payment.payments pay
                 WHERE pay.booking_id = b.id
-                  AND pay.payment_status IN ('Created', 'Attempted', 'Authorized')
+                  AND pay.payment_status IN (${sqlPaymentStatusList(OPEN_PAYMENT_STATUSES)})
               ) AS payment_attempt_open
        FROM booking.bookings b
        LEFT JOIN auth.users u ON u.id = b.user_id
@@ -439,7 +445,7 @@ export const getBookingsBatch = async (req: Request, res: Response): Promise<voi
               EXISTS (
                 SELECT 1 FROM payment.payments pay
                 WHERE pay.booking_id = b.id
-                  AND pay.payment_status IN ('Created', 'Attempted', 'Authorized')
+                  AND pay.payment_status IN (${sqlPaymentStatusList(OPEN_PAYMENT_STATUSES)})
               ) AS payment_attempt_open
        FROM booking.bookings b
        LEFT JOIN booking.slot_holds sh
@@ -687,20 +693,8 @@ export const checkAvailability = async (req: Request, res: Response): Promise<vo
  * null: the reconciliation must skip the booking instead of guessing a type,
  * because guessing 'online' pays a partner for money the platform never took.
  */
-const settlementTypeOf = (paymentMethod: unknown): 'online' | 'cod' | 'provider_upi' | null => {
-  switch (String(paymentMethod || '').trim().toLowerCase()) {
-    case 'online':
-    case 'prepaid':
-      return 'online';
-    case 'cod':
-    case 'cash':
-      return 'cod';
-    case 'provider_upi':
-      return 'provider_upi';
-    default:
-      return null;
-  }
-};
+const settlementTypeOf = (paymentMethod: unknown): SettlementType | null =>
+  resolveSettlementType(paymentMethod);
 
 export const getCompletedUnsettledBookings = async (req: Request, res: Response): Promise<void> => {
   try {

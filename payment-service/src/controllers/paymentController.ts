@@ -1,5 +1,5 @@
 import { Request, Response } from 'express';
-import { Money, postPaymentCaptured, resolveWebhookSecret, describeWebhookSecretFailure } from '@bharatclap/shared';
+import { Money, postPaymentCaptured, resolveWebhookSecret, describeWebhookSecretFailure, MONTH_LABELS } from '@bharatclap/shared';
 import { PaymentEntity, PaymentRepository, PaymentStateError, isPaymentCaptured } from '../repositories/paymentRepository';
 import {
   assertCaptureAmount,
@@ -1447,7 +1447,7 @@ export const getPaymentStats = async (req: Request, res: Response): Promise<void
 export const getAuthoritativeRevenueMetrics = async (req: Request, res: Response): Promise<void> => {
   try {
     const metrics = await PaymentRepository.getAuthoritativeRevenueMetrics();
-    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    const months = [...MONTH_LABELS];
     const currentData = Array(12).fill(0);
     const previousData = Array(12).fill(0);
 

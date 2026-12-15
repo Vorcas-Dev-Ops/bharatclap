@@ -9,6 +9,7 @@ import Table from '../common/Table';
 import Button from '../common/Button';
 import Badge from '../common/Badge';
 import ServiceModal from './ServiceModal';
+import { applicabilityLabel } from '@/lib/genderApplicability';
 import { motion, AnimatePresence } from 'framer-motion';
 import ConfirmationModal from '../common/ConfirmationModal';
 import CategoryCard from '../categories/CategoryCard';
@@ -18,7 +19,7 @@ import { authHeaders } from "@/utils/sessionToken";
 
 const ServiceTable: React.FC = () => {
     const [categories, setCategories] = useState<any[]>([]);
-    const [loading, setLoading] = useState(true);
+    const [, setLoading] = useState(true);
     const [selectedCategory, setSelectedCategory] = useState<any | null>(null);
     const [searchTerm, setSearchTerm] = useState('');
 
@@ -54,7 +55,7 @@ const ServiceTable: React.FC = () => {
 
 
             const [servicesResult, catResult] = await Promise.allSettled([
-                apiClient.get(`${API_URL}/services?category_id=${selectedCategory._id}&includeInactive=true`, {
+                apiClient.get(`${API_URL}/services/admin?category_id=${selectedCategory._id}&includeInactive=true`, {
                     headers: { ...authHeaders() }
                 }),
                 apiClient.get(`${API_URL}/categories/${selectedCategory._id}`)
@@ -334,10 +335,12 @@ const ServiceTable: React.FC = () => {
                                                     <td className="px-6 py-4">
                                                         <span className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[9px] font-black uppercase tracking-widest border ${s.genderApplicability === 'men'
                                                                 ? 'bg-blue-50 text-blue-600 border-blue-100'
-                                                                : 'bg-pink-50 text-pink-600 border-pink-100'
+                                                                : s.genderApplicability === 'women'
+                                                                    ? 'bg-pink-50 text-pink-600 border-pink-100'
+                                                                    : 'bg-slate-50 text-slate-600 border-slate-200'
                                                             }`}>
-                                                            {s.genderApplicability === 'men' ? '♂' : '♀'}
-                                                            {' '}{s.genderApplicability || 'men'}
+                                                            <Users size={12} />
+                                                            {applicabilityLabel(s.genderApplicability)}
                                                         </span>
                                                     </td>
                                                 )}

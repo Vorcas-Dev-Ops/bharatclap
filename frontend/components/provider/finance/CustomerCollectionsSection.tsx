@@ -21,7 +21,7 @@ const isPending = (status: string) => PENDING_STATUSES.includes(String(status ||
 const isSubmitted = (status: string) => SUBMITTED_STATUSES.includes(String(status || ''));
 
 export default function CustomerCollectionsSection({ providerId }: CustomerCollectionsSectionProps) {
-  const [loading, setLoading] = useState(false);
+  const [, setLoading] = useState(false);
   const [summary, setSummary] = useState<any>({ upiTotal: 0, cashTotal: 0, grandTotal: 0 });
   const [pendingRemittances, setPendingRemittances] = useState<any[]>([]);
   const [totalPendingCash, setTotalPendingCash] = useState<number>(0);

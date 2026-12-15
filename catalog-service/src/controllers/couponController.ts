@@ -7,6 +7,10 @@ import { getCache, setCache, deleteCache } from '../config/redis';
 
 const PAYMENT_URL = process.env.PAYMENT_SERVICE_URL || 'http://127.0.0.1:5005';
 
+// payment-service owns the coupon redemption ledger and serves it on
+// internal-only routes (they require `x-internal-service-key`).
+const paymentInternalHeaders = () => ({ 'x-internal-service-key': getInternalServiceKey() });
+
 // @desc    Create coupon
 // @route   POST /api/coupons
 // @access  Private/Admin
@@ -54,7 +58,39 @@ export const createCoupon = async (req: Request, res: Response): Promise<void> =
   }
 };
 
-// @desc    Get all coupons
+/**
+ * The columns a CUSTOMER may see on the public coupon list.
+ *
+ * A coupon CODE is meant to be public — the Flutter coupon sheet reads
+ * GET /api/coupons to show the available offers, and POST
+ * /api/coupons/validate is what actually decides the discount. The MARKETING
+ * BUDGET is not: the total budget, the amount already spent and the
+ * redemption counters tell an attacker how much discount is still left to
+ * harvest. Those columns are therefore dropped from the public projection and
+ * kept for the admin view only.
+ */
+const PUBLIC_COUPON_FIELDS = [
+  'id', '_id', 'name', 'code', 'description',
+  'discount_type', 'discountType', 'discount_value', 'discountValue', 'currency',
+  'min_order_amount', 'minOrderAmount', 'max_discount_limit', 'maxDiscountLimit',
+  'auto_apply', 'autoApply', 'is_featured', 'isFeatured',
+  'badge_label', 'badgeLabel', 'highlight_gradient', 'highlightGradient',
+  'start_date', 'startDate', 'expiry_date', 'expiryDate', 'status',
+  'is_first_order_only', 'isFirstOrderOnly',
+  'target_audience', 'targetAudience',
+  'allowed_services', 'allowedServices',
+  'allowed_categories', 'allowedCategories',
+  'allowed_memberships', 'allowedMemberships',
+] as const;
+
+/** Strip the marketing internals from a coupon row. */
+const toPublicCoupon = (coupon: any): Record<string, unknown> => {
+  const out: Record<string, unknown> = {};
+  for (const field of PUBLIC_COUPON_FIELDS) out[field] = coupon?.[field];
+  return out;
+};
+
+// @desc    Get all coupons (public projection)
 // @route   GET /api/coupons
 // @access  Public
 export const getAllCoupons = async (req: Request, res: Response): Promise<void> => {
@@ -62,7 +98,37 @@ export const getAllCoupons = async (req: Request, res: Response): Promise<void> 
     const page = Number(req.query.page) || 1;
     const limit = Number(req.query.limit) || 20;
 
-    const cacheKey = `catalog:coupons:page:${page}:limit:${limit}`;
+    // The key names the PROJECTION, not just the page: a cache entry written
+    // before the projection existed holds the full row and must not be served
+    // to the public list. Both keys are still invalidated by the
+    // `catalog:coupons:*` wildcard on every write.
+    const cacheKey = `catalog:coupons:public:page:${page}:limit:${limit}`;
+    const cachedData = await getCache(cacheKey);
+
+    if (cachedData) {
+      res.status(200).json(JSON.parse(cachedData));
+      return;
+    }
+
+    const coupons = await CouponRepository.findWithPaging(page, limit);
+    const publicCoupons = coupons.map(toPublicCoupon);
+
+    await setCache(cacheKey, publicCoupons, 3600); // 1 hour TTL
+    res.status(200).json(publicCoupons);
+  } catch (error: any) {
+    res.status(500).json({ message: error.message });
+  }
+};
+
+// @desc    Get all coupons (admin view, including the marketing budget)
+// @route   GET /api/coupons/admin
+// @access  Private/Admin
+export const getAllCouponsAdmin = async (req: Request, res: Response): Promise<void> => {
+  try {
+    const page = Number(req.query.page) || 1;
+    const limit = Number(req.query.limit) || 20;
+
+    const cacheKey = `catalog:coupons:admin:page:${page}:limit:${limit}`;
     const cachedData = await getCache(cacheKey);
 
     if (cachedData) {
@@ -113,7 +179,7 @@ export const deleteCoupon = async (req: Request, res: Response): Promise<void> =
     }
 
     // Delegate coupon-usage cleanup to payment-service (data owner)
-    await axios.delete(`${PAYMENT_URL}/api/coupon-usages?couponId=${id}`).catch(() => {});
+    await axios.delete(`${PAYMENT_URL}/api/coupon-usages?couponId=${id}`, { headers: paymentInternalHeaders() }).catch(() => {});
 
     // Invalidate coupons cache
     await deleteCache('catalog:coupons:*');
@@ -133,7 +199,7 @@ export const getCouponStats = async (req: Request, res: Response): Promise<void>
     const activeOffers = await CouponRepository.count('active');
 
     // Delegate usage stats to payment-service (data owner)
-    const statsRes = await axios.get(`${PAYMENT_URL}/api/coupon-usages/stats`).catch(() => ({ data: { totalRedemptions: 0, totalDiscountGiven: 0 } }));
+    const statsRes = await axios.get(`${PAYMENT_URL}/api/coupon-usages/stats`, { headers: paymentInternalHeaders() }).catch(() => ({ data: { totalRedemptions: 0, totalDiscountGiven: 0 } }));
     const { totalRedemptions, totalDiscountGiven } = statsRes.data;
 
     res.status(200).json({ totalCoupons, activeOffers, totalRedemptions, totalDiscountGiven });
@@ -150,7 +216,7 @@ export const getCouponAnalytics = async (req: Request, res: Response): Promise<v
     const { id } = req.params;
 
     // Fetch raw usages from payment-service
-    const usageRes = await axios.get(`${PAYMENT_URL}/api/coupon-usages?couponId=${id}`).catch(() => ({ data: [] }));
+    const usageRes = await axios.get(`${PAYMENT_URL}/api/coupon-usages?couponId=${id}`, { headers: paymentInternalHeaders() }).catch(() => ({ data: [] }));
     const rawRedemptions: any[] = usageRes.data;
 
     const userIds = rawRedemptions.map((r: any) => r.userId).filter(Boolean).map(String);
@@ -173,7 +239,7 @@ export const getCouponAnalytics = async (req: Request, res: Response): Promise<v
     const revenueGenerated  = redemptions.reduce((sum: number, r: any) => sum + (r.bookingId?.total_amount || 0), 0);
 
     // Fetch daily chart from payment-service
-    const dailyRes = await axios.get(`${PAYMENT_URL}/api/coupon-usages/daily?couponId=${id}`).catch(() => ({ data: [] }));
+    const dailyRes = await axios.get(`${PAYMENT_URL}/api/coupon-usages/daily?couponId=${id}`, { headers: paymentInternalHeaders() }).catch(() => ({ data: [] }));
     const dailyUsage = dailyRes.data;
 
     res.status(200).json({
@@ -199,7 +265,7 @@ export const getCouponUsage = async (req: Request, res: Response): Promise<void>
     const { id } = req.params;
 
     // Fetch raw usages from payment-service
-    const usageRes = await axios.get(`${PAYMENT_URL}/api/coupon-usages?couponId=${id}`).catch(() => ({ data: [] }));
+    const usageRes = await axios.get(`${PAYMENT_URL}/api/coupon-usages?couponId=${id}`, { headers: paymentInternalHeaders() }).catch(() => ({ data: [] }));
     const rawUsage: any[] = usageRes.data;
 
     const userIds    = rawUsage.map((r: any) => r.userId).filter(Boolean).map(String);

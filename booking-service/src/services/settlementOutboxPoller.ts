@@ -1,5 +1,10 @@
 import axios from 'axios';
-import { logProviderError, getInternalServiceKey } from '@bharatclap/shared';
+import {
+  logProviderError,
+  getInternalServiceKey,
+  resolveSettlementType,
+  type SettlementType,
+} from '@bharatclap/shared';
 import { OutboxRepository } from '../repositories/outboxRepository';
 import { getDb } from '../config/db';
 
@@ -10,19 +15,12 @@ let isProcessing = false;
  * Booking -> settlement type. Explicit, and unknown values throw: defaulting to
  * 'online' would pay a partner for money the platform never received.
  */
-const settlementTypeFor = (paymentMethod: unknown): 'online' | 'cod' | 'provider_upi' => {
-  switch (String(paymentMethod || '').trim().toLowerCase()) {
-    case 'online':
-    case 'prepaid':
-      return 'online';
-    case 'cod':
-    case 'cash':
-      return 'cod';
-    case 'provider_upi':
-      return 'provider_upi';
-    default:
-      throw new Error(`UNSUPPORTED_PAYMENT_TYPE: booking payment_method='${paymentMethod}'`);
+const settlementTypeFor = (paymentMethod: unknown): SettlementType => {
+  const resolved = resolveSettlementType(paymentMethod);
+  if (!resolved) {
+    throw new Error(`UNSUPPORTED_PAYMENT_TYPE: booking payment_method='${paymentMethod}'`);
   }
+  return resolved;
 };
 
 export const processSettlementOutbox = async () => {

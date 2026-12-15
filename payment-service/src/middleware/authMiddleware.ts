@@ -70,7 +70,7 @@ export const protect = async (req: AuthRequest, res: Response, next: NextFunctio
         res.status(500).json({ message: 'Server misconfigured: auth secret not set' });
         return;
       }
-      const decoded = jwt.verify(token, secret) as { id: string; token_version?: number };
+      const decoded = jwt.verify(token, secret, { algorithms: ['HS256'] }) as { id: string; token_version?: number };
 
       const user = await getUserAuthState(decoded.id);
 

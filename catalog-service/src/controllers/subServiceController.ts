@@ -1,8 +1,10 @@
 import { Request, Response } from 'express';
 import { SubServiceRepository, validatePricingConfig } from '../repositories/subServiceRepository';
 import { ServiceRepository } from '../repositories/serviceRepository';
+import { CategoryRepository } from '../repositories/categoryRepository';
+import { GenderPolicyError, parseGenderQuery, parseCatalogScope, listingAudience } from '../utils/genderPolicy';
 import { getCache, setCache } from '../config/redis';
-import { invalidateSubServiceCacheSelective } from '../utils/cacheManager';
+import { invalidateSubServiceCacheSelective, getCatalogVersion } from '../utils/cacheManager';
 import axios from 'axios';
 import { getLocationsBatch } from '../utils/internalApi';
 import { processAndStoreImage, deleteStoredImage } from '../utils/imageStorage';
@@ -12,14 +14,23 @@ import { processAndStoreImage, deleteStoredImage } from '../utils/imageStorage';
 // @access  Public
 export const getSubServices = async (req: Request, res: Response): Promise<void> => {
   try {
-    const serviceId = req.query.service_id ? String(req.query.service_id) : 'all';
-    const locationId = req.query.location_id ? String(req.query.location_id) : 'all';
-    const categoryId = req.query.category_id ? String(req.query.category_id) : 'all';
+    const explicitGender = parseGenderQuery(req.query.gender, req.query);
+    const serviceId = parseCatalogScope(req.query.service_id);
+    const locationId = parseCatalogScope(req.query.location_id);
+    const requestedCategoryId = parseCatalogScope(req.query.category_id);
+    const category = requestedCategoryId ? await CategoryRepository.findById(requestedCategoryId) : undefined;
+    if (requestedCategoryId && !category) {
+      res.status(404).json({ message: 'Category not found' });
+      return;
+    }
+    const categoryId = category?.id;
+    const adminView = res.locals.catalogAdminView === true;
+    const gender = listingAudience(explicitGender, category, adminView, serviceId !== undefined);
     const includeInactive = req.query.includeInactive === 'true';
-    const page = Number(req.query.page) || 1;
-    const limit = Number(req.query.limit) || 100;
-
-    const cacheKey = `catalog:subservices:srv:${serviceId}:cat:${categoryId}:loc:${locationId}:inactive:${includeInactive}:page:${page}:limit:${limit}`;
+    const page = Math.max(1, Math.floor(Number(req.query.page) || 1));
+    const limit = Math.max(1, Math.floor(Number(req.query.limit) || 100));
+    const version = await getCatalogVersion();
+    const cacheKey = `catalog:subservices:gender-v2:visibility-v1:v${version}:srv:${serviceId ?? 'all'}:cat:${categoryId ?? 'all'}:loc:${locationId ?? 'all'}:gender:${gender ?? 'all'}:inactive:${includeInactive}:admin:${adminView}:page:${page}:limit:${limit}`;
     const cachedData = await getCache(cacheKey);
 
     if (cachedData) {
@@ -29,9 +40,9 @@ export const getSubServices = async (req: Request, res: Response): Promise<void>
 
     let subserviceIds: string[] | undefined = undefined;
 
-    if (req.query.location_id && req.query.location_id !== "Select City") {
+    if (locationId && locationId !== 'Select City') {
       try {
-        const locId = req.query.location_id as string;
+        const locId = locationId;
         const locCacheKey = `catalog:location_children:${locId}`;
         const cachedLocs = await getCache(locCacheKey);
         let targetLocationIds: string[] = [];
@@ -67,8 +78,9 @@ export const getSubServices = async (req: Request, res: Response): Promise<void>
     }
 
     const subServices = await SubServiceRepository.findSubServices({
-      serviceId: serviceId !== 'all' ? serviceId : undefined,
-      categoryId: categoryId !== 'all' ? categoryId : undefined,
+      serviceId,
+      categoryId,
+      gender,
       subserviceIds,
       includeInactive,
       page,
@@ -92,6 +104,10 @@ export const getSubServices = async (req: Request, res: Response): Promise<void>
     await setCache(cacheKey, formatted, 3600); // 1 hour TTL
     res.json(formatted);
   } catch (error: any) {
+    if (error instanceof GenderPolicyError) {
+      res.status(error.status).json({ message: error.message, code: error.code });
+      return;
+    }
     res.status(500).json({ message: error.message });
   }
 };

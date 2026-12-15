@@ -2,7 +2,7 @@ import { Request, Response } from 'express';
 import { CollectionRepository } from '../repositories/collectionRepository';
 import { AuthRequest } from '../middleware/authMiddleware';
 import { sendProviderNotification, reevaluateProviderCodState } from '../utils/internalApi';
-import { sendSuccess, sendError, ErrorCodes } from '@bharatclap/shared';
+import { sendSuccess, sendError, ErrorCodes, isConfirmedCollectionStatus } from '@bharatclap/shared';
 
 // 1. Admin Collections Table Endpoint
 export const getAdminProviderCollections = async (req: Request, res: Response): Promise<void> => {
@@ -40,9 +40,7 @@ export const getAdminCollectionMetrics = async (req: Request, res: Response): Pr
   try {
     const { collections } = await CollectionRepository.findCollections({ limit: 1000 });
 
-    const confirmed = collections.filter((c) =>
-      ['CONFIRMED_BY_BOTH', 'CASH_CONFIRMED', 'VERIFIED'].includes(c.status)
-    );
+    const confirmed = collections.filter((c) => isConfirmedCollectionStatus(c.status));
 
     const upiCollectionsTotal = confirmed
       .filter((c) => c.method === 'PROVIDER_UPI')

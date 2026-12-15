@@ -5,6 +5,7 @@ import React, { useState, useEffect } from 'react';
 import { API_URL, apiClient } from '@/config/api';
 import { Calendar, Clock, Send, XCircle, Smartphone, AlertCircle, CheckCircle2, RefreshCw } from 'lucide-react';
 import { authHeaders } from "@/utils/sessionToken";
+import { DATE_MEDIUM, TIME_SHORT } from '@/lib/format';
 
 interface ScheduledCampaign {
   id: string;
@@ -23,7 +24,7 @@ interface ScheduledCampaign {
 
 export default function ScheduledTab({ onScheduleUpdate }: { onScheduleUpdate?: () => void }) {
   const [campaigns, setCampaigns] = useState<ScheduledCampaign[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [, setLoading] = useState(true);
   const [actionLoading, setActionLoading] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
 
@@ -80,15 +81,6 @@ export default function ScheduledTab({ onScheduleUpdate }: { onScheduleUpdate?: 
       setActionLoading(null);
     }
   };
-
-  if (loading) {
-    return (
-      <div className="bg-white rounded-2xl p-12 border border-slate-200 text-center">
-        <RefreshCw className="w-8 h-8 text-indigo-500 animate-spin mx-auto mb-3" />
-        <p className="text-sm font-medium text-slate-500">Loading scheduled broadcasts...</p>
-      </div>
-    );
-  }
 
   return (
     <div className="space-y-4">
@@ -157,7 +149,7 @@ export default function ScheduledTab({ onScheduleUpdate }: { onScheduleUpdate?: 
                   </div>
                   <div className="flex items-center space-x-1 text-xs text-amber-700 font-semibold bg-amber-50 px-2.5 py-1 rounded-lg border border-amber-200">
                     <Clock className="w-3.5 h-3.5" />
-                    <span>{new Date(c.scheduled_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
+                    <span>{new Date(c.scheduled_at).toLocaleTimeString([], TIME_SHORT)}</span>
                   </div>
                 </div>
 
@@ -168,11 +160,7 @@ export default function ScheduledTab({ onScheduleUpdate }: { onScheduleUpdate?: 
                   <div className="flex justify-between">
                     <span>Scheduled Date:</span>
                     <span className="font-semibold text-slate-700">
-                      {new Date(c.scheduled_at).toLocaleDateString(undefined, {
-                        month: 'short',
-                        day: 'numeric',
-                        year: 'numeric'
-                      })}
+                      {new Date(c.scheduled_at).toLocaleDateString(undefined, DATE_MEDIUM)}
                     </span>
                   </div>
                   <div className="flex justify-between">

@@ -7,6 +7,8 @@ import { getSocket } from '@/services/socket';
 import { useAuth } from '@/context/AuthContext';
 import { hasStoredSession } from '@/utils/sessionToken';
 import { downloadCsv, downloadTextFile } from '@/lib/csv';
+import { isAdminSessionRole } from '@/config/adminRoles';
+import { TIME_SHORT } from '@/lib/format';
 
 export type MediaAttachment = {
   type: 'image' | 'pdf' | 'voice' | 'location' | 'booking_photo' | 'completion_photo';
@@ -135,7 +137,7 @@ interface ChatContextType {
 const ChatContext = createContext<ChatContextType | undefined>(undefined);
 
 const transformApiConversation = (c: any): ChatThread => {
-  const lastTime = c.last_message_at ? new Date(c.last_message_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'Just now';
+  const lastTime = c.last_message_at ? new Date(c.last_message_at).toLocaleTimeString([], TIME_SHORT) : 'Just now';
   return {
     id: c.conversation_id || c._id,
     bookingId: c.booking_id,
@@ -206,7 +208,7 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
       // Only try admin endpoint if user has admin privileges
       let res = null;
       let lastError: any = null;
-      if (user?.role === 'admin' || user?.admin_role) {
+      if (isAdminSessionRole(user?.role) || user?.admin_role) {
         res = await apiClient.get('/v1/admin/chat/conversations', { silent: true }).catch((err) => { lastError = err; return null; });
       }
       if (!res?.data?.data?.conversations) {
@@ -250,7 +252,7 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
           senderName: m.sender_name || m.senderName,
           senderRole: m.sender_role || m.senderRole,
           text: m.text,
-          timestamp: m.createdAt ? new Date(m.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'Just now',
+          timestamp: m.createdAt ? new Date(m.createdAt).toLocaleTimeString([], TIME_SHORT) : 'Just now',
           status: m.status || 'delivered',
           media: m.media,
           isIntervention: m.is_intervention || m.isIntervention,
@@ -297,7 +299,7 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
         senderName: msg.senderName || msg.sender_name || 'User',
         senderRole: msg.senderRole || msg.sender_role || 'customer',
         text: msg.text || '',
-        timestamp: msg.timestamp ? new Date(msg.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        timestamp: msg.timestamp ? new Date(msg.timestamp).toLocaleTimeString([], TIME_SHORT) : new Date().toLocaleTimeString([], TIME_SHORT),
         status: 'delivered',
         media: msg.media,
         isIntervention: msg.isIntervention,

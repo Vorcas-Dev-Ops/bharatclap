@@ -2,6 +2,7 @@
 
 import React, { useEffect } from "react";
 import { useRouter } from "next/navigation";
+import ServiceIconsLoader from '@/components/common/ServiceIconsLoader';
 
 export default function AccessoriesRedirectPage() {
   const router = useRouter();
@@ -14,7 +15,7 @@ export default function AccessoriesRedirectPage() {
   return (
     <div className="flex justify-center items-center h-[70vh]">
       <div className="flex flex-col items-center gap-3">
-        <div className="animate-spin rounded-full h-10 w-10 border-t-2 border-b-2 border-[#1D2B83]"></div>
+        <ServiceIconsLoader size={64} />
         <p className="text-slate-500 font-medium text-sm">
           Redirecting to Provider Kit setup...
         </p>

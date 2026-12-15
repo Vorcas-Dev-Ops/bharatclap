@@ -14,6 +14,7 @@ import {
   sendProviderNotification,
   enqueueSmsNotification,
   emitSocketEvent,
+  cleanupBookingTrackingInternal,
 } from '../../utils/internalApi';
 
 const HIGH_VALUE_THRESHOLD = Number(process.env.HIGH_VALUE_CASH_CONFIRMATION_THRESHOLD) || 2000;
@@ -179,6 +180,11 @@ export const completePaymentAndRelease = async (booking: any, triggeredBy: 'prov
       payment_status: 'paid',
     }).catch(console.error);
   }
+
+  // Tracking cleanup: the job is done, so the booking's tracking room must
+  // end and every socket must be evicted from it.
+  cleanupBookingTrackingInternal(String(booking.id))
+    .catch(err => console.error('[PAYMENT-COLLECTION] Tracking cleanup failed:', err?.message));
 
   // Outbox event
   const eventId = `booking.completed:${booking.id}`;

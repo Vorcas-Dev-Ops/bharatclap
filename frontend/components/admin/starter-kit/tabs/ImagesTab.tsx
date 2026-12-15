@@ -5,15 +5,22 @@ import { UploadCloud, Image as ImageIcon, Edit3, Save, X, CheckCircle } from 'lu
 import { message } from 'antd';
 import { authFetch } from '@/utils/authFetch';
 import { API_URL } from '@/config/api';
+import { useStarterKitPermissions } from '../permissions';
 
 export default function ImagesTab() {
   const [isEditing, setIsEditing] = useState(false);
-  const [loading, setLoading] = useState(true);
+  const [, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [kitId, setKitId] = useState('');
   const [images, setImages] = useState<any>({});
   
   const [messageApi, contextHolder] = message.useMessage();
+
+  // Uploading an asset WRITES the kit (PUT /starter-kits/:id), which
+  // provider-service guards with `providers:update`. A read-only admin sees
+  // the images but cannot replace them.
+  const { canManage } = useStarterKitPermissions();
+  const editing = canManage && isEditing;
 
   const imageSlots = [
     { id: 'banner', name: 'Header Banner', desc: 'Appears at the top of the provider payment page (1200x400px)' },
@@ -62,6 +69,10 @@ export default function ImagesTab() {
   };
 
   const handleSave = async () => {
+    if (!canManage) {
+      messageApi.error('You do not have permission to change the Starter Kit assets');
+      return;
+    }
     if (!kitId) {
       messageApi.error('No configuration found to update');
       return;
@@ -88,10 +99,6 @@ export default function ImagesTab() {
     }
   };
 
-  if (loading) {
-    return <div className="p-8 text-center text-slate-500 font-bold">Loading assets...</div>;
-  }
-
   return (
     <div className="bg-white rounded-2xl p-6 shadow-sm border border-slate-100">
       {contextHolder}
@@ -101,7 +108,7 @@ export default function ImagesTab() {
           <p className="text-sm font-medium text-slate-500 mt-1">Upload images that will be displayed to the provider during the onboarding and payment flow.</p>
         </div>
         
-        {isEditing ? (
+        {canManage && (isEditing ? (
           <div className="flex items-center gap-2">
             <button type="button" 
               onClick={() => { setIsEditing(false); fetchKitData(); }} 
@@ -124,7 +131,7 @@ export default function ImagesTab() {
           >
             <Edit3 size={16} /> Edit Assets
           </button>
-        )}
+        ))}
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
@@ -132,7 +139,7 @@ export default function ImagesTab() {
           const currentImage = images[slot.id];
 
           return (
-            <div key={slot.id} className={`border rounded-2xl p-4 flex flex-col group ${isEditing ? 'border-blue-200 bg-blue-50/10' : 'border-slate-200 bg-slate-50'}`}>
+            <div key={slot.id} className={`border rounded-2xl p-4 flex flex-col group ${editing ? 'border-blue-200 bg-blue-50/10' : 'border-slate-200 bg-slate-50'}`}>
               <div className="flex items-start justify-between mb-4">
                 <div>
                   <h3 className="text-sm font-bold text-slate-800">{slot.name}</h3>
@@ -146,7 +153,7 @@ export default function ImagesTab() {
               {currentImage ? (
                 <div className="relative flex-1 rounded-xl overflow-hidden border border-slate-200 bg-white flex items-center justify-center p-2 h-40">
                   <img src={currentImage} alt={slot.name} className="max-h-full max-w-full object-contain rounded-lg" />
-                  {isEditing && (
+                  {editing && (
                     <label className="absolute inset-0 bg-black/50 opacity-0 hover:opacity-100 transition-opacity flex flex-col items-center justify-center cursor-pointer">
                       <UploadCloud size={24} className="text-white mb-2" />
                       <span className="text-xs font-bold text-white">Replace Image</span>
@@ -155,11 +162,11 @@ export default function ImagesTab() {
                   )}
                 </div>
               ) : (
-                <label className={`flex-1 border-2 border-dashed rounded-xl flex flex-col items-center justify-center p-6 h-40 transition-all bg-white ${isEditing ? 'border-blue-300 cursor-pointer hover:border-blue-500 hover:bg-blue-50/30' : 'border-slate-200 cursor-not-allowed opacity-60'}`}>
-                  <UploadCloud size={24} className={`${isEditing ? 'text-blue-400 group-hover:text-blue-500' : 'text-slate-300'} mb-2 transition-colors`} />
-                  <span className={`text-xs font-bold ${isEditing ? 'text-slate-600 group-hover:text-blue-600' : 'text-slate-400'} transition-colors`}>{isEditing ? 'Click to upload image' : 'No image set'}</span>
+                <label className={`flex-1 border-2 border-dashed rounded-xl flex flex-col items-center justify-center p-6 h-40 transition-all bg-white ${editing ? 'border-blue-300 cursor-pointer hover:border-blue-500 hover:bg-blue-50/30' : 'border-slate-200 cursor-not-allowed opacity-60'}`}>
+                  <UploadCloud size={24} className={`${editing ? 'text-blue-400 group-hover:text-blue-500' : 'text-slate-300'} mb-2 transition-colors`} />
+                  <span className={`text-xs font-bold ${editing ? 'text-slate-600 group-hover:text-blue-600' : 'text-slate-400'} transition-colors`}>{editing ? 'Click to upload image' : 'No image set'}</span>
                   <span className="text-[10px] font-medium text-slate-400 mt-1">JPG, PNG up to 2MB</span>
-                  <input type="file" className="hidden" accept="image/*" disabled={!isEditing} onChange={(e) => handleFileChange(slot.id, e)} />
+                  <input type="file" className="hidden" accept="image/*" disabled={!editing} onChange={(e) => handleFileChange(slot.id, e)} />
                 </label>
               )}
             </div>

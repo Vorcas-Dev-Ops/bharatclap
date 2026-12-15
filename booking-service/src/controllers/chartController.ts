@@ -1,4 +1,10 @@
 import { Request, Response } from 'express';
+import {
+  MONTH_LABELS,
+  PEAK_HOUR_LABELS,
+  PEAK_HOUR_SLOTS,
+  WEEKDAY_LABELS_MON_FIRST,
+} from '@bharatclap/shared';
 import { getDb } from '../config/db';
 import { getProvidersBatch, getCatalogBatch, getUsersBatch } from '../utils/internalApi';
 import { getCache, setCache } from '../config/redis';
@@ -138,7 +144,7 @@ export const getRevenueChart = async (req: Request, res: Response): Promise<void
         GROUP BY 1, 2
       `, [startDate, endDate]);
 
-      labels = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+      labels = [...MONTH_LABELS];
       currentData = Array(12).fill(0);
       previousData = Array(12).fill(0);
 
@@ -214,11 +220,11 @@ export const getBookingChart = async (req: Request, res: Response): Promise<void
     const previousWeek = pick(previousKeys, 'created');
     const completed = pick(currentKeys, 'completed');
 
-    const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+    const WEEKDAYS = WEEKDAY_LABELS_MON_FIRST;
     const dayName = (key: string) => WEEKDAYS[(new Date(`${key}T00:00:00Z`).getUTCDay() + 6) % 7];
     const dateLabel = (key: string) => {
       const [, m, d] = key.split('-').map(Number);
-      return `${d} ${['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][m - 1]}`;
+      return `${d} ${MONTH_LABELS[m - 1]}`;
     };
 
     const currentTotal = currentWeek.reduce((a, b) => a + b, 0);
@@ -441,9 +447,9 @@ export const getPeakTimeHeatmap = async (req: Request, res: Response): Promise<v
     }
 
     const db = getDb();
-    const HOURS = ['9am', '11am', '1pm', '3pm', '5pm', '7pm', '9pm'];
-    const HOUR_RANGES = [9, 11, 13, 15, 17, 19, 21];
-    const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+    const HOURS = PEAK_HOUR_LABELS;
+    const HOUR_RANGES = PEAK_HOUR_SLOTS;
+    const DAYS = WEEKDAY_LABELS_MON_FIRST;
 
     const result = await db.query(`
       SELECT

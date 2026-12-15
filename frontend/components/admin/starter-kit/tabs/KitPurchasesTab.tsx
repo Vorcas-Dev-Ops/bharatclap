@@ -6,6 +6,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { authFetch } from '@/utils/authFetch';
 import { API_URL } from '@/config/api';
 import { downloadCsv } from '@/lib/csv';
+import { DATE_SHORT } from '@/lib/format';
 
 interface Accessory {
   accessory_id: string;
@@ -72,7 +73,7 @@ export default function KitPurchasesTab() {
 
   const formatDate = (d: string | null) => {
     if (!d) return '—';
-    return new Date(d).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
+    return new Date(d).toLocaleDateString('en-IN', DATE_SHORT);
   };
 
   const statusBadge = (status: string) => {

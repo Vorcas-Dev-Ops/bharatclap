@@ -12,14 +12,14 @@ import { normalizeError } from '@/utils/errorNormalizer';
 import { useFinanceData } from '../finance/useFinanceData';
 import { RevenueResponse } from '@/lib/finance';
 import { authHeaders } from "@/utils/sessionToken";
-
-const MONTHS_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+import { DATE_MEDIUM, MONTH_YEAR } from '@/lib/format';
+import { MONTH_LABELS } from '@/lib/labels';
 
 // 'YYYY-MM' (from the finance BFF monthly series) -> 'May 25' style label.
 function monthLabel(m: string): string {
   const match = /^(\d{4})-(\d{2})/.exec(String(m || ''));
   if (!match) return String(m || '');
-  return `${MONTHS_SHORT[Number(match[2]) - 1]} ${match[1].slice(2)}`;
+  return `${MONTH_LABELS[Number(match[2]) - 1]} ${match[1].slice(2)}`;
 }
 
 export default function CommissionsContent() {
@@ -120,8 +120,8 @@ export default function CommissionsContent() {
 
       setDashboardStats([
         { label: 'Total Commission Earned', value: `₹ ${total.toLocaleString()}`, sub: 'All Time', color: 'bg-blue-100 text-blue-600' },
-        { label: 'This Month Earnings',     value: `₹ ${month.toLocaleString()}`, sub: now.toLocaleString('default', { month: 'short', year: 'numeric' }), color: 'bg-emerald-100 text-emerald-600' },
-        { label: "Today's Earnings",        value: `₹ ${today.toLocaleString()}`, sub: now.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }), color: 'bg-emerald-100 text-emerald-600' },
+        { label: 'This Month Earnings',     value: `₹ ${month.toLocaleString()}`, sub: now.toLocaleString('default', MONTH_YEAR), color: 'bg-emerald-100 text-emerald-600' },
+        { label: "Today's Earnings",        value: `₹ ${today.toLocaleString()}`, sub: now.toLocaleDateString('en-GB', DATE_MEDIUM), color: 'bg-emerald-100 text-emerald-600' },
       ]);
     } catch (err) {
       console.error('Error fetching payment stats:', err);

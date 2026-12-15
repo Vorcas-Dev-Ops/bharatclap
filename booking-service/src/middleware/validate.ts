@@ -1,5 +1,6 @@
 import { Request, Response, NextFunction } from 'express';
 import { z } from 'zod';
+import { RECURRING_FREQUENCIES } from '@bharatclap/shared';
 
 export const validate = (schema: any) => {
   return async (req: Request, res: Response, next: NextFunction): Promise<void> => {
@@ -59,7 +60,7 @@ export const recurringPlanSchema = z.object({
   body: z.object({
     subservice_id: z.string().min(1),
     address_id: z.string().min(1),
-    frequency: z.enum(['daily', 'weekly', 'monthly']),
+    frequency: z.enum(RECURRING_FREQUENCIES),
     days_of_week: z.array(z.number().int().min(0).max(6)).optional().nullable(),
     day_of_month: z.number().int().min(1).max(31).optional().nullable(),
     time_of_day: z.string().regex(/^\d{1,2}:\d{2}(:\d{2})?$/, 'time_of_day must be HH:MM or HH:MM:SS'),

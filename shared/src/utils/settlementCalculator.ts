@@ -1,5 +1,6 @@
 // ponytail: Authoritative Settlement & Tax Calculation Engine (Statutory Compliance 2026)
 import { Money } from './money';
+import type { SettlementType } from '../constants/settlementTypes';
 
 export type TaxRegime = 'SECTION_9_5_ECO' | 'PROVIDER_SUPPLY' | 'STANDARD_TCS' | 'EXEMPT';
 
@@ -26,7 +27,7 @@ export interface GigWelfareLevyRule {
 export interface SettlementInput {
   grossAmount: number;             // Service amount (svc)
   commissionPercentage: number;    // e.g., 15%
-  paymentType: 'online' | 'cod' | 'provider_upi';
+  paymentType: SettlementType;
   taxRegime: TaxRegime;
   provider: ProviderTaxProfile;
   platformFeeInclusive?: number;   // GST-inclusive platform fee (default ₹49)

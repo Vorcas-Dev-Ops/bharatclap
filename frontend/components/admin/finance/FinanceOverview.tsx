@@ -21,7 +21,7 @@ import {
 // revenue/profit) and profit self-labels when expenses are unsupported.
 export default function FinanceOverview() {
   const [filter, setFilter] = useState<FinanceDateFilter>(DEFAULT_DATE_FILTER);
-  const { data, loading, errorStatus, errorMessage, refetch } = useFinanceData<OverviewResponse>(
+  const { data, errorStatus, errorMessage, refetch } = useFinanceData<OverviewResponse>(
     '/v1/admin/finance/overview',
     toQueryParams(filter)
   );
@@ -43,7 +43,7 @@ export default function FinanceOverview() {
 
       <FinanceDateFilterBar value={filter} onChange={setFilter} />
 
-      <FinanceGate section="overview" loading={loading} errorStatus={errorStatus} errorMessage={errorMessage} onRetry={refetch}>
+      <FinanceGate section="overview" errorStatus={errorStatus} errorMessage={errorMessage} onRetry={refetch}>
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
           {/* A. Customer collections */}
           <FinanceKpiCard

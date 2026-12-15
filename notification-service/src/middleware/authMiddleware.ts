@@ -2,13 +2,21 @@ import jwt from 'jsonwebtoken';
 import crypto from 'crypto';
 import { Request, Response, NextFunction } from 'express';
 import { getUserAuthState } from '../utils/internalApi';
-import { getInternalServiceKey } from '@bharatclap/shared';
+import {
+  getInternalServiceKey,
+  hasAdminPermission as hasCanonicalAdminPermission,
+  isGenericAdminRole,
+  type RecipientType,
+} from '@bharatclap/shared';
 
 export interface AuthRequest extends Request {
   user?: {
     _id: string;
     role: string;
     admin_role?: string;
+    // Per-admin grants. They may only NARROW the role ceiling, so they have to
+    // travel with the identity into the permission check.
+    permissions?: string[];
     name?: string;
     email?: string;
   };
@@ -30,7 +38,7 @@ export const protect = async (req: AuthRequest, res: Response, next: NextFunctio
         res.status(500).json({ message: 'Server misconfigured: auth secret not set' });
         return;
       }
-      const decoded = jwt.verify(token, secret) as { id: string; token_version?: number };
+      const decoded = jwt.verify(token, secret, { algorithms: ['HS256'] }) as { id: string; token_version?: number };
 
       const user = await getUserAuthState(decoded.id);
       
@@ -57,6 +65,7 @@ export const protect = async (req: AuthRequest, res: Response, next: NextFunctio
         // because name/email were never forwarded from auth-service.
         name: (user as any).name ? String((user as any).name) : undefined,
         email: (user as any).email ? String((user as any).email) : undefined,
+        permissions: Array.isArray((user as any).permissions) ? (user as any).permissions : [],
       };
       
       return next();
@@ -82,6 +91,37 @@ export const admin = (req: AuthRequest, res: Response, next: NextFunction): void
   } else {
     res.status(403).json({ message: 'Not authorized as an admin' });
   }
+};
+
+/**
+ * Granular admin guard — ceiling AND grant, resolved from the canonical
+ * matrix in @bharatclap/shared. The coarse `admin` middleware above only
+ * proves "this is an admin principal with SOME sub-role"; it cannot say which
+ * sub-role, so it cannot decide who may run a notification campaign.
+ */
+export const checkPermission = (resource: string, action: string) => {
+  return (req: AuthRequest, res: Response, next: NextFunction): void => {
+    if (!req.user) {
+      res.status(401).json({ message: 'Not authenticated' });
+      return;
+    }
+
+    const userRole = (req.user.role || '').toLowerCase();
+    if (userRole !== 'admin' && userRole !== 'super_admin') {
+      res.status(403).json({ message: 'Not authorized as an admin' });
+      return;
+    }
+
+    if (hasCanonicalAdminPermission(
+      { admin_role: req.user.admin_role, permissions: req.user.permissions },
+      resource,
+      action
+    )) {
+      return next();
+    }
+
+    res.status(403).json({ message: `Forbidden: Insufficient permissions for ${action} on ${resource}` });
+  };
 };
 
 /**
@@ -114,8 +154,8 @@ export const internalOrAdmin = async (
 };
 
 /** Maps an authenticated principal to the notification recipient_type vocabulary. */
-export const roleToRecipientType = (role?: string): 'customer' | 'provider' | 'admin' => {
+export const roleToRecipientType = (role?: string): RecipientType => {
   if (role === 'provider') return 'provider';
-  if (role === 'admin' || role === 'super_admin') return 'admin';
+  if (isGenericAdminRole(role)) return 'admin';
   return 'customer';
 };

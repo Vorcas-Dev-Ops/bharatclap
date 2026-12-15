@@ -28,6 +28,9 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { authFetch } from '@/utils/authFetch';
 import { API_URL } from '@/config/api';
 import { message } from 'antd';
+import ServiceIconsLoader from '@/components/common/ServiceIconsLoader';
+import { DATETIME_SHORT_12H } from '@/lib/format';
+import { useStarterKitPermissions } from '../permissions';
 
 interface CollectionSettings {
   id?: string;
@@ -65,6 +68,11 @@ interface CollectedHistoryItem {
 export default function KitCollectionTab() {
   const [subTab, setSubTab] = useState<'pending' | 'settings' | 'history'>('pending');
   const [messageApi, contextHolder] = message.useMessage();
+
+  // Saving the hub settings and confirming a collection both WRITE, and both
+  // are guarded by `providers:update` in provider-service. A read-only admin
+  // still sees the queue and the history.
+  const { canManage } = useStarterKitPermissions();
 
   // Settings State
   const [settings, setSettings] = useState<CollectionSettings>({
@@ -130,6 +138,10 @@ export default function KitCollectionTab() {
   // ─── Save Settings ─────────────────────────────────────────────────────────
   const handleSaveSettings = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!canManage) {
+      messageApi.error('You do not have permission to change the collection settings');
+      return;
+    }
     if (!settings.location_name.trim() || !settings.collection_address.trim()) {
       messageApi.error('Location name and address are required');
       return;
@@ -226,6 +238,10 @@ export default function KitCollectionTab() {
 
   // ─── Confirm Collection ───────────────────────────────────────────────────
   const handleConfirmCollection = async (item: PendingCollection) => {
+    if (!canManage) {
+      messageApi.error('You do not have permission to confirm a collection');
+      return;
+    }
     try {
       setConfirming(true);
       const res = await authFetch(`${API_URL}/providers/admin/kit-collection/confirm`, {
@@ -430,7 +446,7 @@ export default function KitCollectionTab() {
                     <tr>
                       <td colSpan={7} className="py-12 text-center text-slate-400">
                         <div className="flex flex-col items-center gap-2">
-                          <RefreshCw className="animate-spin text-amber-500" size={24} />
+                          <ServiceIconsLoader size={48} />
                           <span className="font-semibold text-xs">Loading pending collections…</span>
                         </div>
                       </td>
@@ -493,12 +509,16 @@ export default function KitCollectionTab() {
                           </span>
                         </td>
                         <td className="py-3.5 px-4 text-right">
-                          <button type="button"
-                            onClick={() => openVerificationModal(item)}
-                            className="px-3.5 py-1.5 bg-blue-600 hover:bg-blue-700 text-white font-black text-xs rounded-xl shadow-xs transition-all cursor-pointer"
-                          >
-                            Verify & Confirm Collection
-                          </button>
+                          {canManage ? (
+                            <button type="button"
+                              onClick={() => openVerificationModal(item)}
+                              className="px-3.5 py-1.5 bg-blue-600 hover:bg-blue-700 text-white font-black text-xs rounded-xl shadow-xs transition-all cursor-pointer"
+                            >
+                              Verify & Confirm Collection
+                            </button>
+                          ) : (
+                            <span className="text-[11px] font-bold text-slate-400">Read-only</span>
+                          )}
                         </td>
                       </tr>
                     ))
@@ -551,7 +571,7 @@ export default function KitCollectionTab() {
                     <tr>
                       <td colSpan={6} className="py-12 text-center text-slate-400">
                         <div className="flex flex-col items-center gap-2">
-                          <RefreshCw className="animate-spin text-emerald-500" size={24} />
+                          <ServiceIconsLoader size={48} />
                           <span className="font-semibold text-xs">Loading collection history…</span>
                         </div>
                       </td>
@@ -596,14 +616,7 @@ export default function KitCollectionTab() {
                         <td className="py-3.5 px-4 text-slate-700 font-medium">
                           <div className="flex items-center gap-1.5">
                             <Calendar size={12} className="text-slate-400" />
-                            {item.collected_at ? new Date(item.collected_at).toLocaleString('en-IN', {
-                              day: '2-digit',
-                              month: 'short',
-                              year: 'numeric',
-                              hour: '2-digit',
-                              minute: '2-digit',
-                              hour12: true
-                            }) : '—'}
+                            {item.collected_at ? new Date(item.collected_at).toLocaleString('en-IN', DATETIME_SHORT_12H) : '—'}
                           </div>
                         </td>
                         <td className="py-3.5 px-4 font-semibold text-slate-700">
@@ -639,7 +652,7 @@ export default function KitCollectionTab() {
 
           {loadingSettings ? (
             <div className="py-12 flex justify-center items-center">
-              <RefreshCw className="animate-spin text-blue-600" size={24} />
+              <ServiceIconsLoader size={48} />
             </div>
           ) : (
             <form onSubmit={handleSaveSettings} className="space-y-5">
@@ -652,6 +665,7 @@ export default function KitCollectionTab() {
                   <input aria-label="e.g. BharatClap Bengaluru Central Hub"
                     type="text"
                     required
+                    disabled={!canManage}
                     value={settings.location_name}
                     onChange={(e) => setSettings({ ...settings, location_name: e.target.value })}
                     placeholder="e.g. BharatClap Bengaluru Central Hub"
@@ -666,6 +680,7 @@ export default function KitCollectionTab() {
                   </label>
                   <input aria-label="e.g. Mon - Sat: 10:00 AM - 6:00 PM"
                     type="text"
+                    disabled={!canManage}
                     value={settings.operating_hours || ''}
                     onChange={(e) => setSettings({ ...settings, operating_hours: e.target.value })}
                     placeholder="e.g. Mon - Sat: 10:00 AM - 6:00 PM"
@@ -682,6 +697,7 @@ export default function KitCollectionTab() {
                 <textarea
                   required
                   rows={3}
+                  disabled={!canManage}
                   value={settings.collection_address}
                   onChange={(e) => setSettings({ ...settings, collection_address: e.target.value })}
                   placeholder="Enter full physical address with floor, landmark, area, and pincode..."
@@ -698,6 +714,7 @@ export default function KitCollectionTab() {
                   <input aria-label="e.g. Operations Desk / Kit Distribution Team"
                     type="text"
                     required
+                    disabled={!canManage}
                     value={settings.contact_person}
                     onChange={(e) => setSettings({ ...settings, contact_person: e.target.value })}
                     placeholder="e.g. Operations Desk / Kit Distribution Team"
@@ -713,6 +730,7 @@ export default function KitCollectionTab() {
                   <input aria-label="e.g. +91 98765 43210"
                     type="text"
                     required
+                    disabled={!canManage}
                     value={settings.contact_number}
                     onChange={(e) => setSettings({ ...settings, contact_number: e.target.value })}
                     placeholder="e.g. +91 98765 43210"
@@ -728,6 +746,7 @@ export default function KitCollectionTab() {
                 </label>
                 <textarea
                   rows={3}
+                  disabled={!canManage}
                   value={settings.collection_instructions}
                   onChange={(e) => setSettings({ ...settings, collection_instructions: e.target.value })}
                   placeholder="e.g. Please carry your original Aadhaar Card and show your Collection ID at the reception counter..."
@@ -735,16 +754,18 @@ export default function KitCollectionTab() {
                 />
               </div>
 
-              <div className="pt-3 border-t border-slate-100 flex items-center justify-end">
-                <button
-                  type="submit"
-                  disabled={savingSettings}
-                  className="flex items-center gap-2 px-6 py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-black text-xs rounded-xl shadow-md shadow-blue-500/20 transition-all cursor-pointer disabled:opacity-50"
-                >
-                  <Save size={14} />
-                  {savingSettings ? 'Saving Details...' : 'Save Collection Details'}
-                </button>
-              </div>
+              {canManage && (
+                <div className="pt-3 border-t border-slate-100 flex items-center justify-end">
+                  <button
+                    type="submit"
+                    disabled={savingSettings}
+                    className="flex items-center gap-2 px-6 py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-black text-xs rounded-xl shadow-md shadow-blue-500/20 transition-all cursor-pointer disabled:opacity-50"
+                  >
+                    <Save size={14} />
+                    {savingSettings ? 'Saving Details...' : 'Save Collection Details'}
+                  </button>
+                </div>
+              )}
             </form>
           )}
         </div>
@@ -809,14 +830,7 @@ export default function KitCollectionTab() {
                   <div className="flex items-center justify-between">
                     <span className="text-slate-500 font-bold">Payment Date:</span>
                     <span className="text-slate-700 font-medium">
-                      {selectedForVerification.kit_payment_date ? new Date(selectedForVerification.kit_payment_date).toLocaleString('en-IN', {
-                        day: '2-digit',
-                        month: 'short',
-                        year: 'numeric',
-                        hour: '2-digit',
-                        minute: '2-digit',
-                        hour12: true
-                      }) : 'Verified'}
+                      {selectedForVerification.kit_payment_date ? new Date(selectedForVerification.kit_payment_date).toLocaleString('en-IN', DATETIME_SHORT_12H) : 'Verified'}
                     </span>
                   </div>
                   <div className="flex items-center justify-between pt-1 border-t border-slate-200">
@@ -918,6 +932,7 @@ export default function KitCollectionTab() {
                   type="button"
                   disabled={
                     confirming ||
+                    !canManage ||
                     !(
                       verificationChecks.providerIdentity &&
                       verificationChecks.collectionId &&

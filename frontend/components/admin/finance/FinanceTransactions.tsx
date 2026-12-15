@@ -24,7 +24,7 @@ export default function FinanceTransactions() {
   const limit = 25;
 
   const params = useMemo(() => ({ ...toQueryParams(filter), page: String(page), limit: String(limit) }), [filter, page]);
-  const { data, loading, errorStatus, errorMessage, refetch } = useFinanceData<TransactionsResponse>(
+  const { data, errorStatus, errorMessage, refetch } = useFinanceData<TransactionsResponse>(
     '/v1/admin/finance/transactions',
     params
   );
@@ -85,7 +85,7 @@ export default function FinanceTransactions() {
 
       <FinanceDateFilterBar value={filter} onChange={changeFilter} />
 
-      <FinanceGate section="transactions" loading={loading} errorStatus={errorStatus} errorMessage={errorMessage} onRetry={refetch}>
+      <FinanceGate section="transactions" errorStatus={errorStatus} errorMessage={errorMessage} onRetry={refetch}>
         {data && (!data.captureAvailable || !data.refundAvailable) && (
           <div className="bg-amber-50 border border-amber-200 rounded-2xl p-3">
             <p className="text-[11px] font-bold text-amber-800">

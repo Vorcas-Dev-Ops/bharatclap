@@ -1,4 +1,4 @@
-import { Money } from '@bharatclap/shared';
+import { Money, isWalletCreditType } from '@bharatclap/shared';
 import type { PoolClient } from 'pg';
 import { getDb } from '../config/db';
 import { ProviderRepository } from '../repositories/providerRepository';
@@ -185,7 +185,7 @@ export const recordWalletChangeAndAudit = async (options: RecordWalletOptions) =
       };
     }
 
-    const isCredit = ['recharge', 'refund', 'credit', 'initial_credit', 'release'].includes(type);
+    const isCredit = isWalletCreditType(type);
 
     // 3. Socket event
     if (!skipSocket && provider.user_id) {

@@ -192,7 +192,7 @@ const ServicesListing = () => {
     setInitialLoading(true);
     try {
       const [catsRes, popularRes] = await Promise.all([
-        fetch(`${API_URL}/categories`, { cache: "no-store" }).catch(() => null),
+        fetch(`${API_URL}/categories?activeOnly=true`, { cache: "no-store" }).catch(() => null),
         fetch(`${API_URL}/sub-services?limit=8`, { cache: "no-store" }).catch(() => null),
       ]);
 

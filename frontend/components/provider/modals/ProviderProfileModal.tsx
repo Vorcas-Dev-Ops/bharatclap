@@ -19,6 +19,7 @@ import {
 import { API_URL, apiClient } from "@/config/api";
 import { lookupRazorpayIfsc } from "@/utils/razorpayIfsc";
 import { authHeaders } from "@/utils/sessionToken";
+import ServiceIconsLoader from '@/components/common/ServiceIconsLoader';
 
 interface ProviderProfileModalProps {
   isOpen: boolean;
@@ -243,7 +244,7 @@ export default function ProviderProfileModal({ isOpen, onClose, onUpdateSuccess 
         <div className="p-6">
           {fetching ? (
             <div className="h-80 flex flex-col items-center justify-center gap-4">
-              <Loader2 className="h-8 w-8 animate-spin text-primary" />
+              <ServiceIconsLoader size={56} />
               <p className="text-sm font-bold text-slate-400 uppercase tracking-widest">Fetching Registry...</p>
             </div>
           ) : (

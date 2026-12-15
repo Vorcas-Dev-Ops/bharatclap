@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import Image from "next/image";
 import { API_URL } from "@/config/api";
+import ServiceIconsLoader from '@/components/common/ServiceIconsLoader';
 
 interface ProviderProfile {
   onboarding_status?: string;
@@ -179,7 +180,7 @@ export default function ProviderKitCheckoutPage() {
   const [provider, setProvider] = useState<ProviderProfile | null>(null);
   const [kit, setKit] = useState<StarterKit | null>(null);
   const [accessories, setAccessories] = useState<Accessory[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
   const [needsAccessories, setNeedsAccessories] = useState(false);
   const [accessoriesLoading, setAccessoriesLoading] = useState(false);
@@ -517,20 +518,7 @@ export default function ProviderKitCheckoutPage() {
     }
   };
 
-  // ─── Loading / error ────────────────────────────────────────────────────────
-  if (loading) {
-    return (
-      <div className="min-h-screen flex items-center justify-center">
-        <div className="flex flex-col items-center gap-3">
-          <div className="animate-spin rounded-full h-12 w-12 border-t-2 border-b-2 border-[#1D2B83]" />
-          <p className="text-slate-500 font-medium">
-            Setting up your onboarding…
-          </p>
-        </div>
-      </div>
-    );
-  }
-
+  // ─── Error ────────────────────────────────────────────────────────────────
   if (loadError || !kit) {
     return (
       <div className="min-h-screen flex items-center justify-center px-4">
@@ -707,7 +695,7 @@ export default function ProviderKitCheckoutPage() {
               <div className="mt-6 pt-6 border-t border-slate-100">
                 {accessoriesLoading ? (
                   <div className="text-center py-8 text-slate-500">
-                    <div className="animate-spin rounded-full h-8 w-8 border-t-2 border-b-2 border-[#1D2B83] mx-auto mb-3" />
+                    <ServiceIconsLoader size={56} className="mx-auto mb-3" />
                     <p>Loading accessories for your category…</p>
                   </div>
                 ) : accessoriesError ? (

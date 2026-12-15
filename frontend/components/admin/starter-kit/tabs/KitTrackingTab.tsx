@@ -7,6 +7,7 @@ import { authFetch } from '@/utils/authFetch';
 import { API_URL } from '@/config/api';
 import { message } from 'antd';
 import { downloadCsv } from '@/lib/csv';
+import { DATE_SHORT } from '@/lib/format';
 
 interface KitOrderDetails {
   _id: string;
@@ -78,7 +79,7 @@ export default function KitTrackingTab() {
 
   const formatDate = (d: string | null) => {
     if (!d) return '—';
-    return new Date(d).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
+    return new Date(d).toLocaleDateString('en-IN', DATE_SHORT);
   };
 
   const statusBadge = (status: ProviderTracking['status']) => {

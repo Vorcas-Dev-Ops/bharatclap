@@ -2,9 +2,14 @@ import { Request, Response } from 'express';
 import { MembershipRepository } from '../repositories/membershipRepository';
 import axios from 'axios';
 import { getUsersBatch } from '../utils/internalApi';
+import { getInternalServiceKey } from '@bharatclap/shared';
 import { getCache, setCache, deleteCache } from '../config/redis';
 
 const PAYMENT_URL = process.env.PAYMENT_SERVICE_URL || 'http://127.0.0.1:5005';
+
+// payment-service owns the membership entitlement records and serves them on
+// internal-only routes (they require `x-internal-service-key`).
+const paymentInternalHeaders = () => ({ 'x-internal-service-key': getInternalServiceKey() });
 
 // @desc    Create a membership plan
 // @route   POST /api/memberships
@@ -95,7 +100,7 @@ export const getMembershipUsers = async (req: Request, res: Response): Promise<v
     const id = req.params.id as string;
 
     // Fetch user memberships from payment-service (data owner)
-    const umRes = await axios.get(`${PAYMENT_URL}/api/user-memberships?membership_id=${id}`).catch(() => ({ data: [] }));
+    const umRes = await axios.get(`${PAYMENT_URL}/api/user-memberships?membership_id=${id}`, { headers: paymentInternalHeaders() }).catch(() => ({ data: [] }));
     const rawUsers: any[] = umRes.data;
 
     const userIds = rawUsers.map((u: any) => String(u.user_id)).filter(Boolean);
@@ -130,7 +135,7 @@ export const getMembershipStats = async (req: Request, res: Response): Promise<v
     const membershipPriceMap = new Map(membershipsForRole.map((m: any) => [String(m.id), m.price || 0]));
 
     // Fetch user membership stats from payment-service (data owner)
-    const statsRes = await axios.get(`${PAYMENT_URL}/api/user-memberships/stats`).catch(() => ({ data: { activeMembers: 0, paidMemberships: [] } }));
+    const statsRes = await axios.get(`${PAYMENT_URL}/api/user-memberships/stats`, { headers: paymentInternalHeaders() }).catch(() => ({ data: { activeMembers: 0, paidMemberships: [] } }));
     const { activeMembers = 0, paidMemberships = [] } = statsRes.data;
 
     const monthlyRevenue = (paidMemberships as any[]).reduce((sum: number, item: any) => {

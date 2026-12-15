@@ -1,0 +1,27 @@
+# Redis ACL users for BharatClap
+# ================================
+# Each user is scoped to specific commands and Pub/Sub channels.
+# Passwords are interpolated from the REDIS_PASSWORD environment variable
+# by the docker-entrypoint.sh script at container startup.
+# The `default` user is disabled to force all clients to authenticate.
+#
+# NOTE: Replace CHANGE_ME with your actual REDIS_PASSWORD.
+# In Docker, the entrypoint script does this automatically.
+
+# --- Default user (disabled) --------------------------------------------------
+# Prevents unauthenticated access. All clients must use a named user.
+user default off
+
+# --- Application user ---------------------------------------------------------
+# Used by all backend services for sessions, rate limits, queues, caching.
+# Key access: all keys (services use various prefixes: catalog:*, bull:*, etc.)
+# Pub/Sub: catalog:cache_events (distributed cache invalidation) and bull:*
+#          (BullMQ job queue notifications).
+# Commands: strings, lists, sets, hashes, keys, pub/sub, streams (BullMQ),
+#           scripting (atomic rate-limit counters), and basic server commands.
+user app on >CHANGE_ME ~* &catalog:cache_events &bull:* +get +set +setex +setnx +del +incr +decr +exists +mget +lpush +rpush +lpop +rpop +lrange +llen +lrem +sadd +srem +smembers +scard +sismember +hset +hget +hdel +hgetall +hexists +expire +pexpire +ttl +pttl +keys +scan +type +subscribe +publish +unsubscribe +ping +info +dbsize +eval +evalsha +xadd +xread +xlen +xrange +xack +xdel +xgroup +xinfo +xclaim +xpending +select +client +script +wait
+
+# --- Healthcheck user ---------------------------------------------------------
+# Used only by the Docker healthcheck (redis-cli --user healthcheck).
+# Can only PING. No key access, no data commands.
+user healthcheck on >CHANGE_ME +ping

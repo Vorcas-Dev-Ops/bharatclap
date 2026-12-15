@@ -10,10 +10,10 @@ import {
   Clock,
   Award,
   BarChart3,
-  Loader2,
   ThumbsUp,
   Zap,
 } from "lucide-react";
+import { DATE_MEDIUM } from '@/lib/format';
 
 interface Analytics {
   totalBookings: number;
@@ -38,7 +38,7 @@ interface Review {
 export default function ProviderPerformancePage() {
   const [analytics, setAnalytics] = useState<Analytics | null>(null);
   const [reviews, setReviews] = useState<Review[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [, setLoading] = useState(true);
 
   useEffect(() => {
     (async () => {
@@ -72,14 +72,6 @@ export default function ProviderPerformancePage() {
       }
     })();
   }, []);
-
-  if (loading) {
-    return (
-      <div className="flex items-center justify-center h-64">
-        <Loader2 className="animate-spin text-blue-600" size={32} />
-      </div>
-    );
-  }
 
   const a = analytics || {} as Analytics;
   const rating = a.avgRating || 0;
@@ -199,7 +191,7 @@ export default function ProviderPerformancePage() {
                 </div>
                 {r.comment && <p className="text-[11px] text-gray-600 leading-relaxed">{r.comment}</p>}
                 <p className="text-[9px] text-gray-400 font-medium mt-1">
-                  {new Date(r.createdAt).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })}
+                  {new Date(r.createdAt).toLocaleDateString("en-IN", DATE_MEDIUM)}
                 </p>
               </div>
             ))}

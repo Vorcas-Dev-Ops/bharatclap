@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { motion, AnimatePresence } from "framer-motion";
 import {
@@ -14,6 +14,7 @@ import { API_URL } from '@/config/api';
 import CelebrationModal from "@/components/common/CelebrationModal";
 import { lookupRazorpayIfsc } from "@/utils/razorpayIfsc";
 import { authHeaders, hasStoredSession } from "@/utils/sessionToken";
+import { audienceCacheKey, configuredAudience, matchesAudience, type GenderApplicability } from '@/lib/genderApplicability';
 
 interface Category {
   _id: string;
@@ -21,13 +22,14 @@ interface Category {
   icon: string;
   description: string;
   requiresGenderSelection: boolean;
+  defaultGenderApplicability?: GenderApplicability;
 }
 
 interface Service {
   _id: string;
   service_name: string;
   category_id: string;
-  genderApplicability?: 'men' | 'women';
+  genderApplicability?: GenderApplicability;
   base_price?: number;
 }
 
@@ -74,7 +76,7 @@ export default function ProviderServiceSelection() {
   const [error, setError] = useState("");
   const [user, setUser] = useState<any>(null);
   const [isSuccessOpen, setIsSuccessOpen] = useState(false);
-  const [categoryGenders, setCategoryGenders] = useState<Record<string, 'men' | 'women'>>({});
+  const [categoryGenders, setCategoryGenders] = useState<Record<string, GenderApplicability>>({});
 
   // Steps: 0 (Categories), 1 (Services), 2 (Prof. Details), 3 (Identity & Bank)
   const [currentStep, setCurrentStep] = useState(0);
@@ -256,11 +258,20 @@ export default function ProviderServiceSelection() {
     }
   };
 
-  const fetchServicesForCategory = async (categoryId: string) => {
-    if (servicesMap[categoryId]) return;
+  const fetchServicesForCategory = useCallback(async (categoryId: string) => {
+    const category = categories.find(c => c._id === categoryId);
+    if (!category) return;
+    const audience = category.requiresGenderSelection
+      ? categoryGenders[categoryId] ?? configuredAudience(category) : undefined;
+    if (category.requiresGenderSelection && !audience) return;
+    const cacheKey = audienceCacheKey(categoryId, audience);
+    if (servicesMap[cacheKey]) return;
     try {
-      const res = await fetch(`${API_URL}/services?category_id=${categoryId}`);
+      const query = new URLSearchParams({ category_id: categoryId });
+      if (audience) query.set('gender', audience);
+      const res = await fetch(`${API_URL}/services?${query}`);
       const data = await res.json();
+      if (!res.ok) throw new Error(data.message || 'Failed to fetch services');
       if (res.ok) {
         const raw = Array.isArray(data) ? data : (data.data || []);
         const formatted = raw.map((s: any) => ({
@@ -268,12 +279,16 @@ export default function ProviderServiceSelection() {
           _id: s._id || s.id,
           service_name: s.service_name || s.name,
         }));
-        setServicesMap(prev => ({ ...prev, [categoryId]: formatted }));
+        setServicesMap(prev => ({ ...prev, [cacheKey]: formatted }));
       }
     } catch (err) {
-      console.error("Failed to fetch services", err);
+      setError(err instanceof Error ? err.message : 'Failed to fetch services');
     }
-  };
+  }, [categories, categoryGenders, servicesMap]);
+
+  useEffect(() => {
+    selectedCategoryIds.forEach(categoryId => { void fetchServicesForCategory(categoryId); });
+  }, [selectedCategoryIds, fetchServicesForCategory]);
 
   const fetchSubServicesForService = async (serviceId: string) => {
     if (subServicesMap[serviceId]) return;
@@ -301,7 +316,6 @@ export default function ProviderServiceSelection() {
         setSelectedServices([]);
         return [];
       } else {
-        fetchServicesForCategory(categoryId);
         setSelectedServices([]); // Clear services since category is changing
         return [categoryId];
       }
@@ -388,7 +402,7 @@ export default function ProviderServiceSelection() {
       if (selectedServices.length === 0) return setError("Please select at least one service.");
 
       const validCategoryIds = selectedCategoryIds.filter(catId => {
-        const catServices = servicesMap[catId] || [];
+        const catServices = Object.values(servicesMap).flat().filter(s => s.category_id === catId);
         return catServices.some(svc => selectedServices.includes(svc._id));
       });
 
@@ -647,11 +661,12 @@ export default function ProviderServiceSelection() {
             <div className="space-y-6">
               {selectedCategoryIds.map(catId => {
                 const category = categories.find(c => c._id === catId);
-                const allServices = servicesMap[catId] || [];
-                const selectedGender = categoryGenders[catId];
+                const selectedGender = category?.requiresGenderSelection
+                  ? categoryGenders[catId] ?? configuredAudience(category) : undefined;
+                const allServices = servicesMap[audienceCacheKey(catId, selectedGender)] || [];
                 
                 const displayServices = category?.requiresGenderSelection && selectedGender
-                   ? allServices.filter(s => s.genderApplicability === selectedGender)
+                   ? allServices.filter(s => matchesAudience(s.genderApplicability, selectedGender))
                    : allServices;
 
                 return (
@@ -674,6 +689,12 @@ export default function ProviderServiceSelection() {
                           className={`flex-1 py-1.5 text-[11px] font-bold rounded-lg transition-all ${selectedGender === 'women' ? 'bg-white text-[#1D2B83] shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}
                         >
                           Women
+                        </button>
+                        <button type="button"
+                          onClick={() => setCategoryGenders(prev => ({ ...prev, [catId]: 'unisex' }))}
+                          className={`flex-1 py-1.5 text-[11px] font-bold rounded-lg transition-all ${selectedGender === 'unisex' ? 'bg-white text-[#1D2B83] shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}
+                        >
+                          Shared only
                         </button>
                       </div>
                     )}

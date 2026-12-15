@@ -1,5 +1,6 @@
 import { Pool } from 'pg';
 import { getDb } from '../config/db';
+import { GenderApplicability, matchingApplicabilities } from '../utils/genderPolicy';
 
 export interface ServiceEntity {
   id: string;
@@ -21,8 +22,8 @@ export interface ServiceEntity {
   isFeatured: boolean;
   avg_rating: number;
   total_reviews: number;
-  gender_applicability: 'men' | 'women';
-  genderApplicability: 'men' | 'women';
+  gender_applicability: GenderApplicability;
+  genderApplicability: GenderApplicability;
   status: 'active' | 'inactive';
   isDeleted: boolean;
   legacy_mongo_id?: string | null;
@@ -93,7 +94,7 @@ export class ServiceRepository {
 
   static async findServices(options: {
     categoryId?: string;
-    gender?: string;
+    gender?: GenderApplicability;
     includeInactive?: boolean;
     page?: number;
     limit?: number;
@@ -111,9 +112,9 @@ export class ServiceRepository {
       conditions.push(`(s.category_id = public.try_uuid($${values.length}) OR c.legacy_mongo_id = $${values.length})`);
     }
 
-    if (options.gender && ['men', 'women'].includes(options.gender)) {
-      values.push(options.gender);
-      conditions.push(`s.gender_applicability = $${values.length}`);
+    if (options.gender) {
+      values.push(matchingApplicabilities(options.gender));
+      conditions.push(`s.gender_applicability = ANY($${values.length}::text[])`);
     }
 
     if (options.featured) {
@@ -190,7 +191,7 @@ export class ServiceRepository {
     duration: number;
     images?: string[];
     isFeatured?: boolean;
-    genderApplicability?: string;
+    genderApplicability?: GenderApplicability;
     status?: string;
   }): Promise<ServiceEntity> {
     const slug = data.slug || data.serviceName.toLowerCase().replace(/ /g, '-').replace(/[^\w-]+/g, '');

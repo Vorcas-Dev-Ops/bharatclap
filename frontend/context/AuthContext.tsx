@@ -24,6 +24,17 @@ export interface UserProfile {
   role: string;
   admin_role?: 'super_admin' | 'operations_admin' | 'finance_admin' | 'support_admin';
   permissions?: string[];
+  /**
+   * The permissions the SERVER resolved for this admin (role ceiling ∩
+   * per-admin grants, from the canonical matrix in @bharatclap/shared).
+   *
+   * The admin UI must NOT keep its own copy of the permission rules — that
+   * copy drifted from the matrix and made the menu fail OPEN (an unknown or
+   * missing role was shown everything). The menu is filtered by this list, so
+   * it can only ever show what the API will actually allow. Absent list → an
+   * empty menu (fail closed).
+   */
+  effective_permissions?: string[];
   profile_image?: string;
   status?: string;
 }

@@ -465,7 +465,7 @@ const Hero = () => {
               window left to keep the print on the uniform, up to keep both heads in the
               short tablet band. */}
           <Image
-            src="/images/hero/bharatclap-technician.jpeg"
+            src="/images/hero/hero1.jpg"
             alt="A BharatClap technician in uniform taking a seated customer's temperature with a non-contact thermometer"
             fill
             priority

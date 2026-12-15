@@ -5,8 +5,19 @@ import { authFetch } from '@/utils/authFetch';
 import { API_URL } from '@/config/api';
 import Link from 'next/link';
 import {
-  User, ShieldCheck, Star, MapPin, DollarSign, Wallet, Calendar,
-  Phone, Mail, Navigation, TrendingUp, RefreshCw, Activity, Layers,
+  User,
+  ShieldCheck,
+  Star,
+  MapPin,
+  DollarSign,
+  Wallet,
+  Calendar,
+  Phone,
+  Mail,
+  Navigation,
+  TrendingUp,
+  Activity,
+  Layers
 } from 'lucide-react';
 
 export interface Provider360Props {
@@ -17,7 +28,7 @@ type Tab = 'overview' | 'performance' | 'bookings' | 'payouts' | 'wallet' | 'rev
 
 export default function Provider360Profile({ providerId }: Provider360Props) {
   const [activeTab, setActiveTab] = useState<Tab>('overview');
-  const [loading, setLoading] = useState(true);
+  const [, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [provider, setProvider] = useState<any>(null);
 
@@ -89,15 +100,6 @@ export default function Provider360Profile({ providerId }: Provider360Props) {
     fetchProvider360();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [providerId]);
-
-  if (loading) {
-    return (
-      <div className="min-h-[500px] flex flex-col items-center justify-center space-y-4">
-        <RefreshCw className="w-8 h-8 text-indigo-600 animate-spin" />
-        <p className="text-xs font-semibold text-slate-500">Loading Provider 360° Profile...</p>
-      </div>
-    );
-  }
 
   if (error || !provider) {
     return (

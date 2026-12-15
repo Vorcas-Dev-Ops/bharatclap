@@ -2,12 +2,13 @@ import { Request, Response } from 'express';
 import { getDb } from '../config/db';
 import { getProvidersBatch, getCatalogBatch, getUsersBatch } from '../utils/internalApi';
 import axios from 'axios';
+import { VOID_BOOKING_STATUSES } from '@bharatclap/shared';
 
 const AUTH_SERVICE_URL = process.env.AUTH_SERVICE_URL || 'http://127.0.0.1:5001';
 const REFUND_SERVICE_URL = process.env.REFUND_SERVICE_URL || 'http://127.0.0.1:5007';
 
 // Bookings whose financial snapshot must not contribute to report totals.
-const VOID_STATUSES = ['cancelled', 'expired', 'rejected'];
+const VOID_STATUSES: string[] = [...VOID_BOOKING_STATUSES];
 
 export const getReportsData = async (req: Request, res: Response): Promise<void> => {
   try {

@@ -8,14 +8,13 @@ import { getWorker } from './workers/notificationWorker';
 import "./workers/emailWorker";
 import { getEmailWorker } from './workers/emailWorker';
 import { getEmailQueue } from './config/emailQueue';
-import { getRawQueue } from './config/queue';
-import { setupLifecycle } from "./utils/lifecycle";
+import { getRawQueue } from "./config/queue";
 
 import { startScheduledBookingCron } from "./workers/scheduledBookingCron";
 import { startScheduledCampaignCron } from "./workers/scheduledCampaignCron";
 import { startEventConsumer } from "./workers/eventConsumer";
 import { redisConnectionOptions } from "./config/queue";
-import { validateEnv } from '@bharatclap/shared';
+import { setupLifecycle, validateEnv } from '@bharatclap/shared';
 
 // Fail fast on an invalid environment: an unknown NODE_ENV, a container that
 // does not state one, or a missing production secret must abort the boot

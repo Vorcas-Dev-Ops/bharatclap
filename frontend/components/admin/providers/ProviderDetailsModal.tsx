@@ -96,7 +96,13 @@ const ProviderDetailsModal: React.FC<ProviderDetailsModalProps> = ({ isOpen, onC
             aadhar_id: provider.aadhar_id || '',
             bank_details: {
                account_holder_name: provider.bank_details?.account_holder_name || '',
-               account_number: provider.bank_details?.account_number || '',
+               // The API only ever exposes the last four digits of the account
+               // number; the full number stays encrypted. `account_number` was
+               // never a field of this payload, so reading it left the field
+               // blank even when the account was stored correctly.
+               account_number: provider.bank_details?.account_number_last4
+                  ? `••••••••${provider.bank_details.account_number_last4}`
+                  : '',
                ifsc_code: provider.bank_details?.ifsc_code || '',
                bank_name: provider.bank_details?.bank_name || '',
                branch: provider.bank_details?.branch || ''
@@ -174,8 +180,14 @@ const ProviderDetailsModal: React.FC<ProviderDetailsModalProps> = ({ isOpen, onC
 
          // 2. Update Provider Details (profile fields only; KYC decisions are
          //    handled exclusively through the Verification Review component).
+         //    The bank details are deliberately NOT sent: the admin API does
+         //    not accept them, and sending the masked account number would
+         //    overwrite the partner's real, encrypted account number.
          const payload = {
-            ...providerForm
+            availability_status: providerForm.availability_status,
+            kyc_status: providerForm.kyc_status,
+            aadhar_id: providerForm.aadhar_id,
+            verification_docs: providerForm.verification_docs,
          };
          await apiClient.put(`${API_URL}/providers/${provider._id}`, payload, config);
 
@@ -608,9 +620,10 @@ const ProviderDetailsModal: React.FC<ProviderDetailsModalProps> = ({ isOpen, onC
                                     </label>
                                     <input aria-label="Account Holder Name"
                                        type="text"
+                                       readOnly
                                        value={providerForm.bank_details.account_holder_name}
                                        onChange={(e) => setProviderForm({ ...providerForm, bank_details: { ...providerForm.bank_details, account_holder_name: e.target.value } })}
-                                       className="w-full px-4 py-3 bg-white border border-gray-100 rounded-2xl text-xs font-bold text-gray-700 focus:outline-none focus:ring-4 focus:ring-blue-500/10 focus:border-blue-200 transition-all"
+                                       className="w-full px-4 py-3 bg-slate-50 border border-gray-100 rounded-2xl text-xs font-bold text-gray-700 focus:outline-none focus:ring-4 focus:ring-blue-500/10 focus:border-blue-200 transition-all"
                                        placeholder="Account Holder Name"
                                     />
                                  </div>
@@ -620,9 +633,10 @@ const ProviderDetailsModal: React.FC<ProviderDetailsModalProps> = ({ isOpen, onC
                                     </label>
                                     <input aria-label="Account Number"
                                        type="text"
+                                       readOnly
                                        value={providerForm.bank_details.account_number}
                                        onChange={(e) => setProviderForm({ ...providerForm, bank_details: { ...providerForm.bank_details, account_number: e.target.value.replace(/\D/g, '') } })}
-                                       className="w-full px-4 py-3 bg-white border border-gray-100 rounded-2xl text-xs font-mono font-bold text-gray-700 focus:outline-none focus:ring-4 focus:ring-blue-500/10 focus:border-blue-200 transition-all"
+                                       className="w-full px-4 py-3 bg-slate-50 border border-gray-100 rounded-2xl text-xs font-mono font-bold text-gray-700 focus:outline-none focus:ring-4 focus:ring-blue-500/10 focus:border-blue-200 transition-all"
                                        placeholder="Account Number"
                                     />
                                     {providerForm.bank_details.account_number?.length >= 9 && providerForm.bank_details.account_holder_name && (
@@ -637,6 +651,7 @@ const ProviderDetailsModal: React.FC<ProviderDetailsModalProps> = ({ isOpen, onC
                                     </label>
                                     <input aria-label="e.g. SBIN0000123"
                                        type="text"
+                                       readOnly
                                        value={providerForm.bank_details.ifsc_code}
                                        maxLength={11}
                                        onChange={async (e) => {
@@ -670,6 +685,7 @@ const ProviderDetailsModal: React.FC<ProviderDetailsModalProps> = ({ isOpen, onC
                                     </label>
                                     <input aria-label="Auto-filled via IFSC"
                                        type="text"
+                                       readOnly
                                        value={providerForm.bank_details.bank_name}
                                        onChange={(e) => setProviderForm({ ...providerForm, bank_details: { ...providerForm.bank_details, bank_name: e.target.value } })}
                                        className="w-full px-4 py-3 bg-white border border-gray-100 rounded-2xl text-xs font-bold text-gray-700 focus:outline-none focus:ring-4 focus:ring-blue-500/10 focus:border-blue-200 transition-all"
@@ -682,6 +698,7 @@ const ProviderDetailsModal: React.FC<ProviderDetailsModalProps> = ({ isOpen, onC
                                     </label>
                                     <input aria-label="Auto-filled via IFSC"
                                        type="text"
+                                       readOnly
                                        value={providerForm.bank_details.branch}
                                        onChange={(e) => setProviderForm({ ...providerForm, bank_details: { ...providerForm.bank_details, branch: e.target.value } })}
                                        className="w-full px-4 py-3 bg-white border border-gray-100 rounded-2xl text-xs font-bold text-gray-700 focus:outline-none focus:ring-4 focus:ring-blue-500/10 focus:border-blue-200 transition-all"

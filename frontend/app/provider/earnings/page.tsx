@@ -3,6 +3,7 @@
 import React, { useState, useEffect, useMemo, useRef } from "react";
 import { API_URL } from "@/config/api";
 import { authFetch } from "@/utils/authFetch";
+import { SETTLEMENT_PENDING_STATUSES } from '@/lib/labels';
 import {
   Wallet as WalletIcon,
   ArrowUpRight,
@@ -42,6 +43,7 @@ import {
   Cell,
   Legend,
 } from "recharts";
+import { DATETIME_DAY_MONTH, DATE_DAY_MONTH_SHORT, DATE_SHORT } from '@/lib/format';
 
 declare global {
   interface Window {
@@ -118,7 +120,7 @@ function deriveAnalytics(settlements: any[], wallet: any) {
     }
   }
   const trendData = Array.from(dailyMap.entries()).map(([date, vals]) => ({
-    date: new Date(date).toLocaleDateString("en-IN", { day: "2-digit", month: "short" }),
+    date: new Date(date).toLocaleDateString("en-IN", DATE_DAY_MONTH_SHORT),
     earnings: Math.round(vals.earnings),
     jobs: vals.jobs,
   }));
@@ -128,7 +130,7 @@ function deriveAnalytics(settlements: any[], wallet: any) {
   for (const [date, vals] of dailyMap.entries()) {
     if (vals.earnings > topDay.earnings) {
       topDay = {
-        date: new Date(date).toLocaleDateString("en-IN", { day: "2-digit", month: "short" }),
+        date: new Date(date).toLocaleDateString("en-IN", DATE_DAY_MONTH_SHORT),
         earnings: Math.round(vals.earnings),
       };
     }
@@ -188,7 +190,7 @@ function deriveAnalytics(settlements: any[], wallet: any) {
   const codCollected = codSettlements.reduce((sum: number, s: any) => sum + (s.gross_amount || 0), 0);
   const codDeposited = codSettlements.filter((s: any) => s.status === 'cod_settled').reduce((sum: number, s: any) => sum + (s.cod_due_amount || 0), 0);
   const outstandingCod = codSettlements.filter((s: any) => s.status === 'cod_pending').reduce((sum: number, s: any) => sum + (s.cod_due_amount || 0), 0);
-  const pendingSettlements = settlements.filter((s: any) => ['pending_hold', 'ready_for_payout', 'processing'].includes(s.status)).length;
+  const pendingSettlements = settlements.filter((s: any) => (SETTLEMENT_PENDING_STATUSES as readonly string[]).includes(s.status)).length;
 
   // Service value = total gross
   const serviceValue = onlineTotal + codTotal;
@@ -201,7 +203,7 @@ function deriveAnalytics(settlements: any[], wallet: any) {
     ? new Date(Math.min(...pendingHoldSettlements.map((s: any) => new Date(s.hold_ends_at).getTime())))
     : null;
   const nextPayoutDate = readyForPayout.length > 0 ? 'Ready Now' : earliestHoldEnd
-    ? earliestHoldEnd.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })
+    ? earliestHoldEnd.toLocaleDateString('en-IN', DATE_SHORT)
     : null;
 
   return {
@@ -242,7 +244,7 @@ export default function EarningsPage() {
   const [analytics, setAnalytics] = useState<any>(null);
   const [leadPackages, setLeadPackages] = useState<any[]>([]);
   const [packagesLoading, setPackagesLoading] = useState(false);
-  const [loading, setLoading] = useState(true);
+  const [, setLoading] = useState(true);
   const [remitting, setRemitting] = useState(false);
   const [purchasingPkgId, setPurchasingPkgId] = useState<string | null>(null);
   const [tableFilter, setTableFilter] = useState("all");
@@ -564,17 +566,6 @@ export default function EarningsPage() {
     if (tableFilter === "hold") return history.filter((s: any) => s.status === "held_by_admin");
     return history;
   }, [data?.settlementHistory, tableFilter]);
-
-  if (loading) {
-    return (
-      <div className="flex flex-col items-center justify-center py-32">
-        <Loader2 className="h-10 w-10 text-blue-600 animate-spin mb-4" />
-        <p className="text-slate-500 font-bold text-sm">
-          Loading earnings & payout details...
-        </p>
-      </div>
-    );
-  }
 
   // Credit Card properties
   const balance = wallet?.walletBalance || 0;
@@ -1056,7 +1047,7 @@ export default function EarningsPage() {
                           </td>
                           <td className="px-5 py-3 text-[10px] font-bold text-slate-400 max-w-[120px] truncate" title={txn.referenceId}>{txn.referenceId?.slice(0, 16)}{(txn.referenceId?.length || 0) > 16 ? '…' : ''}</td>
                           <td className="px-5 py-3 text-[10px] font-bold text-slate-400">
-                            {txn.createdAt ? new Date(txn.createdAt).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : '—'}
+                            {txn.createdAt ? new Date(txn.createdAt).toLocaleDateString('en-IN', DATETIME_DAY_MONTH) : '—'}
                           </td>
                         </tr>
                       );

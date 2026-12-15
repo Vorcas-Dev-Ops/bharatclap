@@ -80,12 +80,12 @@ const UserHomeCategories = () => {
   const [selectedCategory, setSelectedCategory] = useState<Category | null>(null);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isBeautyModalOpen, setIsBeautyModalOpen] = useState(false);
-  const [loading, setLoading] = useState(true);
+  const [, setLoading] = useState(true);
 
   useEffect(() => {
     const fetchCategories = async (attempt = 1): Promise<void> => {
       try {
-        const response = await fetch(`${API_URL}/categories`);
+        const response = await fetch(`${API_URL}/categories?activeOnly=true`, { cache: "no-store" });
         if (!response.ok) {
           throw new Error(`HTTP ${response.status}`);
         }
@@ -161,14 +161,6 @@ const UserHomeCategories = () => {
       setIsModalOpen(true);
     }
   };
-
-  if (loading) {
-    return (
-      <div className="py-10 flex justify-center items-center min-h-[30vh]">
-        <div className="animate-spin rounded-full h-12 w-12 border-t-4 border-b-4 border-[#1D2B83]"></div>
-      </div>
-    );
-  }
 
   return (
     <section className="py-6 sm:py-10">

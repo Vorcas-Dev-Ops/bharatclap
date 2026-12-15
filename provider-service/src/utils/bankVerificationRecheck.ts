@@ -2,6 +2,7 @@ import { Pool } from 'pg';
 import { getDb } from '../config/db';
 import { razorpayXService, isRazorpayXConfigured } from '../services/razorpayXService';
 import { applyValidationOutcome, recordValidationAttempt } from './bankVerification';
+import { onboardMissingFundAccounts } from './bankOnboardingBackfill';
 import { sendProviderNotification } from './internalApi';
 
 /**
@@ -120,9 +121,9 @@ const escalateStuckVerifications = async (pool: Pool): Promise<number> => {
   return res.rowCount || 0;
 };
 
-export const recheckStuckBankVerifications = async (): Promise<{ checked: number; resolved: number; escalated: number }> => {
+export const recheckStuckBankVerifications = async (): Promise<{ checked: number; resolved: number; escalated: number; onboarded: number }> => {
   // Mock keys must never hit the live Razorpay API.
-  if (razorpayXService.isMockMode()) return { checked: 0, resolved: 0, escalated: 0 };
+  if (razorpayXService.isMockMode()) return { checked: 0, resolved: 0, escalated: 0, onboarded: 0 };
 
   // Without a RazorpayX account number there is nothing to poll and no
   // penny-drop to trigger. Re-triggering anyway would burn the attempt ladder
@@ -132,10 +133,18 @@ export const recheckStuckBankVerifications = async (): Promise<{ checked: number
     console.warn(
       '[BANK_RECHECK] RazorpayX validation account_number is not configured — skipping this tick (no attempts are burned).'
     );
-    return { checked: 0, resolved: 0, escalated: 0 };
+    return { checked: 0, resolved: 0, escalated: 0, onboarded: 0 };
   }
 
   const pool = getDb();
+
+  // Partners who saved their bank details through PUT /api/providers/me own a
+  // bank row but no fund account, so the poll below (which only looks at
+  // UNDER_REVIEW rows) can never see them. They are onboarded first: the
+  // missing contact + fund account are created and the account is parked in
+  // UNDER_REVIEW, which puts it back on the ladder this job polls.
+  const onboarding = await onboardMissingFundAccounts(pool);
+
   const res = await pool.query(
     `SELECT p.id, p.user_id, p.razorpay_fund_account_id,
             b.account_holder_name, b.status AS bank_status, b.razorpay_validation_id,
@@ -205,10 +214,15 @@ export const recheckStuckBankVerifications = async (): Promise<{ checked: number
 
   const escalated = await escalateStuckVerifications(pool);
 
-  if (res.rowCount || escalated) {
-    console.log(`[BANK_RECHECK] Checked ${res.rowCount} stuck verification(s), resolved ${resolved}, escalated ${escalated}.`);
+  if (res.rowCount || escalated || onboarding.onboarded) {
+    console.log(`[BANK_RECHECK] Checked ${res.rowCount} stuck verification(s), resolved ${resolved}, escalated ${escalated}, onboarded ${onboarding.onboarded}.`);
   }
-  return { checked: res.rowCount || 0, resolved, escalated };
+  return {
+    checked: res.rowCount || 0,
+    resolved,
+    escalated,
+    onboarded: onboarding.onboarded,
+  };
 };
 
 export const startBankVerificationRecheck = () => {

@@ -17,9 +17,9 @@ import {
   ToggleLeft as Toggle,
   ToggleRight,
   Sparkles,
-  Loader2,
-  MapPin
+  MapPin,
 } from "lucide-react";
+import ServiceIconsLoader from '@/components/common/ServiceIconsLoader';
 
 export default function ServicesPage() {
   const [services, setServices] = useState<any[]>([]);
@@ -195,7 +195,7 @@ export default function ServicesPage() {
       {/* Services Grid */}
       {loading ? (
         <div className="h-64 flex flex-col items-center justify-center gap-4 text-slate-400">
-          <Loader2 className="h-8 w-8 animate-spin text-primary" />
+          <ServiceIconsLoader size={56} />
           <p className="text-sm font-bold">Loading your services...</p>
         </div>
       ) : (

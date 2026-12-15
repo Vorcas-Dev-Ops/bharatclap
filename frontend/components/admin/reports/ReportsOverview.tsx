@@ -10,12 +10,13 @@ import RefundSection from './sections/RefundSection';
 import CommissionSection from './sections/CommissionSection';
 import { motion } from 'framer-motion';
 import { ReportProvider, useReportContext } from './ReportContext';
+import { DATE_LONG_MONTH, DATE_SHORT } from '@/lib/format';
 
 const PrintHeader = () => {
   const { filters } = useReportContext();
-  const today = new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'long', year: 'numeric' });
+  const today = new Date().toLocaleDateString('en-GB', DATE_LONG_MONTH);
   const filterText = filters.dateRange === 'Custom' 
-    ? `${new Date(filters.startDate).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })} - ${new Date(filters.endDate).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })}`
+    ? `${new Date(filters.startDate).toLocaleDateString('en-GB', DATE_SHORT)} - ${new Date(filters.endDate).toLocaleDateString('en-GB', DATE_SHORT)}`
     : filters.dateRange;
 
   return (

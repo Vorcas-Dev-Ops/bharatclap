@@ -2,6 +2,7 @@
 
 import { useEffect } from 'react';
 import { useRouter } from 'next/navigation';
+import ServiceIconsLoader from '@/components/common/ServiceIconsLoader';
 
 export default function ProviderPerformanceRedirectPage() {
   const router = useRouter();
@@ -13,7 +14,7 @@ export default function ProviderPerformanceRedirectPage() {
   return (
     <div className="flex items-center justify-center min-h-[400px]">
       <div className="text-center space-y-2">
-        <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600 mx-auto"></div>
+        <ServiceIconsLoader size={56} className="mx-auto" />
         <p className="text-xs font-bold text-gray-500">Redirecting to Provider Analytics &rarr; Performance…</p>
       </div>
     </div>

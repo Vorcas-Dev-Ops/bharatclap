@@ -23,6 +23,7 @@ import {
 } from "lucide-react";
 import { message, Modal, Drawer, Table, Tag, Button, Input, Select, DatePicker } from "antd";
 import { apiClient } from "@/config/api";
+import { TIME_SHORT } from '@/lib/format';
 
 const { Option } = Select;
 
@@ -302,7 +303,7 @@ export default function ProviderResponseAnalytics() {
                     </td>
                     <td className="p-4 font-bold text-slate-600">{b.category_name}</td>
                     <td className="p-4 text-slate-500">
-                      {new Date(b.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+                      {new Date(b.createdAt).toLocaleTimeString([], TIME_SHORT)}
                     </td>
                     <td className="p-4 text-center font-bold text-slate-700">{b.providersNotified}</td>
                     <td className="p-4 text-center font-bold text-emerald-600">{b.onlineCount}</td>

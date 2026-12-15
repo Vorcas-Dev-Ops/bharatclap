@@ -1,5 +1,6 @@
 import { Pool, PoolClient } from 'pg';
 import { getDb } from '../config/db';
+import { encrypt } from '@bharatclap/shared';
 
 export interface AdminHandoverRow {
   id: string;
@@ -165,7 +166,7 @@ export class AdminHandoverRepository {
           data.name,
           data.email,
           data.passwordHash,
-          data.totpSecret,
+          encrypt(data.totpSecret),
           data.recoveryHashes,
         ]
       );

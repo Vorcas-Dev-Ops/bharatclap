@@ -86,7 +86,7 @@ router.route('/')
   .get(protect, admin, checkPermission('bookings', 'view'), getAllBookings);
 
 if (process.env.NODE_ENV === 'development') {
-  router.post('/debug-redispatch', protect, admin, async (req, res) => {
+  router.post('/debug-redispatch', protect, admin, checkPermission('bookings', 'update'), async (req, res) => {
     const { booking_id } = req.body;
     const booking = await BookingRepository.findByBookingId(booking_id);
     if (!booking) { res.status(404).json({ error: 'Booking not found' }); return; }
@@ -123,7 +123,11 @@ router.get('/cancellation-policy', getCancellationPolicy);
 router.get('/user', protect, getMyBookings);
 router.get('/user/bookings', protect, getMyBookings);
 router.post('/batch', internalAuth, getBookingsBatch);
-router.get('/user/:userId', protect, admin, getBookingsByUserId);
+// Another customer's booking history is a sensitive read: it carries the
+// address, the service and the money. It now requires `bookings:view`
+// (operations_admin, support_admin, super_admin) instead of a bare `admin`
+// guard that let finance_admin read any customer's bookings directly.
+router.get('/user/:userId', protect, admin, checkPermission('bookings', 'view'), getBookingsByUserId);
 router.get('/provider/:providerId/stats', internalAuth, getProviderBookingStats);
 router.post('/provider-stats-batch', internalAuth, getProviderBookingStatsBatch);
 router.get('/provider/:providerId', protect, getBookingsByProvider);
@@ -194,7 +198,10 @@ router.put('/:id/status', protect, updateBookingStatus);
 router.put('/:id/cancel', protect, handleCustomerCancellation);
 // Admin direct reschedule (naive, no fee/amendment state machine). Restricted
 // to admin; customers go through the /reschedule/* amendment flow below.
-router.put('/:id/reschedule', protect, admin, rescheduleBooking);
+// `bookings:update` is operations_admin + super_admin: a read-only role
+// (support_admin holds bookings:view) may look at a booking but may not move
+// its slot.
+router.put('/:id/reschedule', protect, admin, checkPermission('bookings', 'update'), rescheduleBooking);
 router.post('/:id/release-request', protect, createReleaseRequest);
 router.post('/:id/arrival-check', protect, validateProviderArrival);
 // RETIRED (audit C8/D3): answers 410. Kept mounted so stale clients get an

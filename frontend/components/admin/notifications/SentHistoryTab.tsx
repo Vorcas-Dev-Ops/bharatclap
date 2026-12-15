@@ -16,6 +16,8 @@ import {
   ArrowUpRight
 } from 'lucide-react';
 import { authHeaders } from "@/utils/sessionToken";
+import { DATE_DAY_MONTH, TIME_SHORT } from '@/lib/format';
+import { NOTIFICATION_APP_FILTERS, type NotificationAppFilter } from '@/lib/labels';
 
 interface CampaignHistoryItem {
   id: string;
@@ -36,9 +38,9 @@ interface CampaignHistoryItem {
 
 export default function SentHistoryTab() {
   const [history, setHistory] = useState<CampaignHistoryItem[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
-  const [appFilter, setAppFilter] = useState<'all' | 'customer' | 'partner'>('all');
+  const [appFilter, setAppFilter] = useState<NotificationAppFilter>('all');
 
   useEffect(() => {
     fetchHistory();
@@ -76,15 +78,6 @@ export default function SentHistoryTab() {
   const totalDelivered = history.reduce((sum, item) => sum + (item.delivered_count || item.targeted_count || 0), 0);
   const totalOpened = history.reduce((sum, item) => sum + (item.opened_count || 0), 0);
   const avgOpenRate = totalDelivered > 0 ? ((totalOpened / totalDelivered) * 100).toFixed(1) : '0.0';
-
-  if (loading) {
-    return (
-      <div className="bg-white rounded-2xl p-12 border border-slate-200 text-center">
-        <RefreshCw className="w-8 h-8 text-indigo-500 animate-spin mx-auto mb-3" />
-        <p className="text-sm font-medium text-slate-500">Loading broadcast history & metrics...</p>
-      </div>
-    );
-  }
 
   return (
     <div className="space-y-6">
@@ -158,7 +151,7 @@ export default function SentHistoryTab() {
             <Filter className="w-3.5 h-3.5 mr-1" />
             App:
           </span>
-          {(['all', 'customer', 'partner'] as const).map((app) => (
+          {NOTIFICATION_APP_FILTERS.map((app) => (
             <button type="button"
               key={app}
               onClick={() => setAppFilter(app)}
@@ -256,16 +249,10 @@ export default function SentHistoryTab() {
 
                       <td className="py-3.5 px-4 text-right text-slate-500 whitespace-nowrap">
                         <div>
-                          {new Date(item.sent_at || item.created_at).toLocaleDateString(undefined, {
-                            month: 'short',
-                            day: 'numeric'
-                          })}
+                          {new Date(item.sent_at || item.created_at).toLocaleDateString(undefined, DATE_DAY_MONTH)}
                         </div>
                         <div className="text-[10px]">
-                          {new Date(item.sent_at || item.created_at).toLocaleTimeString([], {
-                            hour: '2-digit',
-                            minute: '2-digit'
-                          })}
+                          {new Date(item.sent_at || item.created_at).toLocaleTimeString([], TIME_SHORT)}
                         </div>
                       </td>
 

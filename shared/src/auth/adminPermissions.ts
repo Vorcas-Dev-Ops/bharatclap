@@ -51,6 +51,48 @@ export const ADMIN_ROLES = [
 
 export type AdminRole = (typeof ADMIN_ROLES)[number];
 
+/**
+ * Every role that identifies an ADMIN session, as it appears in a token's
+ * `role` claim.
+ *
+ * The four roles above are the `admin_role` — what the account is allowed to
+ * DO. `admin` is the generic admin role that predates them and still
+ * identifies an admin session. auth-service (two files), the admin-service
+ * middleware and the api-gateway each used to spell this list out themselves,
+ * and the copies drifted.
+ */
+export const ADMIN_SESSION_ROLES = ['admin', ...ADMIN_ROLES] as const;
+
+/**
+ * True when `role` — a token's `role` claim — identifies an admin session.
+ *
+ * The comparison is exact, not case-folded: the caller decides how the claim
+ * is normalised, so this helper cannot widen an allowlist on its own.
+ */
+export const isAdminSessionRole = (role?: string | null): boolean =>
+  !!role && (ADMIN_SESSION_ROLES as readonly string[]).includes(role);
+
+/**
+ * The role spellings that identify an admin PRINCIPAL, as opposed to an admin
+ * session.
+ *
+ * `super_admin` predates the sub-roles and still turns up in a token's `role`
+ * claim, so a principal check has to accept it. This list is deliberately
+ * narrower than ADMIN_SESSION_ROLES: a check that only asks "is this an admin
+ * principal?" must not start accepting a sub-role as one, because a sub-role
+ * is a scope and the principal check is the gate in front of it.
+ */
+export const GENERIC_ADMIN_ROLES = ['admin', 'super_admin'] as const;
+
+/**
+ * True when `role` identifies an admin principal.
+ *
+ * The comparison is exact, not case-folded: the caller decides how the claim
+ * is normalised, so this helper cannot widen an allowlist on its own.
+ */
+export const isGenericAdminRole = (role?: string | null): boolean =>
+  !!role && (GENERIC_ADMIN_ROLES as readonly string[]).includes(role);
+
 export const PERMISSION_MATRIX: Record<string, Record<string, string[]>> = {
   super_admin: {
     '*': ['*'],
@@ -68,6 +110,28 @@ export const PERMISSION_MATRIX: Record<string, Record<string, string[]>> = {
     payments: ['view'],
     refunds: ['view'],
     wallet: ['view'],
+    // The catalog surfaces (services, accessories, timeslot rules, offers,
+    // banners) and the fee/commission engine. They used to be reachable by
+    // every admin with an assigned sub-role, so the sidebar had to invent its
+    // own key for them; spelling the cells out here lets the UI and the API
+    // agree on one name.
+    catalog: ['view', 'update'],
+    fee_rules: ['view', 'update'],
+    notifications: ['view', 'update'],
+    subscription: ['view'],
+    // Live Support & Chat. The admin BFF gates this surface with the
+    // PascalCase CHAT_VIEW / CHAT_INTERVENE keys; the underlying
+    // booking-service routes are gated with these dotted cells, so the API
+    // and the control plane cannot disagree about who may intervene.
+    //   CHAT_VIEW     -> operations_admin, support_admin
+    //   CHAT_INTERVENE-> operations_admin only
+    //   CHAT_MODERATE -> no sub-role holds it (super_admin only, by wildcard)
+    chat: ['view', 'intervene'],
+    // Support tickets. The admin panel resolves them under the same
+    // Live Support surface as the chat, so the two roles that may open that
+    // panel (operations_admin, support_admin) are the two that may read and
+    // resolve a ticket. finance_admin holds neither.
+    complaints: ['view', 'update'],
   },
   finance_admin: {
     users: ['view'],
@@ -93,12 +157,30 @@ export const PERMISSION_MATRIX: Record<string, Record<string, string[]>> = {
       'invoices_view',
       'reconciliation_view',
     ],
+    // The fee/commission engine is money, so finance holds it. The catalog
+    // proper (services, accessories, offers, banners) it does not.
+    fee_rules: ['view', 'update'],
+    notifications: ['view'],
+    // Reports export customer and revenue data. The admin BFF gates the
+    // Reports page with REPORT_EXPORT, which only finance_admin and
+    // super_admin hold; the dotted cell mirrors that ceiling.
+    reports: ['view'],
   },
   support_admin: {
     users: ['view'],
     bookings: ['view'],
     providers: ['view'],
     refunds: ['view'],
+    catalog: ['view', 'update'],
+    fee_rules: ['view'],
+    notifications: ['view'],
+    subscription: ['view'],
+    // CHAT_VIEW parity with the admin BFF. support_admin may READ the
+    // conversation list but may not intervene or moderate — the same split the
+    // PascalCase ceiling draws (support_admin holds CHAT_VIEW, not
+    // CHAT_INTERVENE / CHAT_MODERATE).
+    chat: ['view'],
+    complaints: ['view', 'update'],
   },
 };
 
@@ -460,4 +542,166 @@ export const requirePermission = (permission: AdminPermission) => {
 
     next();
   };
+};
+
+// ─── The one resolution used by every admin surface ────────────────────────
+//
+// Two vocabularies exist (dotted `resource:action` and the BFF PascalCase
+// enum) and two consumers existed for each of them: the API guards, which
+// resolve a single permission at request time, and the admin sidebar, which
+// used to carry a THIRD, hand-written copy of the role rules. That third copy
+// is what drifted: the sidebar offered pages whose API answered 403, and it
+// hid pages whose API would have allowed them.
+//
+// The helpers below are the single resolution both consumers use. They live
+// here, next to the matrix they read, so a role change cannot leave a second
+// opinion lying around in the UI.
+
+/**
+ * Permissions that only the wildcard ceiling holds.
+ *
+ * `admin_management:*` is reachable by every super_admin through the wildcard
+ * row but is spelled out in no role row, so it would be invisible to any
+ * consumer that expands the matrix into a concrete list. Listing it here
+ * keeps the expansion exhaustive without weakening the grant rules (an
+ * explicit `admin_management:*` grant is still refused for every role, which
+ * is what `grantWithinRoleCeiling` decides).
+ *
+ * `wallet:freeze_wallet` / `wallet:unfreeze_wallet` are in the same position:
+ * provider-service exposes the two endpoints, no sub-role row grants them,
+ * and only the wildcard ceiling (super_admin) may call them. They are spelled
+ * out here so the UI can ASK for them — the admin partners table used to offer
+ * a "Freeze / Unfreeze Wallet (Super Admin Only)" button to every admin who
+ * could see the table, and the request then answered 403 for everyone but a
+ * super_admin.
+ */
+export const SUPER_ADMIN_ONLY_PERMISSIONS = [
+  'admin_management:view',
+  'admin_management:create',
+  'admin_management:edit',
+  'admin_management:deactivate',
+  'wallet:freeze_wallet',
+  'wallet:unfreeze_wallet',
+  // Deleting a customer account. The admin BFF keeps the equivalent
+  // PascalCase key (CUSTOMER_DELETE) out of every sub-role ceiling as well,
+  // so both vocabularies say the same thing: only super_admin may delete.
+  'users:delete',
+  // Moderating a chat conversation. CHAT_MODERATE is in the BFF enum but in
+  // no sub-role ceiling, so the dotted cell mirrors that: super_admin only.
+  'chat:moderate',
+] as const;
+
+/**
+ * Every `resource:action` cell the matrix knows about.
+ *
+ * This is the catalogue a consumer resolves against. A permission that is not
+ * in it belongs to no role, so no admin — not even a super_admin, whose
+ * wildcard is expanded into this catalogue — holds it. That is deliberate: it
+ * turns a typo in a permission name into an invisible entry instead of a
+ * silently over-permissive one.
+ */
+export const KNOWN_DOTTED_PERMISSIONS: readonly string[] = (() => {
+  const cells = new Set<string>();
+  for (const matrix of Object.values(PERMISSION_MATRIX)) {
+    for (const [resource, actions] of Object.entries(matrix)) {
+      if (resource === '*') continue;
+      for (const action of actions) cells.add(`${resource}:${action}`);
+    }
+  }
+  for (const permission of SUPER_ADMIN_ONLY_PERMISSIONS) cells.add(permission);
+  return [...cells].sort();
+})();
+
+/**
+ * True when the role's CEILING holds `permission`.
+ *
+ * Accepts either vocabulary. An unknown or unassigned role is DENIED — never
+ * escalated to a "least privileged" role — and a permission no role holds is
+ * denied for everyone except a wildcard ceiling, which is the whole point of
+ * the wildcard.
+ */
+export const adminRoleAllows = (
+  adminRole: string | undefined | null,
+  permission: string
+): boolean => {
+  const role = (adminRole || '').toLowerCase();
+  if (!role) return false; // unassigned admin → deny
+  const matrix = PERMISSION_MATRIX[role];
+  if (!matrix) return false; // unknown role → deny
+
+  // BFF (PascalCase) vocabulary.
+  const ceiling = ROLE_PERMISSION_CEILING[role] || [];
+  if (ceiling.includes(permission as AdminPermission)) return true;
+
+  // Dotted (canonical) vocabulary.
+  if (permission.includes(':')) {
+    if (matrix['*'] && matrix['*'].includes('*')) return true;
+    const [resource, action] = permission.split(':');
+    const allowed = matrix[resource];
+    return !!allowed && (allowed.includes(action) || allowed.includes('*'));
+  }
+
+  return false;
+};
+
+/**
+ * The permissions an admin actually holds: the role ceiling narrowed by the
+ * per-admin grant list.
+ *
+ * This is what a consumer that cannot call the API per menu item needs — the
+ * admin sidebar, for one. It is the same computation the request-time guards
+ * perform, resolved once, so the UI and the API cannot disagree about what a
+ * given admin may see.
+ *
+ * A wildcard ceiling is expanded into the concrete catalogue rather than
+ * reported as `*`, so membership is an exact test: a permission that no role
+ * spells out is held by nobody.
+ */
+export const effectiveAdminPermissions = (
+  identity: AdminIdentity | null | undefined
+): string[] => {
+  if (!identity) return [];
+  const role = (identity.admin_role || '').toLowerCase();
+  const matrix = PERMISSION_MATRIX[role];
+  if (!matrix) return []; // unknown role → holds nothing
+
+  const raw = Array.isArray(identity.permissions) ? identity.permissions : [];
+  const grants = raw.filter((g): g is string => typeof g === 'string');
+  const narrowing = grants.length > 0 && !grants.some(isWildcardGrant);
+
+  const grantAllowsDotted = (permission: string): boolean => {
+    if (!narrowing) return true; // no grant list, or a wildcard → ceiling alone
+    const [resource, action] = permission.split(':');
+    return grants.some((g) => {
+      const [grantResource, grantAction] = g.split(':');
+      return (
+        (grantResource === '*' || grantResource === resource) &&
+        (grantAction === '*' || grantAction === action)
+      );
+    });
+  };
+
+  const out = new Set<string>();
+
+  // Dotted (canonical) vocabulary.
+  const ceilingCells: string[] = [];
+  if (matrix['*'] && matrix['*'].includes('*')) {
+    ceilingCells.push(...KNOWN_DOTTED_PERMISSIONS);
+  } else {
+    for (const [resource, actions] of Object.entries(matrix)) {
+      if (resource === '*') continue;
+      for (const action of actions) ceilingCells.push(`${resource}:${action}`);
+    }
+  }
+  for (const cell of ceilingCells) {
+    if (grantAllowsDotted(cell)) out.add(cell);
+  }
+
+  // BFF (PascalCase) vocabulary.
+  for (const key of ROLE_PERMISSION_CEILING[role] || []) {
+    const dotted = ADMIN_PERMISSION_CANONICAL_GRANT[key];
+    if (grantAllows(grants, key, dotted)) out.add(key);
+  }
+
+  return [...out].sort();
 };

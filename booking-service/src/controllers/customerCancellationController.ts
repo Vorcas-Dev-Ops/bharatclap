@@ -1,8 +1,8 @@
 import { Request, Response, NextFunction } from 'express';
 import { BookingRepository } from '../repositories/bookingRepository';
-import { sendSuccess, sendError, ErrorCodes, NotFoundError, BusinessError, getInternalServiceKey } from '@bharatclap/shared';
+import { sendSuccess, sendError, ErrorCodes, NotFoundError, BusinessError, getInternalServiceKey, withTransaction, isPreAssignmentStatus } from '@bharatclap/shared';
 import { getDb } from '../config/db';
-import { triggerRefundEvaluationInternal, sendNotification, sendProviderNotification } from '../utils/internalApi';
+import { sendNotification, sendProviderNotification, cleanupBookingTrackingInternal } from '../utils/internalApi';
 import { BookingAmendmentRepository } from '../repositories/bookingAmendmentRepository';
 import { onBookingCancelled } from '../utils/maskingLifecycleHooks';
 import { SlotHoldService } from '../services/slotHoldService';
@@ -100,34 +100,59 @@ export const handleCustomerCancellation = async (req: Request, res: Response, ne
     }
 
     // Rule 1: Before Provider Accepted -> Free Cancellation
-    if (['pending', 'provider_searching', 'unassigned_timeout', 'no_availability'].includes(currentStatus)) {
-      const updated = await BookingRepository.atomicCancel(
-        booking.id,
-        booking.version,
-        'customer',
-        reason || 'Cancelled by customer before provider acceptance',
-        cancelCategory
-      );
+    if (isPreAssignmentStatus(currentStatus)) {
+      const db = getDb();
+
+      // Atomic: status CAS + refund evaluation outbox in ONE transaction.
+      // The outbox poller delivers to refund-service; a crash cannot lose the refund.
+      const updated = await withTransaction(db, async (client: any) => {
+        const cancelRes = await client.query(
+          `UPDATE booking.bookings
+           SET status = 'cancelled',
+               cancelled_by = 'customer',
+               cancel_reason = $3,
+               cancel_reason_category = $4,
+               cancelled_at = NOW(),
+               version = version + 1,
+               updated_at = NOW()
+           WHERE (id = public.try_uuid($1) OR legacy_mongo_id = $1 OR booking_id = $1)
+             AND version = $2
+           RETURNING id, booking_id, user_id`,
+          [
+            booking.id,
+            booking.version,
+            reason || 'Cancelled by customer before provider acceptance',
+            cancelCategory,
+          ]
+        );
+        if (cancelRes.rows.length === 0) return null;
+
+        // Refund evaluation outbox — unified event_id with admin cancel path.
+        if (isPaid) {
+          await client.query(
+            `INSERT INTO booking.refund_evaluation_outbox
+               (event_id, booking_id, reason, status)
+             VALUES ($1, $2::uuid, 'CUSTOMER_CANCELLATION', 'PENDING')
+             ON CONFLICT (event_id) DO NOTHING`,
+            [`refund_${booking.id}`, booking.id]
+          );
+        }
+
+        return BookingRepository.findById(cancelRes.rows[0].id);
+      });
 
       if (!updated) {
         throw new BusinessError('Booking was modified concurrently, please refresh and retry', ErrorCodes.VERSION_CONFLICT);
       }
 
-      // Number masking: cancel any live call session
+      // Post-commit side effects (non-critical, fire-and-forget)
       onBookingCancelled(updated.id);
-
-      // Release the reserved slot with the booking
       await SlotHoldService.releaseForBooking(updated.id, 'cancelled:before_acceptance').catch(() => {});
-
-      // Waive any unpaid amendment deltas so no collection job picks them up
-      // after the cancel (paid deltas are refunded via refund evaluation).
       await BookingAmendmentRepository.waiveOpenDeltas(String(booking.id), 'booking_cancelled').catch(() => {});
 
-      // Trigger full refund for paid bookings
-      if (isPaid) {
-        triggerRefundEvaluationInternal(String(booking.id), 'CUSTOMER_CANCELLATION')
-          .catch(err => console.error('[CANCELLATION] Refund evaluation failed:', err?.message));
-      }
+      // Tracking cleanup: end the booking's tracking room and evict sockets.
+      cleanupBookingTrackingInternal(String(updated.id))
+        .catch(err => console.error('[CANCELLATION] Tracking cleanup failed:', err?.message));
 
       sendNotification(
         String(booking.user_id), 'Booking Cancelled',
@@ -162,46 +187,81 @@ export const handleCustomerCancellation = async (req: Request, res: Response, ne
         throw e;
       }
 
-      // CAS (version + cancellable status): a second cancel returns null -> 409,
-      // so no double refund evaluation and no double fee.
-      const updated = await BookingRepository.atomicCancel(
-        booking.id,
-        booking.version,
-        'customer',
-        reason || 'Cancelled by customer after provider acceptance',
-        cancelCategory
-      );
+      const db = getDb();
+
+      // Atomic: status CAS + refund evaluation outbox + lead refund outbox in
+      // ONE transaction. A crash cannot lose the refund or the lead credit.
+      // refund_evaluation_outbox uses 'refund_<id>' (one per booking); lead
+      // uses '<booking_id>:<provider_id>' (one per provider). Even if admin
+      // cancel races with this path, each provider gets at most one credit.
+      const updated = await withTransaction(db, async (client: any) => {
+        const cancelRes = await client.query(
+          `UPDATE booking.bookings
+           SET status = 'cancelled',
+               cancelled_by = 'customer',
+               cancel_reason = $3,
+               cancel_reason_category = $4,
+               cancellation_fee = $5,
+               cancelled_at = NOW(),
+               version = version + 1,
+               updated_at = NOW()
+           WHERE (id = public.try_uuid($1) OR legacy_mongo_id = $1 OR booking_id = $1)
+             AND version = $2
+           RETURNING id, booking_id, user_id`,
+          [
+            booking.id,
+            booking.version,
+            reason || 'Cancelled by customer after provider acceptance',
+            cancelCategory,
+            cancellationFee,
+          ]
+        );
+        if (cancelRes.rows.length === 0) return null;
+
+        // Refund evaluation outbox — unified event_id with admin cancel path.
+        if (isPaid) {
+          await client.query(
+            `INSERT INTO booking.refund_evaluation_outbox
+               (event_id, booking_id, reason, cancellation_fee, status)
+             VALUES ($1, $2::uuid, 'CUSTOMER_CANCELLATION', $3, 'PENDING')
+             ON CONFLICT (event_id) DO NOTHING`,
+            [`refund_${booking.id}`, booking.id, cancellationFee]
+          );
+        }
+
+        // Lead refund outbox — keyed on booking_id:provider_id so each
+        // provider on a multi-assignment booking gets exactly one credit.
+        if (booking.provider_id) {
+          await client.query(
+            `INSERT INTO booking.lead_refund_outbox
+               (event_id, booking_id, provider_id, amount, reason, status)
+             VALUES ($1, $2::uuid, $3::uuid, $4, $5, 'PENDING')
+             ON CONFLICT (event_id) DO NOTHING`,
+            [
+              `${booking.id}:${booking.provider_id}`,
+              booking.id,
+              booking.provider_id,
+              booking.payable_amount || 0,
+              reason || 'Customer cancelled after acceptance',
+            ]
+          );
+        }
+
+        return BookingRepository.findById(cancelRes.rows[0].id);
+      });
 
       if (!updated) {
         throw new BusinessError('Booking was modified concurrently, please refresh and retry', ErrorCodes.VERSION_CONFLICT);
       }
 
-      // Number masking: cancel any live call session
+      // Post-commit side effects (non-critical, fire-and-forget)
       onBookingCancelled(updated.id);
-
       await SlotHoldService.releaseForBooking(updated.id, 'cancelled:after_acceptance').catch(() => {});
-
-      // Waive any unpaid amendment deltas (paid deltas ride the refund
-      // evaluation below as independent per-delta refund rows).
       await BookingAmendmentRepository.waiveOpenDeltas(String(booking.id), 'booking_cancelled').catch(() => {});
 
-      const db = getDb();
-
-      // Persist the resolved cancellation fee on booking (0 inside the grace window).
-      await db.query(
-        `UPDATE booking.bookings SET cancellation_fee = $1, updated_at = NOW() WHERE id = $2`,
-        [cancellationFee, booking.id]
-      ).catch(() => {});
-
-      // Trigger the refund (amount minus fee) for paid bookings through the single
-      // internal path. A stable idempotency key + the atomicCancel CAS make a
-      // repeated cancel a no-op (no second refund evaluation). Fee 0 keeps the
-      // full-refund payload byte-for-byte identical.
-      if (isPaid) {
-        const refundKey = `${booking.id}:CUSTOMER_CANCELLATION`;
-        triggerRefundEvaluationInternal(String(booking.id), 'CUSTOMER_CANCELLATION', refundKey, cancellationFee)
-          .catch(err => console.error('[CANCELLATION] Refund evaluation failed:', err?.message));
-      }
+      // Tracking cleanup: end the booking's tracking room and evict sockets.
+      cleanupBookingTrackingInternal(String(updated.id))
+        .catch(err => console.error('[CANCELLATION] Tracking cleanup failed:', err?.message));
 
       // Release provider
       if (booking.provider_id) {
@@ -212,20 +272,6 @@ export const handleCustomerCancellation = async (req: Request, res: Response, ne
         }, {
           headers: { 'x-internal-service-key': getInternalServiceKey() }
         }).catch(e => console.error('[CANCELLATION] Failed to release provider:', e.message));
-
-        // Lead refund outbox
-        await db.query(
-          `INSERT INTO booking.lead_refund_outbox (event_id, booking_id, provider_id, amount, reason, status)
-           VALUES ($1, $2, $3::uuid, $4, $5, 'PENDING')
-           ON CONFLICT (event_id) DO NOTHING`,
-          [
-            `refund_${booking.id}`,
-            booking.id,
-            booking.provider_id,
-            booking.payable_amount || 0,
-            reason || 'Customer cancelled after acceptance'
-          ]
-        ).catch(err => console.error('[CANCELLATION] Lead refund outbox error:', err.message));
 
         sendProviderNotification(
           String(booking.provider_id),

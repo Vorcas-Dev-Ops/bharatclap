@@ -2,6 +2,7 @@ import { Response } from 'express';
 import { AuthRequest } from '../../middleware/authMiddleware';
 import { mapBookingRow } from '../../repositories/bookingRepository';
 import { getDb } from '../../config/db';
+import { OPEN_PAYMENT_STATUSES, sqlPaymentStatusList } from '@bharatclap/shared';
 
 /**
  * Admin "Booking Payments" report — read-only, booking-centric.
@@ -91,7 +92,7 @@ function buildClassifiedCte(methodCond: string, searchCond: string): string {
              sh.slot_date AS slot_hold_date, sh.slot AS slot_hold_slot, sh.expires_at AS slot_hold_expires_at,
              sh.released_at AS slot_hold_released_at,
              EXISTS (SELECT 1 FROM payment.payments pay
-                     WHERE pay.booking_id = b.id AND pay.payment_status IN ('Created','Attempted','Authorized')) AS payment_attempt_open,
+                     WHERE pay.booking_id = b.id AND pay.payment_status IN (${sqlPaymentStatusList(OPEN_PAYMENT_STATUSES)})) AS payment_attempt_open,
              -- online capture: ANY successful capture across all attempts, not the latest row
              EXISTS (SELECT 1 FROM payment.payments cap
                      WHERE cap.booking_id = b.id AND cap.payment_status = 'Captured') AS has_capture,

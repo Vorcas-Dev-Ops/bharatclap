@@ -128,7 +128,7 @@ router.post('/deletion/verify-otp', deletionVerifyLimiter, verifyWebDeletionOtp)
 router.post('/deletion/initiate', optionalProtectStrict, initiateAccountDeletion);
 router.get('/deletion/status/:requestId', optionalProtectStrict, getDeletionStatus);
 router.get('/internal/users/:userId/deletion-status', internalAuth, getUserDeletionStatusInternal);
-router.get('/admin/deletion-requests', protect, admin, getAdminDeletionRequests);
+router.get('/admin/deletion-requests', protect, admin, checkPermission('users', 'view'), getAdminDeletionRequests);
 router.post('/admin/deletion-requests/:requestId/financial-action', protect, admin, adminClearFinancialAction);
 
 router.get('/me', protect, getMe);
@@ -169,8 +169,17 @@ router.post('/verify-otp', otpLimiter, validate(verifyOtpSchema), verifyOtp);
 router.post('/forgot-password', otpLimiter, otpAbuseProtection, validate(forgotPasswordSchema), forgotPassword);
 router.post('/verify-reset-otp', otpLimiter, validate(verifyResetOtpSchema), verifyResetOtp);
 router.post('/reset-password', otpLimiter, validate(resetPasswordSchema), resetPassword);
-router.put('/:id', protect, admin, updateUser);
-router.delete('/:id', protect, admin, deleteUser);
+// Editing a customer account is an admin write, and `updateUser` can also
+// touch `role`, `status` and `password` — so it is a privilege-escalation
+// surface, not a profile edit. It therefore carries a matrix cell instead of
+// the bare `admin` guard it used to have (which meant "ANY admin sub-role,
+// including support_admin, could rewrite any account's password").
+// `users:update` is operations_admin + super_admin.
+router.put('/:id', protect, admin, checkPermission('users', 'update'), updateUser);
+// Deleting a customer account is stricter still: `users:delete` is held by no
+// sub-role, so only the super_admin wildcard ceiling reaches it. The admin BFF
+// draws the same line (CUSTOMER_DELETE is in no sub-role ceiling).
+router.delete('/:id', protect, admin, checkPermission('users', 'delete'), deleteUser);
 
 // Admin Login (public, rate-limited)
 router.post('/admin/login', otpLimiter, adminLogin);

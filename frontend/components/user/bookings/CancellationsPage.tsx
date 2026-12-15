@@ -23,6 +23,7 @@ import {
 } from "lucide-react";
 import { message } from "antd";
 import Link from "next/link";
+import { DATE_MEDIUM, TIME_SHORT } from '@/lib/format';
 
 interface Booking {
   _id: string;
@@ -126,7 +127,7 @@ const CancellationsPage = () => {
           <div>
             <p className="text-xs font-bold text-slate-800 leading-none mb-1">Cancelled</p>
             <p className="text-[10px] font-medium text-slate-400">
-              {cancelledDate.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}, {cancelledDate.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' })}
+              {cancelledDate.toLocaleDateString('en-GB', DATE_MEDIUM)}, {cancelledDate.toLocaleTimeString('en-US', TIME_SHORT)}
             </p>
           </div>
         </div>
@@ -275,7 +276,7 @@ const CancellationsPage = () => {
                                 <div className="space-y-1.5">
                                   <div className="flex items-center gap-2 text-[11px] font-semibold text-slate-500">
                                     <CalendarIcon size={12} className="text-slate-400" />
-                                    {new Date(booking.scheduled_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}, {booking.booking_time}
+                                    {new Date(booking.scheduled_at).toLocaleDateString('en-GB', DATE_MEDIUM)}, {booking.booking_time}
                                   </div>
                                   <div className="flex items-center gap-2 text-[11px] font-semibold text-slate-500 truncate max-w-[180px]">
                                     <MapPin size={12} className="text-slate-400 flex-shrink-0" />
@@ -316,7 +317,7 @@ const CancellationsPage = () => {
                               <div className="space-y-4">
                                 <div>
                                   <p className="text-[10px] font-bold text-slate-500 mb-1">Refunded On</p>
-                                  <p className="text-xs font-bold text-slate-800">{booking.refund_processed_at ? new Date(booking.refund_processed_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : 'Recently'}</p>
+                                  <p className="text-xs font-bold text-slate-800">{booking.refund_processed_at ? new Date(booking.refund_processed_at).toLocaleDateString('en-GB', DATE_MEDIUM) : 'Recently'}</p>
                                 </div>
                                 <div>
                                   <p className="text-[10px] font-bold text-slate-500 mb-1">Refund ID</p>
@@ -327,7 +328,7 @@ const CancellationsPage = () => {
                               <div className="space-y-4">
                                 <div>
                                   <p className="text-[10px] font-bold text-slate-500 mb-1">Refund Attempted On</p>
-                                  <p className="text-xs font-bold text-rose-600">{expectedDate.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}</p>
+                                  <p className="text-xs font-bold text-rose-600">{expectedDate.toLocaleDateString('en-GB', DATE_MEDIUM)}</p>
                                 </div>
                                 <div>
                                   <p className="text-[10px] font-bold text-slate-500 mb-1">Reason</p>
@@ -338,11 +339,11 @@ const CancellationsPage = () => {
                               <div className="space-y-4">
                                 <div>
                                   <p className="text-[10px] font-bold text-slate-500 mb-1">Refund Initiated</p>
-                                  <p className="text-xs font-bold text-slate-800">{cancelledDate.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}</p>
+                                  <p className="text-xs font-bold text-slate-800">{cancelledDate.toLocaleDateString('en-GB', DATE_MEDIUM)}</p>
                                 </div>
                                 <div>
                                   <p className="text-[10px] font-bold text-slate-500 mb-1">Expected By</p>
-                                  <p className="text-xs font-bold text-slate-800">{expectedDate.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}</p>
+                                  <p className="text-xs font-bold text-slate-800">{expectedDate.toLocaleDateString('en-GB', DATE_MEDIUM)}</p>
                                 </div>
                               </div>
                             )}

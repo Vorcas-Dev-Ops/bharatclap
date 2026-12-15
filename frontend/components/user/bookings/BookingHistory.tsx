@@ -29,6 +29,7 @@ import { hasStoredSession } from "@/utils/sessionToken";
 import LiveChatWidget from "@/components/chat/LiveChatWidget";
 import BookingCustomerAmendments from "./BookingCustomerAmendments";
 import UserRecurringPlans from "./UserRecurringPlans";
+import { DATE_MEDIUM, TIME_SHORT } from '@/lib/format';
 
 interface Booking {
   _id: string;
@@ -509,7 +510,7 @@ const BookingHistory = () => {
                     <div className="flex items-center gap-2 flex-wrap px-5 py-2.5 border-y border-slate-50 bg-slate-50/40 text-[11px] font-bold text-slate-500">
                       <span className="flex items-center gap-1">
                         <Calendar size={11} className="text-blue-400" />
-                        {new Date(booking.scheduled_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}
+                        {new Date(booking.scheduled_at).toLocaleDateString('en-GB', DATE_MEDIUM)}
                       </span>
                       <span className="text-slate-200">·</span>
                       <span className="flex items-center gap-1">
@@ -563,7 +564,7 @@ const BookingHistory = () => {
                             </span>
                             {(booking as any).estimatedArrivalTime && (
                               <span className="text-[10px] font-black text-blue-600 bg-blue-50 px-2 py-0.5 rounded-md border border-blue-100">
-                                ETA: {new Date((booking as any).estimatedArrivalTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                                ETA: {new Date((booking as any).estimatedArrivalTime).toLocaleTimeString([], TIME_SHORT)}
                               </span>
                             )}
                           </div>
@@ -1126,7 +1127,7 @@ const BookingHistory = () => {
             const v = (b as any)[k];
             if (v) {
               const d = new Date(v);
-              if (!Number.isNaN(d.getTime())) return d.toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" });
+              if (!Number.isNaN(d.getTime())) return d.toLocaleTimeString("en-IN", TIME_SHORT);
             }
           }
           return "";

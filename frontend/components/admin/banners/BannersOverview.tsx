@@ -26,6 +26,7 @@ import ConfirmationModal from "../common/ConfirmationModal";
 import { API_URL, apiClient } from "@/config/api";
 import { handleAuthenticationFailure } from "@/utils/auth";
 import { authHeaders } from "@/utils/sessionToken";
+import ServiceIconsLoader from '@/components/common/ServiceIconsLoader';
 
 export default function BannersOverview() {
   const [banners, setBanners] = useState<Banner[]>([]);
@@ -470,7 +471,7 @@ export default function BannersOverview() {
       {/* ── Banners Grid ──────────────────────────────────────────────── */}
       {loading ? (
         <div className="py-20 text-center text-gray-400">
-          <div className="inline-block animate-spin rounded-full h-8 w-8 border-4 border-blue-600 border-t-transparent mb-3" />
+          <ServiceIconsLoader size={56} className="mb-3" />
           <p className="text-xs font-bold">Loading banners...</p>
         </div>
       ) : filteredBanners.length > 0 ? (

@@ -1,52 +1,33 @@
+// ponytail: the connection mechanics live in @bharatclap/shared — this file
+// keeps only the notification-service connection policy: the env var priority,
+// the service label and the shorter retry budget used in the log lines.
 import { Pool } from 'pg';
-import { createPgPool, equalJitterDelayMs, sleep } from '@bharatclap/shared';
-
-/**
- * Jittered exponential backoff for the startup connection retry.
- *
- * Every service starts at the same moment, so a fixed delay would make them
- * all reconnect to Postgres in lockstep. The value is memoised per attempt so
- * the logged delay is the delay that is actually waited.
- */
-const connectBackoffCache = new Map<number, number>();
-const connectBackoffMs = (attempt: number, baseMs: number): number => {
-  const cached = connectBackoffCache.get(attempt);
-  if (cached !== undefined) return cached;
-  const value = equalJitterDelayMs(attempt - 1, baseMs, baseMs * 8);
-  connectBackoffCache.set(attempt, value);
-  return value;
-};
+import {
+  connectDbWithRetry,
+  createPgPool,
+  resolvePgConnectionString,
+} from '@bharatclap/shared';
 
 let pool: Pool;
 
-export const connectDB = async (retries = 3, delayMs = 1500): Promise<Pool> => {
+/** notification-service prefers DATABASE_URL over PG_URI. */
+const ENV_PRIORITY = ['DATABASE_URL', 'PG_URI'];
+
+const getPool = (): Pool => {
   if (!pool) {
-    const connectionString = process.env.DATABASE_URL || process.env.PG_URI || 'postgresql://postgres:postgres@127.0.0.1:5432/bharatclap_migration_test';
-    pool = createPgPool({ connectionString });
-  }
-  for (let attempt = 1; attempt <= retries; attempt++) {
-    try {
-      const client = await pool.connect();
-      const res = await client.query('SELECT current_database() AS db');
-      client.release();
-      console.log(`[NOTIFICATION-SERVICE] ✅ PostgreSQL Connected: ${res.rows[0].db}`);
-      return pool;
-    } catch (error: any) {
-      if (attempt === retries) {
-        console.error(`[NOTIFICATION-SERVICE] ❌ PostgreSQL Connection Error: ${error.message}`);
-        throw error;
-      }
-      console.warn(`[NOTIFICATION-SERVICE] ⚠️ PostgreSQL connection attempt ${attempt}/${retries} failed (${error.message}). Retrying in ${connectBackoffMs(attempt, delayMs)}ms...`);
-      await sleep(connectBackoffMs(attempt, delayMs));
-    }
+    pool = createPgPool({
+      connectionString: resolvePgConnectionString({ envPriority: ENV_PRIORITY }),
+    });
   }
   return pool;
 };
 
-export const getDb = (): Pool => {
-  if (!pool) {
-    const connectionString = process.env.DATABASE_URL || process.env.PG_URI || 'postgresql://postgres:postgres@127.0.0.1:5432/bharatclap_migration_test';
-    pool = createPgPool({ connectionString });
-  }
-  return pool;
-};
+export const connectDB = async (retries = 3, delayMs = 1500): Promise<Pool> =>
+  connectDbWithRetry({
+    serviceName: 'NOTIFICATION-SERVICE',
+    getPool,
+    retries,
+    delayMs,
+  });
+
+export const getDb = (): Pool => getPool();

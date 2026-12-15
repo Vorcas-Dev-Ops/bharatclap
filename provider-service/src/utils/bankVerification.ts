@@ -1,4 +1,4 @@
-import { Pool } from 'pg';
+import { Pool, PoolClient } from 'pg';
 import { sendProviderNotification } from './internalApi';
 
 /**
@@ -53,7 +53,7 @@ export function extractFundAccountId(payload: any, validationEntity: any): strin
  * otherwise a permanently failing account is retried for ever. Shared by the
  * payout path that auto-creates a fund account and by the recheck job.
  */
-export async function recordValidationAttempt(pool: Pool, providerId: string): Promise<void> {
+export async function recordValidationAttempt(pool: Pool | PoolClient, providerId: string): Promise<void> {
   await pool.query(
     `UPDATE provider.provider_bank_details
      SET validation_attempt_count = validation_attempt_count + 1,

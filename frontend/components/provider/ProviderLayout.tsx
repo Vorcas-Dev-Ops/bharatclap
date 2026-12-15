@@ -11,6 +11,7 @@ import { API_URL, apiClient } from "@/config/api";
 import { connectSocket } from "@/services/socket";
 import { Sparkles, CreditCard, X, MapPinOff, AlertTriangle } from "lucide-react";
 import LiveChatWidget from "@/components/chat/LiveChatWidget";
+import ServiceIconsLoader from '@/components/common/ServiceIconsLoader';
 
 interface ProviderLayoutProps {
   children: React.ReactNode;
@@ -253,7 +254,7 @@ export default function ProviderLayout({ children }: ProviderLayoutProps) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-slate-50">
         <div className="flex flex-col items-center gap-4">
-          <div className="animate-spin rounded-full h-12 w-12 border-t-2 border-b-2 border-[#1D2B83]"></div>
+          <ServiceIconsLoader size={72} />
           <p className="text-slate-500 font-medium animate-pulse">
             Verifying access...
           </p>

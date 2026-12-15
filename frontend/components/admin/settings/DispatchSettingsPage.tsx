@@ -8,6 +8,7 @@ import {
 } from 'lucide-react';
 import { API_URL } from '@/config/api';
 import { authFetch } from '@/utils/authFetch';
+import { DATETIME_SHORT } from '@/lib/format';
 
 type EnforcementState = 'ACTIVE' | 'PAUSED';
 
@@ -71,9 +72,7 @@ const parseBoostBands = (raw: any): NewPartnerBoostBand[] => {
 };
 
 const formatAuditDate = (value: string) =>
-  new Date(value).toLocaleString('en-IN', {
-    day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit',
-  });
+  new Date(value).toLocaleString('en-IN', DATETIME_SHORT);
 
 const DispatchSettingsPage: React.FC = () => {
   const [settings, setSettings] = useState({

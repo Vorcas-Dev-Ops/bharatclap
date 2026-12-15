@@ -1,5 +1,6 @@
 import { Request, Response } from 'express';
 import { ServiceRepository } from '../repositories/serviceRepository';
+import { GenderPolicyError, parseGenderQuery, parseCatalogScope, listingAudience, readApplicability, creationApplicability } from '../utils/genderPolicy';
 import { CategoryRepository } from '../repositories/categoryRepository';
 import { SubServiceRepository } from '../repositories/subServiceRepository';
 import { getCache, setCache } from '../config/redis';
@@ -20,12 +21,21 @@ import { processAndStoreImage, deleteStoredImage, deleteMultipleStoredImages } f
 // @access  Public
 export const getServices = async (req: Request, res: Response): Promise<void> => {
   try {
-    const categoryId = req.query.category_id ? String(req.query.category_id) : 'all';
-    const gender = req.query.gender ? String(req.query.gender) : null;
+    const explicitGender = parseGenderQuery(req.query.gender, req.query);
+    const requestedCategoryId = parseCatalogScope(req.query.category_id);
+    const category = requestedCategoryId ? await CategoryRepository.findById(requestedCategoryId) : undefined;
+    if (requestedCategoryId && !category) {
+      res.status(404).json({ message: 'Category not found' });
+      return;
+    }
+    const categoryId = category?.id;
+    const adminView = res.locals.catalogAdminView === true;
+    const gender = listingAudience(explicitGender, category, adminView);
     const includeInactive = req.query.includeInactive === 'true';
-    
-    // Include includeInactive in cacheKey to prevent admin vs public cache collisions
-    const cacheKey = `catalog:services:cat:${categoryId}:gender:${gender ?? 'all'}:inactive:${includeInactive}`;
+    const page = Math.max(1, Math.floor(Number(req.query.page) || 1));
+    const limit = Math.max(1, Math.floor(Number(req.query.limit) || 100));
+    const version = await getCatalogVersion();
+    const cacheKey = `catalog:services:gender-v2:v${version}:cat:${categoryId ?? 'all'}:gender:${gender ?? 'all'}:inactive:${includeInactive}:admin:${adminView}:page:${page}:limit:${limit}`;
     const cachedData = await getCache(cacheKey);
 
     if (cachedData) {
@@ -33,12 +43,9 @@ export const getServices = async (req: Request, res: Response): Promise<void> =>
       return;
     }
 
-    const page = Number(req.query.page) || 1;
-    const limit = Number(req.query.limit) || 100;
-
     const services = await ServiceRepository.findServices({
-      categoryId: categoryId !== 'all' ? categoryId : undefined,
-      gender: gender && ['men', 'women'].includes(gender) ? gender : undefined,
+      categoryId,
+      gender,
       includeInactive,
       page,
       limit,
@@ -47,6 +54,10 @@ export const getServices = async (req: Request, res: Response): Promise<void> =>
     await setCache(cacheKey, services, 3600); // 1 hour TTL
     res.json(services);
   } catch (error: any) {
+    if (error instanceof GenderPolicyError) {
+      res.status(error.status).json({ message: error.message, code: error.code });
+      return;
+    }
     res.status(500).json({ message: error.message });
   }
 };
@@ -74,6 +85,10 @@ export const getServiceById = async (req: Request, res: Response): Promise<void>
     await setCache(cacheKey, service, 3600);
     res.json(service);
   } catch (error: any) {
+    if (error instanceof GenderPolicyError) {
+      res.status(error.status).json({ message: error.message, code: error.code });
+      return;
+    }
     res.status(500).json({ message: error.message });
   }
 };
@@ -164,6 +179,10 @@ export const getBookingOverviewBundle = async (req: Request, res: Response): Pro
     recordCacheMiss(cacheKey, Date.now() - startTime);
     res.json(bundle);
   } catch (error: any) {
+    if (error instanceof GenderPolicyError) {
+      res.status(error.status).json({ message: error.message, code: error.code });
+      return;
+    }
     res.status(500).json({ message: error.message });
   }
 };
@@ -198,7 +217,6 @@ export const createService = async (req: Request, res: Response): Promise<void> 
       duration,
       images,
       is_featured,
-      genderApplicability,
       status
     } = req.body;
 
@@ -207,6 +225,8 @@ export const createService = async (req: Request, res: Response): Promise<void> 
       res.status(400).json({ message: 'Category not found' });
       return;
     }
+
+    const genderApplicability = creationApplicability(readApplicability(req.body), categoryExists);
 
     const rawImagesList: string[] = Array.isArray(images)
       ? images
@@ -237,7 +257,7 @@ export const createService = async (req: Request, res: Response): Promise<void> 
         duration: Number(duration) || 0,
         images: processedImages,
         isFeatured: is_featured,
-        genderApplicability: genderApplicability || 'men',
+        genderApplicability,
         status,
       });
 
@@ -251,6 +271,10 @@ export const createService = async (req: Request, res: Response): Promise<void> 
       throw dbErr;
     }
   } catch (error: any) {
+    if (error instanceof GenderPolicyError) {
+      res.status(error.status).json({ message: error.message, code: error.code });
+      return;
+    }
     res.status(500).json({ message: error.message });
   }
 };
@@ -277,7 +301,6 @@ export const updateService = async (req: Request, res: Response): Promise<void> 
       duration,
       images,
       is_featured,
-      genderApplicability,
       status
     } = req.body;
 
@@ -291,8 +314,7 @@ export const updateService = async (req: Request, res: Response): Promise<void> 
       targetCategoryId = categoryExists.id;
     }
 
-    const normaliseGender = (g: string) => g === 'male' ? 'men' : g === 'female' ? 'women' : g === 'unisex' ? 'men' : g;
-    const gender = genderApplicability ? normaliseGender(genderApplicability) : undefined;
+    const gender = readApplicability(req.body);
 
     let processedImages: string[] | undefined = undefined;
     if (images !== undefined || req.body.image !== undefined) {
@@ -350,6 +372,10 @@ export const updateService = async (req: Request, res: Response): Promise<void> 
       throw dbErr;
     }
   } catch (error: any) {
+    if (error instanceof GenderPolicyError) {
+      res.status(error.status).json({ message: error.message, code: error.code });
+      return;
+    }
     res.status(500).json({ message: error.message });
   }
 };
@@ -376,6 +402,10 @@ export const deleteService = async (req: Request, res: Response): Promise<void> 
 
     res.json({ message: 'Service removed (soft delete) successfully' });
   } catch (error: any) {
+    if (error instanceof GenderPolicyError) {
+      res.status(error.status).json({ message: error.message, code: error.code });
+      return;
+    }
     res.status(500).json({ message: error.message });
   }
 };

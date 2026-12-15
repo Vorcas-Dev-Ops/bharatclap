@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
+import { isAxiosError } from 'axios';
 import {
   RefreshCw,
   Search,
@@ -17,6 +18,8 @@ import Button from '../common/Button';
 import ConfirmationModal from '../common/ConfirmationModal';
 import { apiClient } from '@/config/api';
 import { useDebounce } from '@/hooks/useDebounce';
+import ServiceIconsLoader from '@/components/common/ServiceIconsLoader';
+import { DATE_WEEKDAY_SHORT } from '@/lib/format';
 
 type HoldStatus = 'HELD' | 'BOOKED' | 'RELEASED' | 'EXPIRED';
 
@@ -78,7 +81,7 @@ const formatSlotDate = (value?: string): string => {
   if (!value) return 'Not scheduled';
   const parsed = new Date(`${value}T00:00:00`);
   if (Number.isNaN(parsed.getTime())) return value;
-  return parsed.toLocaleDateString('en-IN', { weekday: 'short', day: '2-digit', month: 'short', year: 'numeric' });
+  return parsed.toLocaleDateString('en-IN', DATE_WEEKDAY_SHORT);
 };
 
 const toLabel = (status: string): string =>
@@ -137,10 +140,11 @@ const SlotHoldsPanel: React.FC = () => {
         setTotal(payload.total || 0);
         setPages(payload.pages || 1);
         setError(null);
-      } catch (err: any) {
-        const status = err?.response?.status;
+      } catch (err) {
+        const response = isAxiosError<{ message?: string }>(err) ? err.response : undefined;
+        const status = response?.status;
         if (status !== 401 && status !== 403) {
-          setError(err?.response?.data?.message || 'Could not load slot holds');
+          setError(response?.data?.message || 'Could not load slot holds');
         }
       } finally {
         setLoading(false);
@@ -173,8 +177,9 @@ const SlotHoldsPanel: React.FC = () => {
         reason: action === 'release' ? 'Released from the slot holds console' : undefined,
       });
       await fetchHolds({ silent: true });
-    } catch (err: any) {
-      alert(err?.response?.data?.message || `Could not ${action === 'release' ? 'release' : 'book'} this slot`);
+    } catch (err) {
+      const response = isAxiosError<{ message?: string }>(err) ? err.response : undefined;
+      alert(response?.data?.message || `Could not ${action === 'release' ? 'release' : 'book'} this slot`);
     } finally {
       setConfirmTarget(null);
     }
@@ -233,9 +238,18 @@ const SlotHoldsPanel: React.FC = () => {
           </p>
         </div>
         <div className="flex items-center gap-2">
-          <span className="text-xs text-gray-400">
-            {refreshing ? 'Refreshing' : `Auto refresh every ${REFRESH_INTERVAL_MS / 1000}s`}
-          </span>
+          <div className="flex h-14 min-w-40 items-center justify-end gap-2">
+            {refreshing ? (
+              <>
+                <ServiceIconsLoader size={56} label="Refreshing slot holds" />
+                <span aria-hidden="true" className="text-xs text-gray-400">Refreshing</span>
+              </>
+            ) : (
+              <span className="text-xs text-gray-400">
+                Auto refresh every {REFRESH_INTERVAL_MS / 1000}s
+              </span>
+            )}
+          </div>
           <Button variant="outline" size="sm" icon={RefreshCw} onClick={() => fetchHolds({ silent: true })}>
             Refresh
           </Button>
@@ -339,7 +353,7 @@ const SlotHoldsPanel: React.FC = () => {
                 <tr>
                   <td colSpan={6} className="px-5 py-16 text-center text-gray-400">
                     <div className="flex flex-col items-center gap-3">
-                      <div className="w-8 h-8 border-4 border-blue-600/20 border-t-blue-600 rounded-full animate-spin" />
+                      <ServiceIconsLoader size={56} />
                       <span className="text-sm">Loading reservations</span>
                     </div>
                   </td>

@@ -25,6 +25,8 @@
  * but no reserved slot to wait on (immediate service).
  */
 
+import { isOfflineSettledMethod } from '@bharatclap/shared';
+
 export const BOOKING_LIFECYCLE_STATES = [
   'PENDING',
   'SLOT_HOLD',
@@ -104,9 +106,6 @@ const OPERATIONAL_STATUSES = new Set([
   'delayed',
 ]);
 
-/** Cash-settled methods never need an online authorization window. */
-const OFFLINE_SETTLED_METHODS = new Set(['cod', 'cash', 'provider_upi']);
-
 const SETTLED_PAYMENT_STATUSES = new Set(['paid', 'completed']);
 
 export interface LifecycleInput {
@@ -121,7 +120,6 @@ export interface LifecycleInput {
 export const deriveLifecycleState = (input: LifecycleInput): BookingLifecycleState => {
   const status = String(input.status || '').toLowerCase();
   const paymentStatus = String(input.payment_status || '').toLowerCase();
-  const paymentMethod = String(input.payment_method || '').toLowerCase();
   const holdStatus = String(input.slot_hold?.status || '').toUpperCase();
 
   if (NO_AVAILABILITY_STATUSES.has(status)) return 'NO_AVAILABILITY';
@@ -136,7 +134,7 @@ export const deriveLifecycleState = (input: LifecycleInput): BookingLifecycleSta
   }
 
   const settled =
-    SETTLED_PAYMENT_STATUSES.has(paymentStatus) || OFFLINE_SETTLED_METHODS.has(paymentMethod);
+    SETTLED_PAYMENT_STATUSES.has(paymentStatus) || isOfflineSettledMethod(input.payment_method);
 
   if (holdStatus === 'BOOKED') return 'CONFIRMED';
   if (settled) return 'CONFIRMED';

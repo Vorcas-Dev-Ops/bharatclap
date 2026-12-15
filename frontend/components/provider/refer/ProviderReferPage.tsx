@@ -19,6 +19,7 @@ import { App } from "antd";
 import { authFetch } from "@/utils/authFetch";
 import { API_URL } from "@/config/api";
 import { providerRegisterUrl } from "@/utils/site";
+import { DATE_MEDIUM } from '@/lib/format';
 
 interface ReferralItem {
   id: string;
@@ -290,11 +291,7 @@ export default function ProviderReferPage() {
                     <tr key={item.id} className="hover:bg-slate-50/50 transition">
                       <td className="py-4 px-6 font-mono text-xs text-slate-600">#{item.id.substring(0, 8)}</td>
                       <td className="py-4 px-6 text-slate-500 text-xs">
-                        {new Date(item.createdAt).toLocaleDateString("en-IN", {
-                          day: "numeric",
-                          month: "short",
-                          year: "numeric",
-                        })}
+                        {new Date(item.createdAt).toLocaleDateString("en-IN", DATE_MEDIUM)}
                       </td>
                       <td className="py-4 px-6">{getStatusBadge(item.statusKey, item.displayStatus)}</td>
                       <td className="py-4 px-6 text-right font-bold text-emerald-600">{item.reward}</td>

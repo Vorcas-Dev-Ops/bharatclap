@@ -1,7 +1,7 @@
 import { AccountDeletionRepository } from '../repositories/accountDeletionRepository';
 import { UserRepository } from '../repositories/userRepository';
 import axios from 'axios';
-import { getInternalServiceKey } from '@bharatclap/shared';
+import { getInternalServiceKey, DEFAULT_ACCOUNT_SUBJECT_TYPE, type AccountSubjectType } from '@bharatclap/shared';
 
 const MAX_ATTEMPTS = 5;
 const OBLIGATION_TIMEOUT_MS = 5000;
@@ -27,7 +27,7 @@ export const processDeletionOutboxBatch = async (): Promise<number> => {
 
     try {
       // 1. Double Obligation Validation
-      const accountType = (outboxItem.payload?.account_type as 'CUSTOMER' | 'PROVIDER') || 'CUSTOMER';
+      const accountType = (outboxItem.payload?.account_type as AccountSubjectType) || DEFAULT_ACCOUNT_SUBJECT_TYPE;
       const obligations = await checkUserObligations(String(outboxItem.user_id), accountType);
 
       if (obligations.length > 0) {
@@ -83,7 +83,7 @@ export const processDeletionOutboxBatch = async (): Promise<number> => {
 
 // Helper: Microservice Obligation Pre-check. Deletion is destructive, so an
 // unavailable or malformed dependency must never be interpreted as zero debt.
-export const checkUserObligations = async (userId: string, accountType: 'CUSTOMER' | 'PROVIDER'): Promise<string[]> => {
+export const checkUserObligations = async (userId: string, accountType: AccountSubjectType): Promise<string[]> => {
   const obligations: string[] = [];
   const BOOKING_URL = process.env.BOOKING_SERVICE_URL || 'http://127.0.0.1:5004';
   const PAYMENT_URL = process.env.PAYMENT_SERVICE_URL || 'http://127.0.0.1:5005';

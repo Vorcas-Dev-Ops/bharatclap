@@ -29,7 +29,10 @@ const {
   grantWithinRoleCeiling,
   grantsOutsideRoleCeiling,
   requirePermission,
+  effectiveAdminPermissions,
 } = require('../dist/auth/adminPermissions.js');
+
+const EFFECTIVE_PERMISSIONS = require('./fixtures/admin-effective-permissions.json');
 
 const SUB_ROLES = ADMIN_ROLES.filter((r) => r !== 'super_admin');
 
@@ -240,4 +243,60 @@ test('the guard narrows when the grant list says so', () => {
 
   const kept = runGuard(adminUser('finance_admin', [AdminPermission.FINANCE_REFUND]), AdminPermission.FINANCE_REFUND);
   assert.equal(kept.next, true);
+});
+
+// ─── The resolved permission set (the one the admin UI consumes) ───────────
+//
+// `effectiveAdminPermissions()` is what `GET /api/users/me` returns as
+// `effective_permissions`, and the admin sidebar renders from it. The
+// snapshot below is the contract between the matrix and the menu: it is the
+// one place that records "this role holds exactly these permissions".
+//
+// The SAME file is read by the frontend suite
+// (frontend/components/admin/layout/adminMenu.test.mjs), because the frontend
+// CI job does not build `shared/` and therefore cannot import this package.
+// One file, two consumers: when the matrix changes, this test fails first and
+// the fixture is regenerated, and only then does the frontend expectation move.
+
+test('the permission snapshot covers exactly the canonical roles', () => {
+  assert.deepEqual(Object.keys(EFFECTIVE_PERMISSIONS).sort(), [...ADMIN_ROLES].sort());
+});
+
+test('every role resolves to its snapshot permissions', () => {
+  for (const role of ADMIN_ROLES) {
+    assert.deepEqual(
+      effectiveAdminPermissions({ admin_role: role }),
+      EFFECTIVE_PERMISSIONS[role],
+      `${role} does not resolve to its snapshot`
+    );
+  }
+});
+
+test('an unknown or unassigned role resolves to nothing', () => {
+  assert.deepEqual(effectiveAdminPermissions({ admin_role: 'ghost_role' }), []);
+  assert.deepEqual(effectiveAdminPermissions({}), []);
+  assert.deepEqual(effectiveAdminPermissions(undefined), []);
+  assert.deepEqual(effectiveAdminPermissions({ admin_role: '' }), []);
+});
+
+test('a narrowing grant list removes permissions from the resolved set', () => {
+  const full = effectiveAdminPermissions({ admin_role: 'operations_admin' });
+  const narrowed = effectiveAdminPermissions({
+    admin_role: 'operations_admin',
+    permissions: ['providers:view'],
+  });
+  assert.ok(full.includes('bookings:view'));
+  assert.equal(narrowed.includes('bookings:view'), false);
+  assert.equal(narrowed.includes('providers:view'), true);
+});
+
+test('a wildcard grant resolves to the role ceiling unchanged', () => {
+  assert.deepEqual(
+    effectiveAdminPermissions({ admin_role: 'operations_admin', permissions: ['*:*'] }),
+    EFFECTIVE_PERMISSIONS.operations_admin
+  );
+  assert.deepEqual(
+    effectiveAdminPermissions({ admin_role: 'support_admin', permissions: ['*'] }),
+    EFFECTIVE_PERMISSIONS.support_admin
+  );
 });

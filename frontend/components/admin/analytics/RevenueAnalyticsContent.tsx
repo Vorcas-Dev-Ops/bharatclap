@@ -17,6 +17,7 @@ import {
   CategoriesResponse,
   ProviderEarningsResponse,
 } from '@/lib/finance';
+import { MONTH_LABELS } from '@/lib/labels';
 
 // Real data only: everything here comes from the admin finance BFF
 // (/api/v1/admin/finance/*, same sources as the Finance & Revenue section)
@@ -32,13 +33,11 @@ interface DailyChartResponse {
 
 const COLORS = ['#3b82f6', '#10b981', '#f59e0b', '#8b5cf6', '#06b6d4', '#64748b'];
 
-const MONTHS_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-
 // revenue.monthly rows carry `month` as 'YYYY-MM' (to_char in booking-service).
 function monthLabel(m: string): string {
   const match = /^(\d{4})-(\d{2})/.exec(String(m || ''));
   if (!match) return String(m || '');
-  return `${MONTHS_SHORT[Number(match[2]) - 1]} ${match[1].slice(2)}`;
+  return `${MONTH_LABELS[Number(match[2]) - 1]} ${match[1].slice(2)}`;
 }
 
 function KpiCard({ label, value, sub, unavailable }: { label: string; value: string; sub?: string; unavailable?: boolean }) {
@@ -82,7 +81,6 @@ export default function RevenueAnalyticsContent() {
   }));
   const sliceTotal = categorySlices.reduce((s, c) => s + c.value, 0);
 
-  const loading = revenue.loading || categories.loading || earnings.loading || daily.loading;
   const errorStatus = revenue.errorStatus ?? categories.errorStatus ?? earnings.errorStatus ?? daily.errorStatus;
   const errorMessage = revenue.errorMessage || categories.errorMessage || earnings.errorMessage || daily.errorMessage;
   const onRetry = () => { revenue.refetch(); categories.refetch(); earnings.refetch(); daily.refetch(); };
@@ -118,7 +116,7 @@ export default function RevenueAnalyticsContent() {
 
       <FinanceDateFilterBar value={filter} onChange={setFilter} />
 
-      <FinanceGate section="revenue" loading={loading} errorStatus={errorStatus} errorMessage={errorMessage} onRetry={onRetry}>
+      <FinanceGate section="revenue" errorStatus={errorStatus} errorMessage={errorMessage} onRetry={onRetry}>
         {activeTab === 'Payment Analytics' && (
           <div className="space-y-6">
             {/* KPI strip — recognized revenue per the finance BFF definition

@@ -10,6 +10,7 @@ import { useSettings } from '@/context/SettingsContext';
 import { normalizeError } from '@/utils/errorNormalizer';
 import { authHeaders } from '@/utils/sessionToken';
 import { downloadCsv } from '@/lib/csv';
+import { DATE_SHORT } from '@/lib/format';
 
 const { RangePicker } = DatePicker;
 
@@ -25,7 +26,7 @@ const STATUS_LABELS: Record<string, string> = {
   reversed: 'Reversed',
 };
 
-const fmtDate = (d?: string) => d ? new Date(d).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : '—';
+const fmtDate = (d?: string) => d ? new Date(d).toLocaleDateString('en-GB', DATE_SHORT) : '—';
 
 export default function PayoutsContent() {
   const [payouts, setPayouts] = useState([]);

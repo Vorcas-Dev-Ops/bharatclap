@@ -7,6 +7,7 @@ import { errorHandler } from './middlewares/errorHandler';
 import { corsMiddleware } from './utils/corsConfig';
 import { RateLimiters } from './middlewares/rateLimiterMiddleware';
 import { idempotencyGuard } from './utils/idempotency';
+import { isMutatingHttpMethod } from '@bharatclap/shared';
 import { SystemService } from './services/system.service';
 
 import customerRoutes from './routes/customer.routes';
@@ -60,7 +61,7 @@ app.use((req: Request, res: Response, next) => {
   if (path.startsWith('/api/v1/admin/reports') || path.startsWith('/api/admin/reports')) return RateLimiters.reports(req, res, next);
   if (path.startsWith('/api/v1/admin/search') || path.startsWith('/api/admin/search')) return RateLimiters.search(req, res, next);
   if (path.startsWith('/api/v1/admin/settings') || path.startsWith('/api/admin/settings')) return RateLimiters.settings(req, res, next);
-  if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) return RateLimiters.mutations(req, res, next);
+  if (isMutatingHttpMethod(req.method)) return RateLimiters.mutations(req, res, next);
   return RateLimiters.general(req, res, next);
 });
 // Replay protection for admin mutations carrying x-idempotency-key

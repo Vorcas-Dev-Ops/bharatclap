@@ -20,7 +20,7 @@ import {
 // "Unclassified" bucket and is never silently dropped or redistributed (gate 7).
 export default function CategoryRevenue() {
   const [filter, setFilter] = useState<FinanceDateFilter>(DEFAULT_DATE_FILTER);
-  const { data, loading, errorStatus, errorMessage, refetch } = useFinanceData<CategoriesResponse>(
+  const { data, errorStatus, errorMessage, refetch } = useFinanceData<CategoriesResponse>(
     '/v1/admin/finance/categories',
     toQueryParams(filter)
   );
@@ -68,7 +68,7 @@ export default function CategoryRevenue() {
 
       <FinanceDateFilterBar value={filter} onChange={setFilter} />
 
-      <FinanceGate section="categories" loading={loading} errorStatus={errorStatus} errorMessage={errorMessage} onRetry={refetch}>
+      <FinanceGate section="categories" errorStatus={errorStatus} errorMessage={errorMessage} onRetry={refetch}>
         {data && !data.catalogAvailable && (
           <div className="bg-amber-50 border border-amber-200 rounded-2xl p-3 flex items-center gap-2">
             <AlertTriangle size={16} className="text-amber-600 shrink-0" />

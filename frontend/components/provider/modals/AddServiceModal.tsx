@@ -6,6 +6,7 @@ import { Upload, Plus, X, Briefcase, IndianRupee, FileText, Check, Trash2, Camer
 
 import { API_URL, apiClient } from '@/config/api';
 import { authHeaders, hasStoredSession } from "@/utils/sessionToken";
+import { configuredAudience, fetchAudienceCatalog, GENDER_APPLICABILITIES, type GenderApplicability } from '@/lib/genderApplicability';
 
 interface AddServiceModalProps {
   isOpen: boolean;
@@ -27,6 +28,13 @@ export default function AddServiceModal({ isOpen, onClose, existingProviderServi
   const [locations, setLocations] = useState<any[]>([]);
   
   const [selectedCategoryId, setSelectedCategoryId] = useState("");
+  const [audience, setAudience] = useState<GenderApplicability>();
+  const [catalogLoading, setCatalogLoading] = useState(false);
+  const [catalogError, setCatalogError] = useState("");
+  const selectedCategory = categories.find(cat => (cat._id || cat.id) === selectedCategoryId);
+  const selectedAudience = selectedCategory?.requiresGenderSelection
+    ? audience ?? configuredAudience(selectedCategory) : undefined;
+  const needsAudience = Boolean(selectedCategory?.requiresGenderSelection && !selectedAudience);
   const [selectedServiceId, setSelectedServiceId] = useState("");
   const [selectedSubserviceIds, setSelectedSubserviceIds] = useState<string[]>([]);
   const [selectedLocationIds, setSelectedLocationIds] = useState<string[]>([]);
@@ -71,6 +79,10 @@ export default function AddServiceModal({ isOpen, onClose, existingProviderServi
 
   const resetForm = () => {
     setSelectedCategoryId("");
+    setAudience(undefined);
+    setServices([]);
+    setSubservices([]);
+    setCatalogError("");
     setSelectedServiceId("");
     setSelectedSubserviceIds([]);
     setSelectedLocationIds([]);
@@ -96,32 +108,38 @@ export default function AddServiceModal({ isOpen, onClose, existingProviderServi
     }
   };
 
-  const fetchServices = async (categoryId: string) => {
-    try {
-      const res = await apiClient.get(`${API_URL}/services?category_id=${categoryId}`);
-      setServices(res.data);
-    } catch (error) {
-      console.error("Error fetching services:", error);
-    }
-  };
+  useEffect(() => {
+    const controller = new AbortController();
+    setServices([]);
+    setCatalogError("");
+    setCatalogLoading(false);
+    if (!isOpen || !selectedCategory || needsAudience) return () => controller.abort();
+    setCatalogLoading(true);
+    fetchAudienceCatalog(API_URL, { categoryId: selectedCategoryId }, selectedAudience, controller.signal)
+      .then(items => { if (!controller.signal.aborted) setServices(items); })
+      .catch(err => { if (!controller.signal.aborted) setCatalogError(err.message || 'Failed to load services.'); })
+      .finally(() => { if (!controller.signal.aborted) setCatalogLoading(false); });
+    return () => controller.abort();
+  }, [isOpen, selectedCategory, selectedCategoryId, selectedAudience, needsAudience]);
 
-  const fetchSubservices = async (serviceId: string) => {
-    try {
-      const res = await apiClient.get(`${API_URL}/sub-services?service_id=${serviceId}`);
-      setSubservices(res.data);
-    } catch (error) {
-      console.error("Error fetching subservices:", error);
-    }
-  };
+  useEffect(() => {
+    const controller = new AbortController();
+    setSubservices([]);
+    if (!isOpen || !selectedServiceId || needsAudience) return () => controller.abort();
+    fetchAudienceCatalog(API_URL, { serviceId: selectedServiceId }, selectedAudience, controller.signal)
+      .then(items => { if (!controller.signal.aborted) setSubservices(items); })
+      .catch(err => { if (!controller.signal.aborted) setCatalogError(err.message || 'Failed to load sub-services.'); });
+    return () => controller.abort();
+  }, [isOpen, selectedServiceId, selectedAudience, needsAudience]);
 
   const handleCategoryChange = (e: React.ChangeEvent<HTMLSelectElement>) => {
     const id = e.target.value;
     setSelectedCategoryId(id);
+    setAudience(undefined);
     setSelectedServiceId("");
     setSelectedSubserviceIds([]);
     setServices([]);
     setSubservices([]);
-    if (id) fetchServices(id);
   };
 
   const handleServiceChange = (e: React.ChangeEvent<HTMLSelectElement>) => {
@@ -129,7 +147,7 @@ export default function AddServiceModal({ isOpen, onClose, existingProviderServi
     setSelectedServiceId(id);
     setSelectedSubserviceIds([]);
     setSubservices([]);
-    if (id) fetchSubservices(id);
+    setCatalogError("");
   };
 
   const toggleSubservice = (id: string) => {
@@ -231,7 +249,7 @@ export default function AddServiceModal({ isOpen, onClose, existingProviderServi
           </button>
           <button type="button" 
             onClick={handleSubmit}
-            disabled={loading || !selectedServiceId || selectedSubserviceIds.length === 0}
+            disabled={loading || catalogLoading || !!catalogError || needsAudience || !selectedServiceId || selectedSubserviceIds.length === 0}
             className="px-6 py-2.5 bg-primary text-white text-sm font-bold rounded-xl hover:bg-primary-dark transition-all shadow-lg shadow-primary/20 flex items-center gap-2 disabled:opacity-50"
           >
             {loading ? "Saving..." : <><Plus className="h-4 w-4" /> Add Service</>}
@@ -263,7 +281,8 @@ export default function AddServiceModal({ isOpen, onClose, existingProviderServi
           return (
             <div className="space-y-2">
               <label className="text-[10px] font-black text-slate-400 uppercase tracking-[0.15em]">1. Select Category</label>
-              <select 
+              <select
+                aria-label="Service category"
                 className="w-full px-4 py-3 rounded-xl bg-slate-50 border border-slate-100 text-sm font-bold text-slate-700 focus:ring-2 focus:ring-primary outline-none transition-all"
                 value={selectedCategoryId}
                 onChange={handleCategoryChange}
@@ -283,16 +302,46 @@ export default function AddServiceModal({ isOpen, onClose, existingProviderServi
           );
         })()}
 
+        {selectedCategory?.requiresGenderSelection && (
+          <fieldset className="space-y-2">
+            <legend className="text-xs font-bold text-slate-500 mb-2">Service audience</legend>
+            <div className="flex gap-2">
+              {GENDER_APPLICABILITIES.map(value => (
+                <button
+                  key={value}
+                  type="button"
+                  aria-pressed={selectedAudience === value}
+                  onClick={() => {
+                    if (selectedAudience === value) return;
+                    setAudience(value);
+                    setSelectedServiceId("");
+                    setSelectedSubserviceIds([]);
+                    setServices([]);
+                    setSubservices([]);
+                  }}
+                  className={`px-4 py-2 rounded-xl text-xs font-bold border ${selectedAudience === value ? 'bg-blue-50 border-blue-800 text-blue-900' : 'border-slate-200 text-slate-600'}`}
+                >
+                  {value === 'unisex' ? 'Shared only' : value === 'men' ? 'Men' : 'Women'}
+                </button>
+              ))}
+            </div>
+            <p className="text-xs text-slate-500">Men and Women include shared services. Changing audience clears current service selections.</p>
+            {needsAudience && <p className="text-xs text-amber-700">No default audience is configured. Choose an audience above.</p>}
+          </fieldset>
+        )}
+        {catalogError && <p role="alert" className="text-xs text-red-600">{catalogError}</p>}
+
         {/* 2. Service Selection */}
         <div className={`space-y-2 transition-all duration-300 ${!selectedCategoryId ? 'opacity-40 pointer-events-none' : 'opacity-100'}`}>
           <label className="text-[10px] font-black text-slate-400 uppercase tracking-[0.15em]">2. Select Service</label>
-          <select 
+          <select
+            aria-label="Catalog service"
             className="w-full px-4 py-3 rounded-xl bg-slate-50 border border-slate-100 text-sm font-bold text-slate-700 focus:ring-2 focus:ring-primary outline-none transition-all"
             value={selectedServiceId}
             onChange={handleServiceChange}
-            disabled={!selectedCategoryId}
+            disabled={!selectedCategoryId || needsAudience || catalogLoading}
           >
-            <option value="">Select Service</option>
+            <option value="">{catalogLoading ? 'Loading services...' : 'Select Service'}</option>
             {services.map(ser => {
               const serId = ser._id || ser.id;
               const serName = ser.service_name || ser.name;

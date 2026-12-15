@@ -18,6 +18,7 @@ import {
 import { API_URL, apiClient } from "@/config/api";
 import { reverseGeocode, GeocodeResult } from "@/utils/geocode";
 import { authHeaders, hasStoredSession } from "@/utils/sessionToken";
+import { ADDRESS_TYPES, type AddressType } from '@/lib/labels';
 
 interface AddressObject {
   _id: string;
@@ -60,7 +61,7 @@ const AddressDropdown: React.FC<AddressDropdownProps> = ({
   const [detectedGeo, setDetectedGeo] = useState<GeocodeResult | null>(null);
   const [houseNo, setHouseNo] = useState("");
   const [streetLandmark, setStreetLandmark] = useState("");
-  const [addressTag, setAddressTag] = useState<"Home" | "Work" | "Other">("Home");
+  const [addressTag, setAddressTag] = useState<AddressType>("Home");
   const [isSaving, setIsSaving] = useState(false);
 
   const dropdownRef = useRef<HTMLDivElement>(null);
@@ -570,7 +571,7 @@ const AddressDropdown: React.FC<AddressDropdownProps> = ({
                     Save address as
                   </label>
                   <div className="grid grid-cols-3 gap-1.5">
-                    {(["Home", "Work", "Other"] as const).map((tag) => (
+                    {ADDRESS_TYPES.map((tag) => (
                       <button
                         key={tag}
                         type="button"

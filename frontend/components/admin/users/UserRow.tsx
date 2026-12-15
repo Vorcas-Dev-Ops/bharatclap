@@ -1,8 +1,10 @@
 "use client";
 
 import React from 'react';
-import { MoreVertical, Edit, Trash2, Ban, CheckCircle2 } from 'lucide-react';
+import Link from 'next/link';
+import { MoreVertical, Edit, Trash2, Ban, CheckCircle2, ExternalLink } from 'lucide-react';
 import Badge from '../common/Badge';
+import { useHasPermission } from '@/hooks/useEffectivePermissions';
 
 import { User } from '../types';
 
@@ -15,6 +17,13 @@ interface UserRowProps {
 }
 
 const UserRow: React.FC<UserRowProps> = ({ user, onView, onEdit, onBlock, onDelete }) => {
+  // GET /api/v1/admin/customers/:id/360 — the only thing /admin/users/[id]
+  // reads — is guarded by `requirePermission(AdminPermission.CUSTOMER_VIEW)` in
+  // admin-service, so the link is offered only to an admin the server will
+  // actually answer. Hiding it is a convenience: the API refuses the request
+  // whatever the browser rendered.
+  const canViewCustomer360 = useHasPermission('CUSTOMER_VIEW');
+
   return (
     <tr className="group hover:bg-gray-50/50 transition-all duration-300">
       <td className="px-6 py-3">
@@ -55,6 +64,16 @@ const UserRow: React.FC<UserRowProps> = ({ user, onView, onEdit, onBlock, onDele
       </td>
       <td className="px-6 py-3">
         <div className="flex items-center justify-center gap-1.5">
+          {canViewCustomer360 && (
+            <Link
+              href={`/admin/users/${user.id}`}
+              className="p-1 px-2 text-blue-600 hover:bg-blue-50 rounded-lg transition-all border border-transparent hover:border-blue-100 active:scale-95"
+              title="Open 360° Profile"
+            >
+              <ExternalLink size={14} />
+            </Link>
+          )}
+
           <button type="button"
             onClick={() => onEdit(user)}
             className="p-1 px-2 text-amber-600 hover:bg-amber-50 rounded-lg transition-all border border-transparent hover:border-amber-100 active:scale-95"

@@ -1,19 +1,20 @@
 "use client";
-import React, { useState, useEffect, useCallback, useRef } from "react";
+import React, { useState, useEffect, useCallback, useMemo } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import {
-  X, MapPin, Search, Navigation, RefreshCw, Home, Briefcase, Map, Loader2, CheckCircle2,
+  X, MapPin, Navigation, RefreshCw, Home, Briefcase, Map, Loader2, CheckCircle2,
 } from "lucide-react";
-import { GoogleMap, Marker, Autocomplete } from "@react-google-maps/api";
-import { reverseGeocode, GOOGLE_MAPS_API_KEY } from "@/utils/geocode";
+import { reverseGeocode } from "@/utils/geocode";
 import { API_URL, apiClient } from "@/config/api";
 import { message } from "antd";
-import { useGoogleMaps } from "@/components/common/GoogleMapsProvider";
+import OsmMap, { type OsmMarker } from "@/components/maps/OsmMap";
+import PlaceSearch from "@/components/maps/PlaceSearch";
 import { authHeaders, hasStoredSession } from "@/utils/sessionToken";
+import { ADDRESS_TYPES, type AddressType } from '@/lib/labels';
 
 /* ─── Types ─────────────────────────────────────────────────────────────── */
 interface AddressFormData {
-  address_type: "Home" | "Work" | "Other";
+  address_type: AddressType;
   label: string;
   house_no_building: string;
   address_line_1: string;
@@ -65,7 +66,6 @@ const EMPTY: AddressFormData = {
 };
 
 const INDIA_CENTER = { lat: 20.5937, lng: 78.9629 };
-const MAP_CONTAINER_STYLE = { width: "100%", height: "280px" };
 
 /* ─── Field Component (must be outside AddressFormModal to keep stable identity) ── */
 interface FieldProps {
@@ -111,10 +111,6 @@ export default function AddressFormModal({ isOpen, onClose, onSaved, editAddress
   const [saving, setSaving] = useState(false);
   const [isLocating, setIsLocating] = useState(false);
   const [messageApi, contextHolder] = message.useMessage();
-
-  const autocompleteRef = useRef<google.maps.places.Autocomplete | null>(null);
-
-  const { isLoaded, loadError } = useGoogleMaps();
 
   const set = (k: keyof AddressFormData, v: any) => {
     setForm(prev => ({ ...prev, [k]: v }));
@@ -191,36 +187,42 @@ export default function AddressFormModal({ isOpen, onClose, onSaved, editAddress
   }, [messageApi]);
 
   /* ── Map click ── */
-  const onMapClick = async (e: google.maps.MapMouseEvent) => {
-    if (!e.latLng) return;
-    const lat = e.latLng.lat();
-    const lng = e.latLng.lng();
+  const onMapClick = useCallback(async (lat: number, lng: number) => {
     setMarkerPos({ lat, lng });
     await fillFromCoords(lat, lng);
-  };
+  }, [fillFromCoords]);
 
   /* ── Marker drag ── */
-  const onMarkerDragEnd = async (e: google.maps.MapMouseEvent) => {
-    if (!e.latLng) return;
-    const lat = e.latLng.lat();
-    const lng = e.latLng.lng();
+  const onMarkerDragEnd = useCallback(async (lat: number, lng: number) => {
     setMarkerPos({ lat, lng });
     await fillFromCoords(lat, lng);
-  };
+  }, [fillFromCoords]);
 
-  /* ── Autocomplete place selected ── */
-  const onPlaceChanged = async () => {
-    const ac = autocompleteRef.current;
-    if (!ac) return;
-    const place = ac.getPlace();
-    if (place?.geometry?.location) {
-      const lat = place.geometry.location.lat();
-      const lng = place.geometry.location.lng();
-      setMapCenter({ lat, lng });
-      setMarkerPos({ lat, lng });
-      await fillFromCoords(lat, lng);
-    }
-  };
+  /* ── Place selected in the search box ── */
+  const onPlaceSelected = useCallback(async (place: { latitude: number; longitude: number }) => {
+    setMapCenter({ lat: place.latitude, lng: place.longitude });
+    setMarkerPos({ lat: place.latitude, lng: place.longitude });
+    await fillFromCoords(place.latitude, place.longitude);
+  }, [fillFromCoords]);
+
+  /* ── The map markers ── */
+  const mapMarkers = useMemo<OsmMarker[]>(
+    () => [
+      {
+        id: "address-pin",
+        lat: markerPos.lat,
+        lng: markerPos.lng,
+        visual: { kind: "pin", color: "#1D2B83" },
+        draggable: true,
+        onDragEnd: onMarkerDragEnd,
+      },
+    ],
+    [markerPos.lat, markerPos.lng, onMarkerDragEnd]
+  );
+
+  /** True while the pin still sits on the country-level fallback. */
+  const isDefaultCenter =
+    markerPos.lat === INDIA_CENTER.lat && markerPos.lng === INDIA_CENTER.lng;
 
   /* ── GPS auto-detect ── */
   const handleGPS = () => {
@@ -291,7 +293,7 @@ export default function AddressFormModal({ isOpen, onClose, onSaved, editAddress
         form.formatted_address ||
         `${form.house_no_building}, ${form.area_locality}, ${form.city}`,
       place_id: form.place_id,
-      map_provider: "google",
+      map_provider: "osm",
       is_verified: mapFilled,
       is_default: form.is_default,
     };
@@ -372,7 +374,7 @@ export default function AddressFormModal({ isOpen, onClose, onSaved, editAddress
                       Address Type <span className="text-red-500">*</span>
                     </label>
                     <div className="flex gap-3 mb-3">
-                      {(["Home", "Work", "Other"] as const).map(t => (
+                      {ADDRESS_TYPES.map(t => (
                         <button type="button"
                           key={t}
                           onClick={() => set("address_type", t)}
@@ -449,88 +451,27 @@ export default function AddressFormModal({ isOpen, onClose, onSaved, editAddress
                       </button>
                     </div>
 
-                    {/* Google Maps Autocomplete Search */}
-                    {isLoaded && (
-                      <div className="mb-3">
-                        <Autocomplete
-                          onLoad={ac => { autocompleteRef.current = ac; }}
-                          onPlaceChanged={onPlaceChanged}
-                          options={{
-                            componentRestrictions: { country: "in" },
-                            fields: ["geometry", "formatted_address", "address_components", "place_id"],
-                          }}
-                        >
-                          <div className="relative flex items-center border border-slate-200 rounded-xl bg-slate-50/50 focus-within:border-[#1D2B83]/50 focus-within:ring-2 focus-within:ring-[#1D2B83]/20 transition-all">
-                            <Search className="absolute left-3 w-4 h-4 text-slate-400" />
-                            <input aria-label="Search for your address, area, landmark"
-                              type="text"
-                              placeholder="Search for your address, area, landmark..."
-                              className="w-full pl-9 pr-4 py-3 rounded-xl bg-transparent text-sm font-medium text-slate-800 placeholder:text-slate-300 outline-none"
-                            />
-                            {isLocating && <Loader2 className="absolute right-3 w-4 h-4 text-slate-400 animate-spin" />}
-                          </div>
-                        </Autocomplete>
-                      </div>
-                    )}
+                    {/* Place search (OpenStreetMap) */}
+                    <div className="mb-3">
+                      <PlaceSearch
+                        onSelect={onPlaceSelected}
+                        placeholder="Search for your address, area, landmark..."
+                        inputClassName="border border-slate-200 rounded-xl bg-slate-50/50 focus-within:border-[#1D2B83]/50 focus-within:ring-2 focus-within:ring-[#1D2B83]/20 transition-all"
+                        fieldClassName="w-full bg-transparent py-3 pl-10 pr-4 text-sm font-medium text-slate-800 outline-none placeholder:font-medium placeholder:text-slate-300"
+                      />
+                    </div>
 
                     {/* Map */}
                     <div className="relative rounded-2xl overflow-hidden border border-slate-200 shadow-sm">
-                      {loadError ? (
-                        <div className="w-full min-h-[220px] bg-slate-50 border border-slate-200/80 rounded-2xl p-6 flex flex-col items-center justify-center text-center gap-3">
-                          <div className="w-12 h-12 rounded-2xl bg-blue-50 text-[#1D2B83] flex items-center justify-center shadow-sm">
-                            <Navigation className="w-6 h-6 text-emerald-600" />
-                          </div>
-                          <div>
-                            <p className="text-sm font-bold text-slate-800">Auto-Detect via GPS</p>
-                            <p className="text-xs text-slate-500 mt-1 max-w-xs">
-                              Google Maps live view is offline. Detect your exact address details instantly with your device GPS.
-                            </p>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={handleGPS}
-                            disabled={isLocating}
-                            className="px-5 py-2.5 bg-[#1D2B83] hover:bg-blue-900 text-white rounded-xl text-xs font-bold flex items-center gap-2 shadow-md shadow-blue-900/15 transition-all"
-                          >
-                            {isLocating ? (
-                              <Loader2 className="w-4 h-4 animate-spin" />
-                            ) : (
-                              <Navigation className="w-4 h-4 text-emerald-400" />
-                            )}
-                            <span>{isLocating ? "Detecting GPS..." : "Use My Current Location"}</span>
-                          </button>
-                        </div>
-                      ) : !isLoaded ? (
-                        <div className="w-full h-[280px] bg-slate-50 flex flex-col items-center justify-center gap-2">
-                          <Loader2 className="w-8 h-8 text-[#1D2B83] animate-spin" />
-                          <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Initialising Google Maps...</p>
-                        </div>
-                      ) : (
-                        <GoogleMap
-                          mapContainerStyle={MAP_CONTAINER_STYLE}
-                          center={mapCenter}
-                          zoom={markerPos === INDIA_CENTER ? 5 : 16}
-                          onClick={onMapClick}
-                          options={{
-                            disableDefaultUI: true,
-                            zoomControl: true,
-                            streetViewControl: false,
-                            mapTypeControl: false,
-                            fullscreenControl: false,
-                          }}
-                        >
-                          <Marker
-                            position={markerPos}
-                            draggable={true}
-                            onDragEnd={onMarkerDragEnd}
-                            animation={
-                              typeof window !== "undefined" && (window as any).google?.maps?.Animation?.DROP
-                                ? (window as any).google.maps.Animation.DROP
-                                : undefined
-                            }
-                          />
-                        </GoogleMap>
-                      )}
+                      <div className="h-[280px] w-full">
+                        <OsmMap
+                          center={[mapCenter.lat, mapCenter.lng]}
+                          zoom={isDefaultCenter ? 5 : 16}
+                          markers={mapMarkers}
+                          onPick={onMapClick}
+                          tone="muted"
+                        />
+                      </div>
 
                       {/* Bottom hint bar */}
                       <div className="absolute bottom-0 left-0 right-0 bg-white/90 backdrop-blur-sm border-t border-slate-100 px-4 py-2 flex items-center gap-2">
@@ -554,7 +495,7 @@ export default function AddressFormModal({ isOpen, onClose, onSaved, editAddress
                       >
                         <div className="flex items-center gap-2">
                           <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                          <span className="text-xs font-bold text-emerald-700">Address auto-filled from Google Maps</span>
+                          <span className="text-xs font-bold text-emerald-700">Address auto-filled from the map</span>
                         </div>
                         <button type="button"
                           onClick={() => { setForm(EMPTY); setMapFilled(false); setMapCenter(INDIA_CENTER); setMarkerPos(INDIA_CENTER); }}

@@ -3,6 +3,7 @@ import { UserRepository } from '../../repositories/userRepository';
 import { AdminRepository } from '../../repositories/adminRepository';
 import { AdminLogRepository } from '../../repositories/adminLogRepository';
 import { listOtpAudit, otpRetentionDays } from '../../services/otpAuditService';
+import { OTP_PURPOSES } from '@bharatclap/shared';
 import bcrypt from 'bcryptjs';
 
 // @desc    Get all users
@@ -182,9 +183,29 @@ export const getUsersBatch = async (req: Request, res: Response): Promise<void> 
 // @desc    Update any user (Admin only)
 // @route   PUT /api/users/:id
 // @access  Private/Admin
-export const updateUser = async (req: Request, res: Response): Promise<void> => {
+export const updateUser = async (req: any, res: Response): Promise<void> => {
   try {
     const targetId = req.params.id as string;
+
+    // `role`, `status` and `password` are privilege-bearing fields. Setting
+    // `role` mints an administrator, `status` re-activates a suspended
+    // account, and `password` takes the account over outright. The route used
+    // to carry a bare `admin` guard, which meant ANY admin sub-role —
+    // support_admin included — could rewrite any customer's credentials. The
+    // route now also requires `users:update`, and these three fields are
+    // reserved to super_admin, so an ordinary admin edit cannot escalate.
+    const adminRole = String(req.user?.admin_role || '').toLowerCase();
+    const isSuperAdmin = adminRole === 'super_admin';
+    const PRIVILEGED_FIELDS = ['role', 'status', 'password'] as const;
+    const attemptedPrivileged = PRIVILEGED_FIELDS.filter((f) => req.body?.[f] !== undefined);
+    if (attemptedPrivileged.length > 0 && !isSuperAdmin) {
+      res.status(403).json({
+        message: `Forbidden: only a super_admin may change ${attemptedPrivileged.join(', ')}`,
+        code: 'FORBIDDEN_PRIVILEGED_FIELD',
+      });
+      return;
+    }
+
     const user = await UserRepository.findById(targetId);
     if (!user) {
       res.status(404).json({ message: 'User not found' });
@@ -196,10 +217,10 @@ export const updateUser = async (req: Request, res: Response): Promise<void> => 
     if (req.body.email !== undefined) updates.email = req.body.email;
     if (req.body.phone !== undefined) updates.phone = req.body.phone;
     if (req.body.profile_image !== undefined) updates.profile_image = req.body.profile_image;
-    if (req.body.status !== undefined) updates.status = req.body.status.toLowerCase();
-    if (req.body.role !== undefined) updates.role = req.body.role.toLowerCase();
+    if (isSuperAdmin && req.body.status !== undefined) updates.status = req.body.status.toLowerCase();
+    if (isSuperAdmin && req.body.role !== undefined) updates.role = req.body.role.toLowerCase();
 
-    if (req.body.password) {
+    if (isSuperAdmin && req.body.password) {
       const salt = await bcrypt.genSalt(10);
       updates.password_hash = await bcrypt.hash(req.body.password, salt);
     }
@@ -301,8 +322,8 @@ export const searchUsersInternal = async (req: Request, res: Response): Promise<
 
 // Whitelists for the OTP audit log — every filter is matched against a known
 // enum so an unexpected value degrades to "no filter" instead of an error and
-// can never widen into arbitrary SQL.
-const OTP_AUDIT_PURPOSES = ['LOGIN_REGISTRATION', 'PASSWORD_RESET', 'PHONE_CHANGE', 'ACCOUNT_DELETION'];
+// can never widen into arbitrary SQL. The purposes are the shared OTP
+// vocabulary the send and verify paths enforce.
 const OTP_AUDIT_STATUSES = ['active', 'consumed', 'locked'];
 const OTP_AUDIT_CHANNELS = ['sms', 'email'];
 
@@ -333,7 +354,7 @@ export const getOtpAuditLog = async (req: Request, res: Response): Promise<void>
     const channel = OTP_AUDIT_CHANNELS.includes(channelRaw) ? channelRaw : undefined;
 
     const purposeRaw = String(req.query.purpose || '').toUpperCase().trim();
-    const purpose = OTP_AUDIT_PURPOSES.includes(purposeRaw) ? purposeRaw : undefined;
+    const purpose = (OTP_PURPOSES as readonly string[]).includes(purposeRaw) ? purposeRaw : undefined;
 
     const search = String(req.query.search || '').trim().slice(0, 100) || undefined;
     const from = normDate(req.query.from);

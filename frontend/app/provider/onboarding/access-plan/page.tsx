@@ -19,7 +19,7 @@ import { authHeaders, hasStoredSession } from "@/utils/sessionToken";
 export default function AccessPlanPage() {
   const router = useRouter();
   const [provider, setProvider] = useState<any>(null);
-  const [loading, setLoading] = useState(true);
+  const [, setLoading] = useState(true);
   const [activating, setActivating] = useState(false);
   const [selectedPlan, setSelectedPlan] = useState<"FREE" | "SUBSCRIPTION">("FREE");
   const [showReadyModal, setShowReadyModal] = useState(false);
@@ -99,17 +99,6 @@ export default function AccessPlanPage() {
       setActivating(false);
     }
   };
-
-  if (loading) {
-    return (
-      <div className="min-h-screen flex items-center justify-center bg-slate-50">
-        <div className="flex flex-col items-center gap-3">
-          <div className="animate-spin rounded-full h-12 w-12 border-t-2 border-b-2 border-[#1D2B83]" />
-          <p className="text-slate-500 font-medium">Loading access options…</p>
-        </div>
-      </div>
-    );
-  }
 
   return (
     <div className="min-h-screen bg-gradient-to-b from-slate-50 to-white py-12 px-4 sm:px-6 lg:px-8">

@@ -2,8 +2,16 @@
 
 import React, { useState, useEffect, useRef } from 'react';
 import {
-  Search, Plus, Pencil, Trash2, RefreshCw, ChevronLeft,
-  ChevronRight, Wrench, SlidersHorizontal, X, Tag
+  Search,
+  Plus,
+  Pencil,
+  Trash2,
+  ChevronLeft,
+  ChevronRight,
+  Wrench,
+  SlidersHorizontal,
+  X,
+  Tag
 } from 'lucide-react';
 import Table from '../common/Table';
 import Button from '../common/Button';
@@ -14,6 +22,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { API_URL, apiClient } from '@/config/api';
 import { entityId, categoryName, accessoryName } from '@/utils/entity';
 import { authHeaders, hasStoredSession } from "@/utils/sessionToken";
+import ServiceIconsLoader from '@/components/common/ServiceIconsLoader';
 
 const AccessoriesContent: React.FC = () => {
   const [accessories, setAccessories] = useState<any[]>([]);
@@ -315,7 +324,7 @@ const AccessoriesContent: React.FC = () => {
                     <tr key="loading">
                       <td colSpan={5} className="px-6 py-24 text-center">
                         <div className="flex flex-col items-center gap-3">
-                          <RefreshCw size={24} className="text-blue-600 animate-spin" />
+                          <ServiceIconsLoader size={48} />
                           <span className="text-[10px] font-black text-gray-400 uppercase tracking-widest">
                             Fetching Accessories...
                           </span>

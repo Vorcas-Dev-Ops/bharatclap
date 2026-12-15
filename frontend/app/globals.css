@@ -347,6 +347,19 @@ a.nav-drawer-quiet:hover {
   background: radial-gradient(circle at 50% 45%, #0a0a7a 0%, #060640 68%, #04042e 100%);
   opacity: 1;
   transition: opacity 360ms ease;
+  /* Failsafe. The overlay is decoration — it must never be the reason a page
+     cannot be used. If the client bundle never runs (a failed chunk, a blocked
+     script, a crash during hydration) nothing would ever take it down, so CSS
+     retires it on its own. `visibility` rather than `opacity`, because an
+     animation on opacity would fight the cross-fade the component runs. */
+  animation: splash-retire 1ms linear 12s forwards;
+}
+
+@keyframes splash-retire {
+  to {
+    visibility: hidden;
+    pointer-events: none;
+  }
 }
 
 #app-splash img {
@@ -371,6 +384,8 @@ a.nav-drawer-quiet:hover {
 
 html[data-splash="leaving"] #app-splash {
   opacity: 0;
+  /* The cross-fade is cosmetic — the page underneath must already be usable. */
+  pointer-events: none;
 }
 
 html[data-splash="off"] #app-splash {
@@ -378,9 +393,14 @@ html[data-splash="off"] #app-splash {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  #app-splash,
+  #app-splash {
+    transition: none;
+  }
+
+  /* The mark's entrance animation is what reduced-motion users are asking us
+     to drop. The failsafe above is not decoration — it is the only thing that
+     retires the overlay when the bundle never arrives — so it stays. */
   #app-splash img {
     animation: none;
-    transition: none;
   }
 }

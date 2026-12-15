@@ -11,6 +11,7 @@ import {
 } from './socketAuthorization';
 import { getDb } from '../config/db';
 import { LOCATION_CONFIG } from '../config/locationConfig';
+import { registerLocationHandler, clearSocketState } from './locationGateway';
 
 let io: Server;
 
@@ -192,15 +193,25 @@ export const initSocket = (server: any) => {
       }
     });
 
+    // ── Provider location gateway (updateLocation handler) ──────────────
+    // Registers the socket for GPS updates with rate limiting, sequence
+    // ordering, and history throttling. Only for provider-role sockets.
+    if (user?.role === 'provider' && user._id) {
+      registerLocationHandler(socket, user);
+    }
+
     // 3. Provider Socket Disconnect & Grace Timeout
     socket.on('disconnect', async () => {
       console.log(`📡 Client disconnected: ${socket.id}`);
+      clearSocketState(socket.id);
       if (user?.role === 'provider' && user._id) {
         // Set offline grace timer
         setTimeout(async () => {
           try {
             const provider = await ProviderRepository.findByUserId(user._id);
-            if (provider && provider.availability_status !== 'offline') {
+            // Never take a busy (on-job) provider offline on disconnect —
+            // only the availability API may do that.
+            if (provider && provider.availability_status !== 'offline' && !provider.is_busy) {
               const now = new Date();
               await getDb().query(
                 `UPDATE provider.providers
@@ -281,6 +292,53 @@ export const emitProviderOffline = (
 
   if (booking_id) {
     io.to(`booking:${booking_id}`).emit('provider_offline', payload);
+  }
+};
+
+/**
+ * Delta Event: a busy (on-job) provider can no longer be located.
+ *
+ * This is NOT an offline transition — the provider stays online, stays busy and
+ * KEEPS the job. The marker is not evicted. The admin map marks the partner
+ * Stale so an operator can decide what to do, and an alert is raised.
+ *
+ * `reason` distinguishes the two failures:
+ *   silent — no position AND no heartbeat; the app is gone.
+ *   no_gps — no position, but the app is alive and heartbeating with
+ *            `gps: weak | off`; the device cannot see satellites.
+ *
+ * `recovered: true` clears the marker on the admin map and carries no reason.
+ */
+export const emitProviderTrackingStale = (data: {
+  provider_id: string;
+  reason?: 'silent' | 'no_gps';
+  recovered?: boolean;
+  staleSince?: Date | string | null;
+  lastLocationAt?: Date | string | null;
+  lastActiveAt?: Date | string | null;
+  booking_id?: string;
+}) => {
+  if (!io) return;
+
+  const iso = (v: Date | string | null | undefined) =>
+    v instanceof Date ? v.toISOString() : (v ?? null);
+
+  const payload = {
+    provider_id: data.provider_id,
+    reason: data.reason ?? null,
+    recovered: data.recovered === true,
+    staleSince: iso(data.staleSince),
+    lastLocationAt: iso(data.lastLocationAt),
+    lastActiveAt: iso(data.lastActiveAt),
+    booking_id: data.booking_id,
+  };
+
+  const event = payload.recovered ? 'provider_tracking_recovered' : 'provider_tracking_stale';
+
+  io.to('admin:tracking').emit(event, payload);
+
+  if (data.booking_id) {
+    io.to(`booking:${data.booking_id}`).emit(event, payload);
   }
 };
 

@@ -4,26 +4,15 @@ import { ProviderRepository } from '../repositories/providerRepository';
 import { getUsersBatch, sendProviderNotification } from '../utils/internalApi';
 import { recordWalletChangeAndAudit } from '../services/walletLedgerService';
 import { randomUUID } from 'crypto';
+import {
+  PAYOUT_TERMINAL_FAILURE_STATUSES,
+  PAYOUT_VALID_TRANSITIONS,
+  PAYOUT_STATUSES_REQUIRING_APPROVER,
+  isPayoutInFlight,
+  isPayoutSettled,
+} from '@bharatclap/shared';
 
-/**
- * Statuses from which a payout will never reach the partner's bank. Every
- * transition INTO one of these must give the request-time wallet debit back.
- */
-export const PAYOUT_TERMINAL_FAILURE_STATUSES = ['failed', 'rejected', 'reversed'] as const;
-
-/**
- * The payout status machine. A transition that is not listed here is rejected
- * with a 400, so this table is the single authority on what may follow what.
- */
-export const PAYOUT_VALID_TRANSITIONS: Record<string, string[]> = {
-  pending: ['approved', 'rejected'],
-  approved: ['processing', 'completed', 'rejected'],
-  processing: ['completed', 'failed', 'reversed'],
-  failed: ['processing', 'rejected'],
-  completed: ['reversed'],
-  reversed: [],
-  rejected: [],
-};
+export { PAYOUT_TERMINAL_FAILURE_STATUSES, PAYOUT_VALID_TRANSITIONS };
 
 /**
  * True when a transition has to refund the wallet.
@@ -46,12 +35,6 @@ export function requiresWalletRefund(nextStatus: string): boolean {
  * would stay stuck AND the wallet refund would never happen.
  */
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-/**
- * The statuses for which the database requires a recorded approver
- * (`chk_payout_approval_needs_requester`).
- */
-const PAYOUT_STATUSES_REQUIRING_APPROVER = ['approved', 'processing', 'completed', 'paid'];
 
 export const getAllPayouts = async (req: Request, res: Response): Promise<void> => {
   try {
@@ -121,9 +104,9 @@ export const getAllPayouts = async (req: Request, res: Response): Promise<void> 
       const amt = Number(row.total);
       const cnt = Number(row.count);
       stats.totalAmount += amt;
-      if (['pending', 'approved', 'processing'].includes(row.status)) {
+      if (isPayoutInFlight(row.status)) {
         stats.pendingAmount += amt; stats.pendingCount += cnt;
-      } else if (['completed', 'paid'].includes(row.status)) {
+      } else if (isPayoutSettled(row.status)) {
         stats.completedAmount += amt; stats.completedCount += cnt;
       } else {
         stats.failedAmount += amt; stats.failedCount += cnt;

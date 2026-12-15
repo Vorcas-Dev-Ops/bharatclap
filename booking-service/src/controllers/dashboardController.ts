@@ -1,7 +1,7 @@
 import { Request, Response, NextFunction } from 'express';
 import { getDb } from '../config/db';
 import { getCache, setCache } from '../config/redis';
-import { sendSuccess } from '@bharatclap/shared';
+import { sendSuccess, RESOLVED_PAYMENT_STATUSES, sqlPaymentStatusList, PAYOUT_IN_FLIGHT_STATUSES, SETTLEMENT_PENDING_STATUSES, COMPLETED_BOOKING_STATUSES, sqlStringList } from '@bharatclap/shared';
 import { getUsersBatch, getCatalogBatch } from '../utils/internalApi';
 import axios from 'axios';
 
@@ -89,12 +89,12 @@ export const getDashboardStats = async (req: Request, res: Response, next: NextF
     const periodQuery = db.query(`
       SELECT
         COUNT(*)::int AS total_bookings,
-        COUNT(*) FILTER (WHERE b.status IN ('completed', 'service_completed'))::int AS completed_count,
+        COUNT(*) FILTER (WHERE b.status IN (${sqlStringList(COMPLETED_BOOKING_STATUSES)}))::int AS completed_count,
         COUNT(*) FILTER (WHERE b.status IN ('cancelled', 'rejected', 'refund_processing', 'unassigned_timeout', 'no_availability', 'HIGH_DEMAND_TIMEOUT', 'cancellation_requested', 'expired'))::int AS cancelled_count,
         COUNT(*) FILTER (WHERE b.status IN ('pending', 'scheduled', 'provider_searching', 'assigned', 'accepted', 'on_the_way', 'arrived', 'in_progress', 'waiting_start_otp', 'waiting_end_otp'))::int AS active_count,
-        COALESCE(SUM(COALESCE(b.payable_amount, b.service_price, 0)) FILTER (WHERE b.status IN ('completed', 'service_completed')), 0)::float AS gross_revenue,
-        COALESCE(SUM(${platformExpr}) FILTER (WHERE b.status IN ('completed', 'service_completed')), 0)::float AS platform_revenue,
-        COALESCE(SUM(${providerExpr}) FILTER (WHERE b.status IN ('completed', 'service_completed')), 0)::float AS provider_earnings
+        COALESCE(SUM(COALESCE(b.payable_amount, b.service_price, 0)) FILTER (WHERE b.status IN (${sqlStringList(COMPLETED_BOOKING_STATUSES)})), 0)::float AS gross_revenue,
+        COALESCE(SUM(${platformExpr}) FILTER (WHERE b.status IN (${sqlStringList(COMPLETED_BOOKING_STATUSES)})), 0)::float AS platform_revenue,
+        COALESCE(SUM(${providerExpr}) FILTER (WHERE b.status IN (${sqlStringList(COMPLETED_BOOKING_STATUSES)})), 0)::float AS provider_earnings
       FROM booking.bookings b ${periodScope.joins}
       WHERE ${periodScope.where}
     `, periodScope.params);
@@ -144,14 +144,14 @@ export const getDashboardStats = async (req: Request, res: Response, next: NextF
     const liveQuery = db.query(`
       SELECT
         COUNT(*) FILTER (WHERE b.created_at >= $${iToday})::int AS today_bookings,
-        COALESCE(SUM(COALESCE(b.payable_amount, b.service_price, 0)) FILTER (WHERE b.status IN ('completed', 'service_completed') AND ${todayActive}), 0)::float AS today_gross,
-        COALESCE(SUM(${platformExpr}) FILTER (WHERE b.status IN ('completed', 'service_completed') AND ${todayActive}), 0)::float AS today_revenue,
+        COALESCE(SUM(COALESCE(b.payable_amount, b.service_price, 0)) FILTER (WHERE b.status IN (${sqlStringList(COMPLETED_BOOKING_STATUSES)}) AND ${todayActive}), 0)::float AS today_gross,
+        COALESCE(SUM(${platformExpr}) FILTER (WHERE b.status IN (${sqlStringList(COMPLETED_BOOKING_STATUSES)}) AND ${todayActive}), 0)::float AS today_revenue,
         COUNT(*) FILTER (WHERE b.status IN ('cancelled', 'rejected', 'unassigned_timeout', 'no_availability', 'HIGH_DEMAND_TIMEOUT') AND (b.updated_at >= $${iToday} OR b.created_at >= $${iToday}))::int AS cancelled_today,
-        COUNT(*) FILTER (WHERE b.status IN ('completed', 'service_completed') AND ${todayActive})::int AS completed_today,
+        COUNT(*) FILTER (WHERE b.status IN (${sqlStringList(COMPLETED_BOOKING_STATUSES)}) AND ${todayActive})::int AS completed_today,
         COUNT(*) FILTER (WHERE b.status IN ('pending', 'provider_searching'))::int AS jobs_waiting,
         COUNT(*) FILTER (WHERE b.status IN ('accepted', 'on_the_way', 'arrived', 'in_progress', 'waiting_start_otp', 'waiting_end_otp'))::int AS jobs_running,
-        COALESCE(SUM(COALESCE(b.payable_amount, b.service_price, 0)) FILTER (WHERE b.status IN ('completed', 'service_completed') AND b.created_at >= $${iYestStart} AND b.created_at < $${iToday}), 0)::float AS yesterday_revenue,
-        COALESCE(SUM(COALESCE(b.payable_amount, b.service_price, 0)) FILTER (WHERE b.status IN ('completed', 'service_completed') AND b.created_at >= $${iMonth}), 0)::float AS mtd_revenue,
+        COALESCE(SUM(COALESCE(b.payable_amount, b.service_price, 0)) FILTER (WHERE b.status IN (${sqlStringList(COMPLETED_BOOKING_STATUSES)}) AND b.created_at >= $${iYestStart} AND b.created_at < $${iToday}), 0)::float AS yesterday_revenue,
+        COALESCE(SUM(COALESCE(b.payable_amount, b.service_price, 0)) FILTER (WHERE b.status IN (${sqlStringList(COMPLETED_BOOKING_STATUSES)}) AND b.created_at >= $${iMonth}), 0)::float AS mtd_revenue,
         COUNT(*) FILTER (WHERE b.status = 'accepted' AND b.accepted_at <= $${i2h})::int AS accepted_over_2h,
         COUNT(*) FILTER (WHERE b.status = 'waiting_start_otp' AND b.updated_at <= $${i30m})::int AS waiting_start_over_30m,
         COUNT(*) FILTER (WHERE b.status = 'waiting_end_otp' AND b.updated_at <= $${i3h})::int AS waiting_end_over_3h,
@@ -177,11 +177,11 @@ export const getDashboardStats = async (req: Request, res: Response, next: NextF
     const adminQueueQuery = db.query(`
       SELECT
         (SELECT COUNT(*)::int FROM provider.payouts
-          WHERE status IN ('pending', 'approved', 'processing')) AS pending_payouts,
+          WHERE status IN (${sqlStringList(PAYOUT_IN_FLIGHT_STATUSES)})) AS pending_payouts,
         (SELECT COUNT(*)::int FROM payment.refunds
           WHERE status IN ('REQUESTED', 'MANUAL_REVIEW')) AS pending_refunds,
         (SELECT COUNT(*)::int FROM provider.provider_settlements
-          WHERE status IN ('pending_hold', 'ready_for_payout', 'processing')) AS pending_settlements,
+          WHERE status IN (${sqlStringList(SETTLEMENT_PENDING_STATUSES)})) AS pending_settlements,
         (SELECT COUNT(*)::int FROM provider.provider_settlements
           WHERE payment_type = 'cod' AND status = 'cod_pending') AS pending_cod_collections,
         (SELECT COUNT(*)::int FROM provider.providers
@@ -190,7 +190,7 @@ export const getDashboardStats = async (req: Request, res: Response, next: NextF
           WHERE deleted_at IS NULL AND is_online IS TRUE
             AND is_busy IS NOT TRUE AND availability_status = 'available') AS available_providers,
         (SELECT ROUND(100.0 * COUNT(*) FILTER (WHERE payment_status = 'Captured')
-            / NULLIF(COUNT(*) FILTER (WHERE payment_status IN ('Captured', 'Failed', 'Refunded', 'Cancelled')), 0), 1)
+            / NULLIF(COUNT(*) FILTER (WHERE payment_status IN (${sqlPaymentStatusList(RESOLVED_PAYMENT_STATUSES)})), 0), 1)
           FROM payment.payments) AS payment_success_rate,
         (SELECT COALESCE(SUM(cod_due_amount), 0)::float FROM provider.provider_settlements
           WHERE payment_type = 'cod' AND status = 'cod_pending') AS cod_held_amount
@@ -447,14 +447,14 @@ export const getLiveKpis = async (req: Request, res: Response, next: NextFunctio
     // Consolidate 9 operational queries into 1 single FILTER query
     const kpiStatsRes = await db.query(`
       SELECT
-        COUNT(*) FILTER (WHERE status IN ('completed', 'service_completed') AND (completed_at >= $1 OR updated_at >= $1 OR created_at >= $1))::int AS today_completed,
+        COUNT(*) FILTER (WHERE status IN (${sqlStringList(COMPLETED_BOOKING_STATUSES)}) AND (completed_at >= $1 OR updated_at >= $1 OR created_at >= $1))::int AS today_completed,
         COUNT(*) FILTER (WHERE status = 'cancelled' AND created_at >= $1)::int AS today_cancelled,
-        COALESCE(SUM(COALESCE(payable_amount, service_price, 0)) FILTER (WHERE status IN ('completed', 'service_completed') AND (completed_at >= $1 OR updated_at >= $1 OR created_at >= $1)), 0)::float AS today_revenue,
-        COALESCE(SUM(COALESCE(payable_amount, service_price, 0)) FILTER (WHERE status IN ('completed', 'service_completed') AND ((completed_at >= $2 AND completed_at < $1) OR (updated_at >= $2 AND updated_at < $1) OR (created_at >= $2 AND created_at < $1))), 0)::float AS yesterday_revenue,
-        COALESCE(SUM(COALESCE(payable_amount, service_price, 0)) FILTER (WHERE status IN ('completed', 'service_completed') AND (completed_at >= $3 OR updated_at >= $3 OR created_at >= $3)), 0)::float AS mtd_revenue,
+        COALESCE(SUM(COALESCE(payable_amount, service_price, 0)) FILTER (WHERE status IN (${sqlStringList(COMPLETED_BOOKING_STATUSES)}) AND (completed_at >= $1 OR updated_at >= $1 OR created_at >= $1)), 0)::float AS today_revenue,
+        COALESCE(SUM(COALESCE(payable_amount, service_price, 0)) FILTER (WHERE status IN (${sqlStringList(COMPLETED_BOOKING_STATUSES)}) AND ((completed_at >= $2 AND completed_at < $1) OR (updated_at >= $2 AND updated_at < $1) OR (created_at >= $2 AND created_at < $1))), 0)::float AS yesterday_revenue,
+        COALESCE(SUM(COALESCE(payable_amount, service_price, 0)) FILTER (WHERE status IN (${sqlStringList(COMPLETED_BOOKING_STATUSES)}) AND (completed_at >= $3 OR updated_at >= $3 OR created_at >= $3)), 0)::float AS mtd_revenue,
         COUNT(*) FILTER (WHERE status IN ('pending', 'provider_searching'))::int AS jobs_waiting,
         COUNT(*) FILTER (WHERE status IN ('accepted', 'on_the_way', 'arrived', 'in_progress', 'waiting_start_otp', 'waiting_end_otp'))::int AS jobs_running,
-        COUNT(*) FILTER (WHERE status IN ('completed', 'service_completed'))::int AS total_completed,
+        COUNT(*) FILTER (WHERE status IN (${sqlStringList(COMPLETED_BOOKING_STATUSES)}))::int AS total_completed,
         COUNT(*) FILTER (WHERE status IN ('completed', 'service_completed', 'cancelled'))::int AS total_eligible
       FROM booking.bookings
       WHERE deleted_at IS NULL

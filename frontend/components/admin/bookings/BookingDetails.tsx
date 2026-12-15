@@ -9,6 +9,7 @@ import { User, Briefcase, Calendar, DollarSign, Hash, ShieldAlert, RefreshCw, Fi
 import Link from 'next/link';
 import { API_URL } from '@/config/api';
 import { authFetch } from '@/utils/authFetch';
+import { DATETIME_DAY_MONTH, DATE_SHORT, TIME_SHORT } from '@/lib/format';
 
 interface BookingDetailsProps {
   booking: any | null;
@@ -367,11 +368,7 @@ const BookingDetails: React.FC<BookingDetailsProps> = ({ booking, onClose, onRef
                   <span className="inline-flex items-center gap-1 text-[10px] font-bold text-gray-600 tabular-nums">
                     <Clock3 size={12} className="text-gray-400" />
                     {slotHold.slot} ·{' '}
-                    {new Date(`${slotHold.slot_date}T00:00:00`).toLocaleDateString('en-IN', {
-                      day: '2-digit',
-                      month: 'short',
-                      year: 'numeric',
-                    })}
+                    {new Date(`${slotHold.slot_date}T00:00:00`).toLocaleDateString('en-IN', DATE_SHORT)}
                   </span>
                 </div>
                 {slotHold.status === 'HELD' && (
@@ -586,7 +583,7 @@ const BookingDetails: React.FC<BookingDetailsProps> = ({ booking, onClose, onRef
                                   {e.actor ? ` · ${e.actor}` : ''}
                                 </span>
                                 <span className="text-gray-400 tabular-nums">
-                                  {e.created_at ? new Date(e.created_at).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : ''}
+                                  {e.created_at ? new Date(e.created_at).toLocaleString('en-IN', DATETIME_DAY_MONTH) : ''}
                                 </span>
                               </li>
                             ))}
@@ -656,7 +653,7 @@ const BookingDetails: React.FC<BookingDetailsProps> = ({ booking, onClose, onRef
                           {act.action.replace(/_/g, ' ')}
                         </p>
                         <span className="text-[9px] text-gray-400 font-bold whitespace-nowrap">
-                          {new Date(act.timestamp).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}
+                          {new Date(act.timestamp).toLocaleTimeString('en-IN', TIME_SHORT)}
                         </span>
                       </div>
                       <p className="text-[10px] text-gray-400 mt-0.5">

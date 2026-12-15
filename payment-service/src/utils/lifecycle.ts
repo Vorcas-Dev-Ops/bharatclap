@@ -1,113 +1,21 @@
-// ponytail: Single-file lifecycle helper combining graceful shutdown, signal handling, readiness state, and bounded retries.
-import { Server } from 'http';
+// ponytail: the lifecycle mechanics live in @bharatclap/shared — this file
+// keeps only the payment-service shutdown policy so the behaviour is unchanged.
+import {
+  setupLifecycle as setupSharedLifecycle,
+  isServiceReady,
+  type LifecycleOptions as SharedLifecycleOptions,
+} from '@bharatclap/shared';
 
-export interface LifecycleOptions {
-  serviceName: string;
-  port: number;
-  server: Server;
-  pgPool?: any;
-  socketIO?: any;
-  queues?: any[];
-  intervals?: (NodeJS.Timeout | null)[];
-  maxRetries?: number;
-}
+export type LifecycleOptions = SharedLifecycleOptions;
+export { isServiceReady };
 
-let isReady = true;
-export const isServiceReady = () => isReady;
-
-export function setupLifecycle(options: LifecycleOptions) {
-  const {
-    serviceName,
-    port,
-    server,
-    pgPool,
-    socketIO,
-    queues = [],
-    intervals = [],
-    maxRetries = 5,
-  } = options;
-
-  let isShuttingDown = false;
-  let retryCount = 0;
-
-  server.on('error', (err: any) => {
-    if (err.code === 'EADDRINUSE' && !isShuttingDown) {
-      retryCount++;
-      if (retryCount <= maxRetries) {
-        console.warn(`[${serviceName}] Port ${port} already in use, retrying in 1s (attempt ${retryCount}/${maxRetries})...`);
-        setTimeout(() => {
-          if (!isShuttingDown) {
-            try {
-              server.close(() => {
-                server.listen(port, '0.0.0.0');
-              });
-            } catch {
-              server.listen(port, '0.0.0.0');
-            }
-          }
-        }, 1000);
-      } else {
-        console.error(`[${serviceName}] ❌ Port ${port} is occupied after ${maxRetries} attempts. Startup failed.`);
-        process.exit(1);
-      }
-    } else {
-      console.error(`[${serviceName}] ❌ Server error:`, err);
-    }
+export const setupLifecycle = (options: LifecycleOptions): void => {
+  setupSharedLifecycle({
+    ...options,
+    signals: ['SIGINT', 'SIGTERM'],
+    exitOnSignal: false,
+    onUncaughtException: 'none',
+    onUnhandledRejection: 'none',
+    poolClosedMessage: 'PostgreSQL connection pool closed',
   });
-
-  const gracefulShutdown = (signal: string): Promise<void> => {
-    return new Promise((resolve) => {
-      if (isShuttingDown) return resolve();
-      isShuttingDown = true;
-      isReady = false;
-
-      console.log(`[${serviceName}] Shutdown initiated (signal: ${signal})`);
-
-      intervals.forEach((timer) => timer && clearInterval(timer));
-
-      if (typeof (server as any).closeIdleConnections === 'function') {
-        (server as any).closeIdleConnections();
-      }
-      if (typeof (server as any).closeAllConnections === 'function') {
-        (server as any).closeAllConnections();
-      }
-
-      if (socketIO) {
-        try {
-          socketIO.close();
-          console.log(`[${serviceName}] Socket.IO server closed`);
-        } catch {}
-      }
-
-      server.close(async () => {
-        console.log(`[${serviceName}] HTTP server closed`);
-
-        for (const q of queues) {
-          if (q && typeof q.close === 'function') {
-            try { await q.close(); } catch {}
-          }
-        }
-
-        if (pgPool) {
-          try {
-            await pgPool.end();
-            console.log(`[${serviceName}] PostgreSQL connection pool closed`);
-          } catch (err: any) {
-            console.error(`[${serviceName}] Error closing PG pool:`, err?.message);
-          }
-        }
-
-        console.log(`[${serviceName}] Shutdown complete`);
-        resolve();
-      });
-
-      setTimeout(() => {
-        console.error(`[${serviceName}] ⚠️ Force exit triggered after timeout`);
-        process.exit(1);
-      }, 5000).unref();
-    });
-  };
-
-  process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));
-  process.on('SIGINT', () => gracefulShutdown('SIGINT'));
-}
+};

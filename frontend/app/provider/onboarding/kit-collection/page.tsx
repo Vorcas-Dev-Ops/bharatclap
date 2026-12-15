@@ -22,6 +22,7 @@ import {
 import { motion, AnimatePresence } from "framer-motion";
 import { API_URL } from "@/config/api";
 import { authHeaders as sessionAuthHeaders } from "@/utils/sessionToken";
+import { DATE_MEDIUM } from '@/lib/format';
 
 const authHeaders = () => ({
   ...sessionAuthHeaders(),
@@ -54,7 +55,7 @@ interface CollectionData {
 export default function KitCollectionPage() {
   const router = useRouter();
   const [data, setData] = useState<CollectionData | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [copied, setCopied] = useState(false);
 
@@ -118,19 +119,6 @@ export default function KitCollectionPage() {
   };
 
   const isCollected = data?.collection_status === "COLLECTED";
-
-  if (loading) {
-    return (
-      <div className="min-h-[70vh] flex items-center justify-center">
-        <div className="flex flex-col items-center gap-3">
-          <div className="animate-spin rounded-full h-12 w-12 border-t-2 border-b-2 border-blue-600" />
-          <p className="text-slate-500 font-medium text-sm">
-            Loading your Kit Collection details…
-          </p>
-        </div>
-      </div>
-    );
-  }
 
   const mapsUrl = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
     (data?.settings.location_name || "") + " " + (data?.settings.collection_address || "")
@@ -201,11 +189,7 @@ export default function KitCollectionPage() {
               <div>
                 <span className="text-emerald-200 block text-[11px] font-semibold">Collected On:</span>
                 <span className="font-semibold text-white">
-                  {data?.collected_at ? new Date(data.collected_at).toLocaleDateString('en-IN', {
-                    day: 'numeric',
-                    month: 'short',
-                    year: 'numeric'
-                  }) : 'Today'}
+                  {data?.collected_at ? new Date(data.collected_at).toLocaleDateString('en-IN', DATE_MEDIUM) : 'Today'}
                 </span>
               </div>
               <div className="sm:col-span-2 pt-1 border-t border-white/10 text-emerald-100 flex items-center gap-1.5">

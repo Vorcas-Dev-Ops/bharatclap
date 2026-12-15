@@ -1,5 +1,20 @@
-/// <reference path="./types/express.d.ts" />
+// ponytail: the ambient Express augmentation is loaded through the package
+// entry point so every service shares the one copy.
+export * from './types/express';
 export * from './constants/errorCodes';
+export * from './constants/settlementTypes';
+export * from './constants/paymentStatus';
+export * from './constants/httpMethods';
+export * from './constants/walletTransactionTypes';
+export * from './constants/collectionStatus';
+export * from './constants/bookingStatus';
+export * from './constants/payoutStatus';
+export * from './constants/calendarLabels';
+export * from './constants/addressTypes';
+export * from './constants/recurringPlans';
+export * from './constants/gender';
+export * from './constants/accountTypes';
+export * from './constants/recipientTypes';
 export * from './errors';
 export * from './config';
 export * from './logger';
@@ -15,6 +30,8 @@ export * from './utils/healthCheck';
 export * from './utils/hashChain';
 export * from './utils/distributedLock';
 export * from './utils/backoff';
+export * from './utils/lifecycle';
+export * from './utils/corsConfig';
 export * from './utils/circuitBreaker';
 export * from './utils/rateLimitStore';
 export * from './utils/pgErrors';
@@ -23,6 +40,7 @@ export * from './utils/journal';
 export * from './utils/webhookSecret';
 export * from './utils/uuid';
 export * from './db/pool';
+export * from './db/connect';
 export * from './db/slowQuery';
 export * from './db/transaction';
 export * from './db/systemLogStore';
@@ -31,6 +49,7 @@ export { MoneyPolicy } from './utils/moneyPolicy';
 export * from './validation/schemas';
 export * from './middleware/correlationId';
 export * from './middleware/errorHandler';
+export * from './middleware/validate';
 export * from './middleware/uploadValidation';
 export * from './middleware/internalAuth';
 export * from './middleware/rateLimit';
@@ -44,4 +63,5 @@ export * from './auth/requireRole';
 export * from './auth/adminPermissions';
 export * from './utils/settlementCalculator';
 export * from './utils/feeResolver';
+export * from './utils/sqlList';
 

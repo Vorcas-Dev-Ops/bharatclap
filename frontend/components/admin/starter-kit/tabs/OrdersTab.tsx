@@ -6,18 +6,25 @@ import { Eye, Truck, FileText, Download, X, PackageCheck, Save } from 'lucide-re
 import { motion, AnimatePresence } from 'framer-motion';
 import { authFetch } from '@/utils/authFetch';
 import { API_URL } from '@/config/api';
+import { useStarterKitPermissions } from '../permissions';
 
 export default function OrdersTab() {
   const [orders, setOrders] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [messageApi, contextHolder] = message.useMessage();
 
+  // Updating a kit order WRITES it (PUT /kit-orders/:id), guarded by
+  // `providers:update` in provider-service. Reading the list needs only
+  // `providers:view`.
+  const { canManage } = useStarterKitPermissions();
+
   const fetchOrders = async () => {
     try {
       const res = await authFetch(`${API_URL}/kit-orders`);
       if (res.ok) {
         const data = await res.json();
-        setOrders(data);
+        // The API answers with a paginated envelope `{ data, total, page, ... }`.
+        setOrders(Array.isArray(data) ? data : (data?.data ?? []));
       }
     } catch (err) {
       console.error(err);
@@ -44,6 +51,10 @@ export default function OrdersTab() {
   };
 
   const handleUpdateShipping = async () => {
+    if (!canManage) {
+      messageApi.error('You do not have permission to update a kit order');
+      return;
+    }
     try {
       const res = await authFetch(`${API_URL}/kit-orders/${selectedOrder._id}`, {
         method: 'PUT',
@@ -128,9 +139,11 @@ export default function OrdersTab() {
                     <button type="button" onClick={() => openModal('view', order)} className="p-2 text-slate-400 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors" title="View Details">
                       <Eye size={16} />
                     </button>
-                    <button type="button" onClick={() => openModal('delivery', order)} className="p-2 text-slate-400 hover:text-orange-600 hover:bg-orange-50 rounded-lg transition-colors" title="Update Delivery">
-                      <Truck size={16} />
-                    </button>
+                    {canManage && (
+                      <button type="button" onClick={() => openModal('delivery', order)} className="p-2 text-slate-400 hover:text-orange-600 hover:bg-orange-50 rounded-lg transition-colors" title="Update Delivery">
+                        <Truck size={16} />
+                      </button>
+                    )}
                     <button type="button" onClick={() => openModal('invoice', order)} className="p-2 text-slate-400 hover:text-green-600 hover:bg-green-50 rounded-lg transition-colors" title="Generate Invoice">
                       <FileText size={16} />
                     </button>

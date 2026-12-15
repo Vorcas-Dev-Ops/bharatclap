@@ -2,8 +2,7 @@ import { cleanOrphanedImages } from './utils/imageStorage';
 import dotenv from 'dotenv';
 import app from './app';
 import { connectDB, getDb } from './config/db';
-import { setupLifecycle } from './utils/lifecycle';
-import { validateEnv } from '@bharatclap/shared';
+import { setupLifecycle, validateEnv } from '@bharatclap/shared';
 
 dotenv.config();
 

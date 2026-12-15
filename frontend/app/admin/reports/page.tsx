@@ -5,6 +5,7 @@ import { Download, AlertTriangle, RefreshCw, Lock } from 'lucide-react';
 import { AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip as RechartsTooltip, ResponsiveContainer, BarChart, Bar } from 'recharts';
 import { useFinanceData } from '@/components/admin/finance/useFinanceData';
 import { formatMoney, formatCount, downloadCsv } from '@/lib/finance';
+import ServiceIconsLoader from '@/components/common/ServiceIconsLoader';
 
 // Reports & Exports console over REAL data: every figure comes from
 // GET /api/v1/admin/reports (admin BFF → booking-service SQL aggregates over
@@ -159,7 +160,7 @@ export default function ReportsExportsPage() {
         </div>
       ) : loading && !data ? (
         <div className="bg-white border border-slate-200 rounded-2xl p-12 text-center shadow-sm">
-          <RefreshCw size={22} className="mx-auto text-indigo-500 animate-spin mb-3" />
+          <ServiceIconsLoader size={48} className="mx-auto mb-3" />
           <p className="text-xs font-bold text-slate-500">Loading report data…</p>
         </div>
       ) : errorStatus ? (

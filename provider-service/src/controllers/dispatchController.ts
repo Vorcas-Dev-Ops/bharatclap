@@ -16,6 +16,8 @@ import {
   passesWalletEligibility,
   resolveAddressCoordinates,
   DISPATCH_ADDRESS_COORDS_INVALID,
+  normalizeProviderGender,
+  type ProviderGender,
 } from '@bharatclap/shared';
 import {
   pickBestCandidate,
@@ -390,14 +392,6 @@ export const dispatchToProviders = async (req: Request, res: Response): Promise<
       return;
     }
 
-    const normalizeGender = (g?: string | null): 'MALE' | 'FEMALE' | 'ANY' => {
-      if (!g) return 'ANY';
-      const up = g.trim().toUpperCase();
-      if (up === 'MALE' || up === 'MEN' || up === 'MAN') return 'MALE';
-      if (up === 'FEMALE' || up === 'WOMEN' || up === 'WOMAN') return 'FEMALE';
-      return 'ANY';
-    };
-
     const isSalonService = (sub?: any): boolean => {
       if (!sub) return false;
       const cat = String(sub.category_name || sub.category_id || '').toUpperCase();
@@ -410,11 +404,11 @@ export const dispatchToProviders = async (req: Request, res: Response): Promise<
     const subservice = catalogData.subservices?.[0];
     
     const catReqGender = isSalonService(subservice) 
-      ? normalizeGender(subservice?.required_gender || subservice?.genderApplicability)
+      ? normalizeProviderGender(subservice?.required_gender || subservice?.genderApplicability)
       : 'ANY';
-    const bookPrefGender = normalizeGender(booking.preferred_gender);
+    const bookPrefGender = normalizeProviderGender(booking.preferred_gender);
 
-    let effectiveGender: 'MALE' | 'FEMALE' | 'ANY' = catReqGender;
+    let effectiveGender: ProviderGender = catReqGender;
     if (catReqGender === 'ANY' && bookPrefGender !== 'ANY') {
       effectiveGender = bookPrefGender;
     }

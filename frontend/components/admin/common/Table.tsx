@@ -1,6 +1,7 @@
 "use client";
 
 import React from 'react';
+import ServiceIconsLoader from '@/components/common/ServiceIconsLoader';
 
 interface TableProps {
   headers: React.ReactNode[];
@@ -46,7 +47,7 @@ const Table: React.FC<TableProps> = ({
               <tr>
                 <td colSpan={headers.length} className="px-6 py-20 text-center">
                    <div className="flex flex-col items-center gap-3">
-                      <div className="w-8 h-8 border-4 border-blue-600/20 border-t-blue-600 rounded-full animate-spin"></div>
+                      <ServiceIconsLoader size={56} />
                       <span className="text-gray-400 font-medium tracking-tight">Loading data...</span>
                    </div>
                 </td>

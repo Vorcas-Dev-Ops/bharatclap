@@ -15,6 +15,8 @@ import {
 import { authFetch } from '@/utils/authFetch';
 import { API_URL } from '@/config/api';
 import { message } from 'antd';
+import { useStarterKitPermissions, STARTER_KIT_PERMISSIONS } from '../permissions';
+import ReadOnlyNotice from '../ReadOnlyNotice';
 
 interface SettlementDetails {
   _id: string;
@@ -78,6 +80,11 @@ export default function SettlementsManagerTab() {
   const [statusFilter, setStatusFilter] = useState('all');
   const [messageApi, contextHolder] = message.useMessage();
 
+  // A settlement action moves money, so it is guarded by `payouts:update` in
+  // provider-service — NOT by `providers:update`. The finance role holds the
+  // former and not the latter, so this tab is gated on its own cell.
+  const { canSettle } = useStarterKitPermissions();
+
   const fetchSettlements = async () => {
     try {
       setLoading(true);
@@ -100,6 +107,10 @@ export default function SettlementsManagerTab() {
   }, []);
 
   const handleAction = async (id: string, action: 'approve' | 'hold' | 'retry') => {
+    if (!canSettle) {
+      messageApi.error('You do not have permission to run settlement actions');
+      return;
+    }
     try {
       const res = await authFetch(`${API_URL}/providers/admin/settlements/${id}/action`, {
         method: 'POST',
@@ -129,6 +140,13 @@ export default function SettlementsManagerTab() {
   return (
     <div className="space-y-6">
       {contextHolder}
+
+      {!canSettle && (
+        <ReadOnlyNotice
+          permission={STARTER_KIT_PERMISSIONS.settle}
+          action="running a settlement action"
+        />
+      )}
 
       {/* Stats Cards */}
       <div className="grid grid-cols-1 md:grid-cols-3 lg:grid-cols-6 gap-4">
@@ -297,7 +315,7 @@ export default function SettlementsManagerTab() {
                     </td>
                     <td className="px-6 py-5 text-right">
                       <div className="flex justify-end gap-1.5">
-                        {s.status === 'pending_hold' && (
+                        {canSettle && s.status === 'pending_hold' && (
                           <>
                             <button type="button"
                               onClick={() => handleAction(s._id, 'approve')}
@@ -313,7 +331,7 @@ export default function SettlementsManagerTab() {
                             </button>
                           </>
                         )}
-                        {s.status === 'failed' && (
+                        {canSettle && s.status === 'failed' && (
                           <button type="button"
                             onClick={() => handleAction(s._id, 'retry')}
                             className="px-2.5 py-1 bg-blue-50 text-blue-600 border border-blue-100 text-[9px] font-black uppercase tracking-wider rounded flex items-center gap-1"
@@ -322,8 +340,10 @@ export default function SettlementsManagerTab() {
                             Retry
                           </button>
                         )}
-                        {!['pending_hold', 'failed'].includes(s.status) && (
-                          <span className="text-[10px] font-bold text-slate-400">Processed</span>
+                        {(!canSettle || !['pending_hold', 'failed'].includes(s.status)) && (
+                          <span className="text-[10px] font-bold text-slate-400">
+                            {canSettle ? 'Processed' : 'Read-only'}
+                          </span>
                         )}
                       </div>
                     </td>

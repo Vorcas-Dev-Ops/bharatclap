@@ -1,4 +1,5 @@
 import { Pool } from 'pg';
+import { DEFAULT_RECIPIENT_TYPE, type RecipientType } from '@bharatclap/shared';
 import { getDb } from '../config/db';
 
 export interface NotificationEntity {
@@ -18,11 +19,11 @@ export interface NotificationEntity {
   createdAt: Date;
 }
 
-export function normalizeRecipientType(t: string | undefined): 'customer' | 'provider' | 'admin' {
+export function normalizeRecipientType(t: string | undefined): RecipientType {
   const lower = (t || '').toLowerCase();
   if (lower === 'provider') return 'provider';
   if (lower === 'admin') return 'admin';
-  return 'customer';
+  return DEFAULT_RECIPIENT_TYPE;
 }
 
 /**

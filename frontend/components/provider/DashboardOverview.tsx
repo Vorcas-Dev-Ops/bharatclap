@@ -21,12 +21,13 @@ import {
 } from "lucide-react";
 import { API_URL } from "@/config/api";
 import { authHeaders, hasStoredSession } from "@/utils/sessionToken";
+import { TIME_SHORT } from '@/lib/format';
 
 export default function DashboardOverview() {
   const [isAddModalOpen, setIsAddModalOpen] = React.useState(false);
   const [user, setUser] = React.useState<any>(null);
   const [providerData, setProviderData] = React.useState<any>(null);
-  const [loading, setLoading] = React.useState(true);
+  const [, setLoading] = React.useState(true);
   const [recentBookings, setRecentBookings] = React.useState<any[]>([]);
 
   React.useEffect(() => {
@@ -106,14 +107,6 @@ export default function DashboardOverview() {
     { name: "Earnings", value: `₹${(providerData?.earnings || 0).toLocaleString('en-IN')}`, icon: Wallet, color: "bg-primary-light", trend: "+15%" },
     { name: "Rating", value: providerData?.overall_rating?.toFixed(1) || "0.0", icon: Star, color: "bg-amber-500", trend: "0.0" },
   ];
-
-  if (loading) {
-     return (
-        <div className="flex items-center justify-center h-full min-h-[400px]">
-          <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-primary"></div>
-        </div>
-     );
-  }
 
   return (
     <>
@@ -360,7 +353,7 @@ export default function DashboardOverview() {
                     .map((b: any, i: number) => (
                       <div key={i} className="flex items-start gap-4">
                         <span className="text-xs font-bold text-slate-400 w-16 pt-1">
-                          {b.booking_time || new Date(b.scheduled_at || b.createdAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}
+                          {b.booking_time || new Date(b.scheduled_at || b.createdAt).toLocaleTimeString('en-IN', TIME_SHORT)}
                         </span>
                         <div className="flex-1 p-3 rounded-2xl text-sm font-bold bg-primary/10 text-primary border border-primary/20">
                           {b.subservice_id?.subservice_name || b.service_name || 'Service'} — {b.user_id?.name || 'Customer'}

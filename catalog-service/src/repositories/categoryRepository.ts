@@ -1,5 +1,7 @@
 import { Pool } from 'pg';
 import { getDb } from '../config/db';
+import { SettingsRepository } from './settingsRepository';
+import { GenderApplicability, isGenderApplicability } from '../utils/genderPolicy';
 
 export interface CategoryEntity {
   id: string;
@@ -16,6 +18,7 @@ export interface CategoryEntity {
   description: string;
   requires_gender_selection: boolean;
   requiresGenderSelection: boolean;
+  defaultGenderApplicability?: GenderApplicability;
   status: 'active' | 'inactive';
   isDeleted: boolean;
   legacy_mongo_id?: string | null;
@@ -47,6 +50,7 @@ export const mapCategoryRow = (row: any): CategoryEntity => {
     description: row.description || '',
     requires_gender_selection: Boolean(row.requires_gender_selection),
     requiresGenderSelection: Boolean(row.requires_gender_selection),
+    defaultGenderApplicability: isGenderApplicability(row.default_gender_applicability) ? row.default_gender_applicability : undefined,
     status: row.status || 'active',
     isDeleted: isDel,
     legacy_mongo_id: row.legacy_mongo_id || null,
@@ -67,10 +71,11 @@ export class CategoryRepository {
   static async findAll(activeOnly: boolean = false): Promise<CategoryEntity[]> {
     const where = activeOnly ? `WHERE c.deleted_at IS NULL AND c.status = 'active'` : `WHERE c.deleted_at IS NULL`;
     const res = await this.pool.query(
-      `SELECT c.*,
+      `SELECT c.*, gd.value->>'defaultGenderApplicability' AS default_gender_applicability,
         COALESCE(cs.services_count, 0) AS services_count,
         COALESCE(csub.subservices_count, 0) AS subservices_count
       FROM catalog.categories c
+      LEFT JOIN catalog.platform_settings gd ON gd.key = 'category_gender_default:' || c.id::text
       LEFT JOIN (
         SELECT category_id, COUNT(*)::int AS services_count
         FROM catalog.services
@@ -94,7 +99,7 @@ export class CategoryRepository {
   static async findById(id: string): Promise<CategoryEntity | null> {
     if (!id) return null;
     const res = await this.pool.query(
-      `SELECT c.*,
+      `SELECT c.*, gd.value->>'defaultGenderApplicability' AS default_gender_applicability,
         COALESCE((
           SELECT COUNT(*)::int 
           FROM catalog.services s 
@@ -109,7 +114,8 @@ export class CategoryRepository {
             AND sub.deleted_at IS NULL
             AND s2.deleted_at IS NULL
         ), 0) AS subservices_count
-      FROM catalog.categories c 
+      FROM catalog.categories c
+      LEFT JOIN catalog.platform_settings gd ON gd.key = 'category_gender_default:' || c.id::text
       WHERE (c.id = public.try_uuid($1) OR c.legacy_mongo_id = $1) AND c.deleted_at IS NULL 
       LIMIT 1`,
       [id]
@@ -146,7 +152,10 @@ export class CategoryRepository {
   static async findByIds(ids: string[]): Promise<CategoryEntity[]> {
     if (!ids || ids.length === 0) return [];
     const res = await this.pool.query(
-      `SELECT * FROM catalog.categories WHERE (id::text = ANY($1) OR legacy_mongo_id = ANY($1)) AND deleted_at IS NULL`,
+      `SELECT c.*, gd.value->>'defaultGenderApplicability' AS default_gender_applicability
+       FROM catalog.categories c
+       LEFT JOIN catalog.platform_settings gd ON gd.key = 'category_gender_default:' || c.id::text
+       WHERE (c.id::text = ANY($1) OR c.legacy_mongo_id = ANY($1)) AND c.deleted_at IS NULL`,
       [ids]
     );
     return res.rows.map(mapCategoryRow);
@@ -160,26 +169,41 @@ export class CategoryRepository {
     image?: string;
     description: string;
     requiresGenderSelection?: boolean;
+    defaultGenderApplicability?: GenderApplicability;
     status?: string;
   }): Promise<CategoryEntity> {
-    const res = await this.pool.query(
-      `INSERT INTO catalog.categories (
-        name, category_code, slug, icon, image, description,
-        requires_gender_selection, status
-      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-      RETURNING *`,
-      [
-        data.name,
-        data.code || null,
-        data.slug || null,
-        data.icon || null,
-        data.image || null,
-        data.description,
-        Boolean(data.requiresGenderSelection),
-        data.status || 'active',
-      ]
-    );
-    return mapCategoryRow(res.rows[0]);
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      const res = await client.query(
+        `INSERT INTO catalog.categories (
+          name, category_code, slug, icon, image, description,
+          requires_gender_selection, status
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+        RETURNING *`,
+        [
+          data.name,
+          data.code || null,
+          data.slug || null,
+          data.icon || null,
+          data.image || null,
+          data.description,
+          Boolean(data.requiresGenderSelection),
+          data.status || 'active',
+        ]
+      );
+      const row = res.rows[0];
+      if (data.defaultGenderApplicability !== undefined) {
+        await SettingsRepository.setSetting(`category_gender_default:${row.id}`, { defaultGenderApplicability: data.defaultGenderApplicability }, client);
+      }
+      await client.query('COMMIT');
+      return mapCategoryRow({ ...row, default_gender_applicability: data.defaultGenderApplicability });
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally {
+      client.release();
+    }
   }
 
   static async update(id: string, updates: Partial<CategoryEntity>): Promise<CategoryEntity | null> {
@@ -210,14 +234,34 @@ export class CategoryRepository {
       }
     }
 
-    const res = await this.pool.query(
-      `UPDATE catalog.categories
-       SET ${setClauses.join(', ')}
-       WHERE (id = public.try_uuid($1) OR legacy_mongo_id = $1) AND deleted_at IS NULL
-       RETURNING *`,
-      values
-    );
-    return res.rows[0] ? mapCategoryRow(res.rows[0]) : null;
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      const res = await client.query(
+        `UPDATE catalog.categories
+         SET ${setClauses.join(', ')}
+         WHERE (id = public.try_uuid($1) OR legacy_mongo_id = $1) AND deleted_at IS NULL
+         RETURNING *`,
+        values
+      );
+      const row = res.rows[0];
+      if (!row) {
+        await client.query('ROLLBACK');
+        return null;
+      }
+      const key = `category_gender_default:${row.id}`;
+      if (updates.defaultGenderApplicability !== undefined) {
+        await SettingsRepository.setSetting(key, { defaultGenderApplicability: updates.defaultGenderApplicability }, client);
+      }
+      const settings = await SettingsRepository.getSetting(key, client);
+      await client.query('COMMIT');
+      return mapCategoryRow({ ...row, default_gender_applicability: settings?.defaultGenderApplicability });
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally {
+      client.release();
+    }
   }
 
   static async softDelete(id: string): Promise<boolean> {

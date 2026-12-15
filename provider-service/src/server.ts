@@ -6,6 +6,7 @@ import { initSocket } from "./services/socketService";
 import { startDailyReconciliation } from "./utils/reconciliation";
 import { startSettlementCron } from "./utils/settlementCron";
 import { startLocationCleanupCron } from "./utils/locationCleanupCron";
+import { startBusyProviderStaleCron } from "./utils/busyProviderStaleCron";
 import { runSubscriptionCronJob } from "./utils/subscriptionCron";
 import { startReassignmentCron } from "./utils/reassignmentCron";
 import { setupLifecycle } from "./utils/lifecycle";
@@ -49,6 +50,7 @@ const startServer = async () => {
       startDailyReconciliation();
       startSettlementCron();
       startLocationCleanupCron();
+      startBusyProviderStaleCron();
       runSubscriptionCronJob();
       startReassignmentCron();
       startCompensationWorker();
@@ -63,6 +65,23 @@ const startServer = async () => {
       startOrderCleanupCron();
       startBankVerificationRecheck();
       startReferralRewardConsumer();
+
+      // Partner codes are issued lazily, so a partner whose profile was never
+      // opened still has none -- and the admin panel then has to synthesise an
+      // identifier out of the raw uuid (BC-GEN-72E7EF), which is what a
+      // partner looks like in the registry. The backfill was imported here but
+      // never called, so it never ran.
+      backfillProviderCodesBatch()
+        .then((result) => {
+          if (result?.processed > 0) {
+            console.log(
+              `[PROVIDER-SERVICE] provider_code backfill: ${result.success}/${result.processed} partners issued an ID`
+            );
+          }
+        })
+        .catch((err) => {
+          console.error('[PROVIDER-SERVICE] provider_code backfill failed:', err?.message || err);
+        });
     });
   });
 };

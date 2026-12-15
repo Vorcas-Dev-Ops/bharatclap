@@ -6,6 +6,7 @@ import { createProxyMiddleware as rawCreateProxyMiddleware } from 'http-proxy-mi
 import dotenv from 'dotenv';
 import helmet from 'helmet';
 import rateLimit from 'express-rate-limit';
+import { stripInternalHeaders } from './middleware/stripInternalHeaders';
 
 // ---------------------------------------------------------------------------
 // Proxying
@@ -148,7 +149,7 @@ app.use(helmet({ contentSecurityPolicy: false }));
 
 const isProd = process.env.NODE_ENV === 'production';
 
-import { correlationMiddleware, logger, sendSuccess, sendError, ErrorCodes, readAccessToken } from '@bharatclap/shared';
+import { correlationMiddleware, logger, sendSuccess, sendError, ErrorCodes, readAccessToken, isAdminSessionRole, isMutatingHttpMethod } from '@bharatclap/shared';
 import RedisStore from 'rate-limit-redis';
 import { createClient } from 'redis';
 
@@ -325,18 +326,7 @@ app.use('/api', globalLimiter);
 
 
 // Security Middleware: Strip x-internal-service-key and authoritative bypass parameters from external client requests
-app.use((req, res, next) => {
-  if (req.headers['x-internal-service-key']) {
-    delete req.headers['x-internal-service-key'];
-  }
-  if (req.headers['x-authoritative']) {
-    delete req.headers['x-authoritative'];
-  }
-  if (req.query && (req.query as any).authoritative) {
-    delete (req.query as any).authoritative;
-  }
-  next();
-});
+app.use(stripInternalHeaders);
 
 // Global Correlation ID Middleware from @bharatclap/shared
 app.use(correlationMiddleware);
@@ -368,9 +358,8 @@ const PAYMENT_SERVICE = process.env.PAYMENT_SERVICE_URL || 'http://127.0.0.1:500
 const NOTIFICATION_SERVICE = process.env.NOTIFICATION_SERVICE_URL || 'http://127.0.0.1:5006';
 const REFUND_SERVICE = process.env.REFUND_SERVICE_URL || 'http://127.0.0.1:5007';
 const ADMIN_SERVICE = process.env.ADMIN_SERVICE_URL || 'http://127.0.0.1:5008';
-// Standalone masking-service cutover (kill switch): until MASKING_SERVICE_URL
-// is set, /api/masking keeps being served by booking-service's module.
-const MASKING_SERVICE = process.env.MASKING_SERVICE_URL || BOOKING_SERVICE;
+// Masking is embedded in booking-service (Stage 2 consolidation).
+// /api/masking routes through BOOKING_SERVICE.
 
 // ----------------------------------------------------
 // CUSTOMER BFF — aggregated endpoints (must be BEFORE proxy routes)
@@ -394,7 +383,6 @@ app.use('/api/client-errors', clientErrorRoutes);
 // (e.g. /api/admin/coupons -> catalog, /api/admin/{dashboard,charts,reports}
 // -> booking) are independently gated by those services' own protect+admin
 // middleware. Do not rely on this layer alone to revoke sessions.
-const ADMIN_ROLES = ['admin', 'super_admin', 'operations_admin', 'finance_admin', 'support_admin'];
 
 const gatewayAdminAuth = (req: Request, res: Response, next: NextFunction): void => {
   const reqUrl = req.originalUrl || req.url || '';
@@ -417,7 +405,7 @@ const gatewayAdminAuth = (req: Request, res: Response, next: NextFunction): void
 
   // CSRF protection: block cross-site cookie-authenticated mutating requests lacking XMLHttpRequest header
   const isCookieAuth = !req.headers.authorization;
-  const isMutating = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method.toUpperCase());
+  const isMutating = isMutatingHttpMethod(req.method);
   if (isCookieAuth && isMutating && req.get('X-Requested-With') !== 'XMLHttpRequest') {
     res.status(403).json({
       success: false,
@@ -442,7 +430,7 @@ const gatewayAdminAuth = (req: Request, res: Response, next: NextFunction): void
     const tokenRole = (decoded?.role || '').toLowerCase();
     const adminRole = (decoded?.admin_role || '').toLowerCase();
 
-    if (!ADMIN_ROLES.includes(tokenRole) && !ADMIN_ROLES.includes(adminRole)) {
+    if (!isAdminSessionRole(tokenRole) && !isAdminSessionRole(adminRole)) {
       res.status(403).json({
         success: false,
         message: 'Forbidden: Admin privileges required',
@@ -475,6 +463,22 @@ import { gatewayCookieAuth } from './middleware/cookieAuth';
 app.use(gatewayCookieAuth);
 
 // Proxy /api/admin/coupons to CATALOG_SERVICE (must precede generic /api/admin proxy)
+//
+// The admin coupon LIST is proxied on its own, to the catalog service's
+// admin-scoped route: the public `GET /api/coupons` deliberately drops the
+// marketing budget and redemption counters, which the admin screen still
+// displays. Only the LIST is split, so a POST to the same URL (create) keeps
+// mapping onto `POST /api/coupons`.
+app.use(createProxyMiddleware({
+  pathFilter: (path: string, req: any) =>
+    req?.method === 'GET' && (path === '/api/admin/coupons' || path === '/api/admin/coupons/'),
+  target: CATALOG_SERVICE,
+  changeOrigin: true,
+  pathRewrite: {
+    '^/api/admin/coupons/?$': '/api/coupons/admin'
+  }
+}));
+
 app.use(createProxyMiddleware({
   pathFilter: (path: string) => path.startsWith('/api/admin/coupons'),
   target: CATALOG_SERVICE,
@@ -713,16 +717,15 @@ app.use(createProxyMiddleware({
 
 app.use(createProxyMiddleware({
   pathFilter: '/api/masking',
-  target: MASKING_SERVICE,
+  target: BOOKING_SERVICE,
   changeOrigin: true,
   proxyTimeout: 30000,
   timeout: 30000
 }));
 
 // Telephony webhooks are served under /api/masking/webhooks/telephony/* so they
-// stay behind the /api global rate limiter — no unproxied /webhooks mount.
-// The masking-service owns the same /api/masking prefix, so the route and the
-// webhook contract are identical under either target (env-based cutover).
+// stay behind the /api global rate limiter. Masking is embedded in
+// booking-service (Stage 2 consolidation).
 
 app.use(createProxyMiddleware({
   pathFilter: '/api/cart',

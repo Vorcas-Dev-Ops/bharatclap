@@ -6,6 +6,7 @@ import { message } from 'antd';
 import { motion, AnimatePresence } from 'framer-motion';
 import { authFetch } from '@/utils/authFetch';
 import { API_URL } from '@/config/api';
+import { useStarterKitPermissions } from '../permissions';
 
 export default function WaiversTab() {
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -21,6 +22,11 @@ export default function WaiversTab() {
   const [loading, setLoading] = useState(false);
   
   const [messageApi, contextHolder] = message.useMessage();
+
+  // A waiver forgives a starter-kit fee — money. The endpoint (POST /waivers)
+  // is guarded by `providers:update`, so the control is hidden from a
+  // read-only admin rather than offered and refused.
+  const { canManage } = useStarterKitPermissions();
 
   useEffect(() => {
     fetchWaivers();
@@ -56,6 +62,10 @@ export default function WaiversTab() {
   };
 
   const handleGrantWaiver = async () => {
+    if (!canManage) {
+      messageApi.error('You do not have permission to grant a waiver');
+      return;
+    }
     if (!selectedProviderId) {
       messageApi.error('Please select a provider');
       return;
@@ -107,12 +117,14 @@ export default function WaiversTab() {
       <div className="bg-white rounded-2xl shadow-sm border border-slate-100 overflow-hidden">
         <div className="p-6 border-b border-slate-100 flex items-center justify-between">
           <h2 className="text-lg font-bold text-slate-800">Granted Payment Waivers</h2>
-          <button type="button" 
-            onClick={() => setIsModalOpen(true)} 
-            className="flex items-center gap-2 px-4 py-2 bg-purple-600 hover:bg-purple-700 text-white text-sm font-bold rounded-xl transition-colors shadow-md shadow-purple-600/20"
-          >
-            <Plus size={16} /> Grant New Waiver
-          </button>
+          {canManage && (
+            <button type="button"
+              onClick={() => setIsModalOpen(true)}
+              className="flex items-center gap-2 px-4 py-2 bg-purple-600 hover:bg-purple-700 text-white text-sm font-bold rounded-xl transition-colors shadow-md shadow-purple-600/20"
+            >
+              <Plus size={16} /> Grant New Waiver
+            </button>
+          )}
         </div>
         
         <div className="overflow-x-auto">

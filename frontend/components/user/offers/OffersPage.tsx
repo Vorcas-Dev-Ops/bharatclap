@@ -28,7 +28,10 @@ const OffersPage = () => {
 
   const fetchCoupons = async () => {
     try {
-      const res = await apiClient.get(`${API_URL}/admin/coupons`);
+      // This is a CUSTOMER page, so it reads the PUBLIC coupon list. The
+      // admin path is rejected for a non-admin principal by the gateway, and
+      // it now returns the marketing budget this page has no use for.
+      const res = await apiClient.get(`${API_URL}/coupons`);
       const allCoupons = res.data;
       
       // Filter active coupons

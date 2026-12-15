@@ -4,6 +4,7 @@ import React, { createContext, useContext, useState, useEffect, useCallback } fr
 import { API_URL } from "@/config/api";
 import { authFetch } from "@/utils/authFetch";
 import { hasStoredSession } from "@/utils/sessionToken";
+import { isAdminSessionRole } from "@/config/adminRoles";
 
 interface CartItem {
   subservice_id: {
@@ -54,7 +55,7 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
     // (not auth.users), so the backend's auto-created booking.carts row violates
     // its user_id NOT NULL/FK and returns a 500. Skip the call for admin roles.
     const role = typeof window !== "undefined" ? (localStorage.getItem("userRole") || "").toLowerCase() : "";
-    if (role === "admin" || role === "super_admin") {
+    if (isAdminSessionRole(role)) {
       setCart(null);
       return;
     }

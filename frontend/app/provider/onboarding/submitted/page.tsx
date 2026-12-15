@@ -21,7 +21,7 @@ import { authHeaders, hasStoredSession } from "@/utils/sessionToken";
 export default function ProviderOnboardingSubmittedPage() {
   const router = useRouter();
   const [provider, setProvider] = useState<any>(null);
-  const [loading, setLoading] = useState(true);
+  const [, setLoading] = useState(true);
 
   useEffect(() => {
     const fetchStatus = async () => {

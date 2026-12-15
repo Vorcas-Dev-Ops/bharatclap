@@ -6,6 +6,7 @@ import { X, FileText, Search, Shield, RefreshCcw } from 'lucide-react';
 import { API_URL, apiClient } from '@/config/api';
 import Table from '../common/Table';
 import { authHeaders } from "@/utils/sessionToken";
+import { DATETIME_SHORT } from '@/lib/format';
 
 interface WalletAuditLogModalProps {
   isOpen: boolean;
@@ -132,9 +133,7 @@ const WalletAuditLogModal: React.FC<WalletAuditLogModalProps> = ({
                       {log.transactionRefId}
                     </td>
                     <td className="px-2 py-3 font-bold text-gray-600">
-                      {new Date(log.date || log.createdAt).toLocaleString('en-IN', {
-                        day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit'
-                      })}
+                      {new Date(log.date || log.createdAt).toLocaleString('en-IN', DATETIME_SHORT)}
                     </td>
                     <td className="px-2 py-3 font-bold">
                       <span className={`px-2 py-0.5 rounded text-[8px] uppercase tracking-wider font-black ${

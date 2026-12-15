@@ -25,6 +25,8 @@ import {
   QrCode
 } from "lucide-react";
 import ServiceCompletionPaymentModal from "@/components/provider/jobs/ServiceCompletionPaymentModal";
+import ServiceIconsLoader from '@/components/common/ServiceIconsLoader';
+import { DATETIME_DAY_MONTH_TIME, TIME_SHORT, TIME_WITH_SECONDS } from '@/lib/format';
 
 const tabs = ["Provider Searching", "Accepted", "In Progress", "Completed"];
 
@@ -244,12 +246,7 @@ export default function BookingsPage() {
             isRequest: true,
             customer: booking.user_id?.name || "Customer",
             service: serviceName,
-            dateTime: schedAt ? new Date(schedAt).toLocaleString('en-IN', {
-              day: 'numeric',
-              month: 'short',
-              hour: '2-digit',
-              minute: '2-digit'
-            }) : "N/A",
+            dateTime: schedAt ? new Date(schedAt).toLocaleString('en-IN', DATETIME_DAY_MONTH_TIME) : "N/A",
             address: addr,
             amount: `₹${amt}`,
             status: "Provider Searching",
@@ -293,12 +290,7 @@ export default function BookingsPage() {
               _id: b._id,
               customer: b.user_id?.name || "Customer",
               service: b.subservice_id?.service_id?.service_name || b.subservice_id?.subservice_name || "General Service",
-              dateTime: b.scheduled_at ? new Date(b.scheduled_at).toLocaleString('en-IN', {
-                day: 'numeric',
-                month: 'short',
-                hour: '2-digit',
-                minute: '2-digit'
-              }) : "N/A",
+              dateTime: b.scheduled_at ? new Date(b.scheduled_at).toLocaleString('en-IN', DATETIME_DAY_MONTH_TIME) : "N/A",
               address: formattedAddr,
               amount: `₹${b.payable_amount}`,
               rawStatus: raw,
@@ -318,7 +310,7 @@ export default function BookingsPage() {
               afterPhotos: b.afterPhotos || [],
               estimatedDistance: b.estimatedDistance ?? null,
               estimatedTravelMinutes: b.estimatedTravelMinutes ?? null,
-              estimatedArrivalTime: b.estimatedArrivalTime ? new Date(b.estimatedArrivalTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : null,
+              estimatedArrivalTime: b.estimatedArrivalTime ? new Date(b.estimatedArrivalTime).toLocaleTimeString([], TIME_SHORT) : null,
               navigationUrl: (() => {
                 // ponytail: Address model has latitude/longitude at top level, or location.coordinates [lng, lat]
                 const addr = b.address_id;
@@ -728,7 +720,7 @@ export default function BookingsPage() {
               <h1 className="text-2xl font-bold text-slate-900">Manage Bookings</h1>
               {lastUpdated && (
                 <span className="text-[10px] font-bold text-slate-500 bg-slate-100 px-2.5 py-1 rounded-full border border-slate-200">
-                  Last updated: {lastUpdated.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
+                  Last updated: {lastUpdated.toLocaleTimeString([], TIME_WITH_SECONDS)}
                 </span>
               )}
             </div>
@@ -832,7 +824,7 @@ export default function BookingsPage() {
         <div className="space-y-4">
           {loading ? (
             <div className="flex flex-col items-center justify-center py-20">
-              <div className="w-10 h-10 border-4 border-primary border-t-transparent rounded-full animate-spin mb-4"></div>
+              <ServiceIconsLoader size={64} className="mb-4" />
               <p className="text-slate-500 font-medium">Loading your bookings...</p>
             </div>
           ) : error ? (

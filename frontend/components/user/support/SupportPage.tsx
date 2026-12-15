@@ -12,6 +12,7 @@ import {
 import { useSettings } from "@/context/SettingsContext";
 import { apiClient } from "@/config/api";
 import { useAuth } from "@/context/AuthContext";
+import { DATE_SHORT } from '@/lib/format';
 
 interface TicketMessage {
   id: string;
@@ -66,7 +67,7 @@ const fmtDate = (value?: string | null) => {
   const d = new Date(value);
   return Number.isNaN(d.getTime())
     ? ""
-    : d.toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" });
+    : d.toLocaleDateString("en-IN", DATE_SHORT);
 };
 
 const SupportPage = () => {

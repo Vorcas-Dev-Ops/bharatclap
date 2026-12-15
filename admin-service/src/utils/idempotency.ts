@@ -1,4 +1,5 @@
 import { Request, Response, NextFunction } from 'express';
+import { isMutatingHttpMethod } from '@bharatclap/shared';
 import { CacheService } from '../cache/cache.service';
 import { Logger } from '../logger/logger';
 
@@ -19,7 +20,7 @@ const localInFlight = new Set<string>();
 export const idempotencyGuard = (ttlSeconds: number = 86400) => {
   return async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     const key = req.headers['x-idempotency-key'] as string;
-    if (!key || !['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
+    if (!key || !isMutatingHttpMethod(req.method)) {
       return next(); // Proceed normally if no idempotency key is passed
     }
     if (!/^[A-Za-z0-9._:-]{8,128}$/.test(key)) {

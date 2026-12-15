@@ -10,7 +10,7 @@ export default function UpiSetupCard() {
   const [upiId, setUpiId] = useState("");
   const [displayName, setDisplayName] = useState("");
   const [upiStatus, setUpiStatus] = useState<"PENDING" | "VERIFIED" | "REJECTED">("PENDING");
-  const [loading, setLoading] = useState(false);
+  const [, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
   const [successMsg, setSuccessMsg] = useState("");

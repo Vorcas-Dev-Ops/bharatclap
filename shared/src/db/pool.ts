@@ -23,6 +23,24 @@ export const DEFAULT_PG_STATEMENT_TIMEOUT_MS = 15000;
 /** Client-side backstop, a little longer than the server-side timeout. */
 export const DEFAULT_PG_QUERY_TIMEOUT_MS = 20000;
 
+/**
+ * Database used when nothing else is configured.
+ *
+ * ponytail: this literal was spelled out in every service copy of the
+ * connection helper; it is the single source of truth now.
+ */
+export const DEFAULT_PG_DATABASE = 'bharatclap_migration_test';
+
+/**
+ * Fallback connection string for a local Postgres.
+ *
+ * ponytail: shared by every service that starts without DATABASE_URL or
+ * PG_URI. The `localhost` variant the services used to spell out is the same
+ * connection: `createPgPool` rewrites `@localhost:` to `@127.0.0.1:`.
+ */
+export const DEFAULT_PG_CONNECTION_STRING =
+  `postgresql://postgres:postgres@127.0.0.1:5432/${DEFAULT_PG_DATABASE}`;
+
 const DEFAULT_CONNECTION_TIMEOUT_MS = 15000;
 const DEFAULT_IDLE_TIMEOUT_MS = 30000;
 
@@ -57,7 +75,7 @@ export const createPgPool = (config?: PoolConfig): Pool => {
       port: parseInt(process.env.PG_PORT || '5432', 10),
       user: process.env.PG_USER || 'postgres',
       password: process.env.PG_PASSWORD || 'postgres',
-      database: process.env.PG_DATABASE || 'bharatclap_migration_test',
+      database: process.env.PG_DATABASE || DEFAULT_PG_DATABASE,
     }),
     max: envInt('PG_POOL_MAX', DEFAULT_PG_POOL_MAX),
     idleTimeoutMillis: envInt('PG_POOL_IDLE_TIMEOUT_MS', DEFAULT_IDLE_TIMEOUT_MS),

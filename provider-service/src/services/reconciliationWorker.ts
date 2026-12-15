@@ -73,12 +73,15 @@ export const runDispatchReconciliation = async () => {
       if (typeof cfg.gpsStaleMinutes === 'number') gpsStaleMinutes = cfg.gpsStaleMinutes;
     } catch (_) {}
 
+    // Guard: NEVER take a busy (on-job) provider offline.  Only the
+    // availability API may transition a provider who is mid-job.
     const staleRes = await pool.query(
       `UPDATE provider.providers
        SET is_online = FALSE,
            availability_status = 'offline',
            updated_at = NOW()
        WHERE is_online = TRUE
+         AND is_busy = FALSE
          AND live_location_updated_at IS NOT NULL
          AND live_location_updated_at < NOW() - (INTERVAL '1 minute' * $1)
        RETURNING id`,

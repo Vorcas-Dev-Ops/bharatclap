@@ -1,13 +1,12 @@
 "use client";
 
 import React from 'react';
-import { ShieldAlert, RefreshCw, AlertTriangle, Lock } from 'lucide-react';
+import { ShieldAlert, AlertTriangle, Lock } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
 import { canViewFinanceSection, FinanceSection } from '@/lib/finance';
 
 interface GateProps {
   section: FinanceSection;
-  loading: boolean;
   errorStatus: number | null;
   errorMessage: string | null;
   onRetry: () => void;
@@ -19,9 +18,9 @@ interface GateProps {
 // 401/403 into an explicit denial message instead of rendering an empty/zero
 // report (acceptance gate 9). A 503 (an owning service down) is shown as
 // "unavailable", distinct from "no data".
-export default function FinanceGate({ section, loading, errorStatus, errorMessage, onRetry, children }: GateProps) {
+export default function FinanceGate({ section, errorStatus, errorMessage, onRetry, children }: GateProps) {
   const { user } = useAuth();
-  const allowed = canViewFinanceSection(user?.admin_role, section);
+  const allowed = canViewFinanceSection(user?.effective_permissions, section);
 
   if (!allowed) {
     return (
@@ -32,15 +31,6 @@ export default function FinanceGate({ section, loading, errorStatus, errorMessag
           Your administrator role is not granted this Finance &amp; Revenue view. Ask a super administrator
           for the relevant finance read permission.
         </p>
-      </div>
-    );
-  }
-
-  if (loading) {
-    return (
-      <div className="bg-white border border-slate-200 rounded-2xl p-12 text-center shadow-sm">
-        <RefreshCw size={22} className="mx-auto text-indigo-500 animate-spin mb-3" />
-        <p className="text-xs font-bold text-slate-500">Loading finance data…</p>
       </div>
     );
   }

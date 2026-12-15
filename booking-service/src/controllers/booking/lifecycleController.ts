@@ -10,11 +10,13 @@ import {
   sendProviderNotification,
   getProviderByUserId,
   expireJobRequestsForBookings,
-  triggerRefundEvaluationInternal
+  triggerRefundEvaluationInternal,
+  cleanupBookingTrackingInternal
 } from '../../utils/internalApi';
 import { cacheAcceptedBooking, clearBookingCache } from '../../services/bookingCacheService';
 import { SlotHoldService } from '../../services/slotHoldService';
-import { withTransaction } from '@bharatclap/shared';
+import { withTransaction, resolveSettlementType, isVoidBookingStatus, isRescheduleEligibleStatus } from '@bharatclap/shared';
+import { dispatchNearbyProviders } from '../../services/bookingDispatchService';
 import { logBookingActivity } from '../../utils/activityLogger';
 import { CouponRedemptionRepository } from '../../repositories/couponRedemptionRepository';
 import { BookingAmendmentRepository } from '../../repositories/bookingAmendmentRepository';
@@ -75,7 +77,7 @@ export const updateBookingStatus = async (req: AuthRequest, res: Response): Prom
         'cancellation_requested': ['cancelled', 'arrived', 'waiting_start_otp', 'in_progress', 'service_completed', 'completed'],
         'completed': [],
         'cancelled': [],
-        'rejected': [],
+        'rejected': ['provider_searching', 'assigned', 'cancelled'],
         'expired': [],
         'refund_processing': [],
         'delayed': ['on_the_way', 'reached', 'arrived', 'cancelled'],
@@ -109,8 +111,13 @@ export const updateBookingStatus = async (req: AuthRequest, res: Response): Prom
         }
       }
 
-      const providerActions = ['on_the_way', 'arrived', 'reached', 'waiting_start_otp', 'in_progress', 'waiting_end_otp', 'service_completed'];
-      const customerActions = ['cancelled', 'rejected'];
+      const providerActions = ['on_the_way', 'arrived', 'reached', 'waiting_start_otp', 'in_progress', 'waiting_end_otp', 'service_completed', 'rejected'];
+      // BOOK-01 fix: 'cancelled' is NOT here. Customers must use the dedicated
+      // PUT /:id/cancel endpoint (handleCustomerCancellation) which enforces
+      // grace-policy fees, Rule 3 admin-review after arrival, refund evaluation,
+      // slot release, and amendment delta waiver. The generic status endpoint
+      // cannot be used by customers to bypass those rules.
+      const customerActions: string[] = [];
 
       if (providerActions.includes(status)) {
         if (!isAdmin && !isAssignedProvider) {
@@ -119,10 +126,18 @@ export const updateBookingStatus = async (req: AuthRequest, res: Response): Prom
         }
       } else if (customerActions.includes(status)) {
         if (!isAdmin && !isCustomerOwner && !isAssignedProvider) {
-          res.status(403).json({ message: 'Forbidden: You are not authorized to cancel or reject this booking.' });
+          res.status(403).json({ message: 'Forbidden: You are not authorized to perform this action.' });
           return;
         }
       } else if (!isAdmin) {
+        // Customers attempting 'cancelled' land here → 403 with a redirect hint.
+        if (status === 'cancelled' && isCustomerOwner) {
+          res.status(403).json({
+            code: 'USE_DEDICATED_CANCEL_ENDPOINT',
+            message: 'Customer cancellations must use PUT /api/bookings/:id/cancel. This endpoint does not support customer-initiated cancellations.',
+          });
+          return;
+        }
         res.status(403).json({ message: 'Forbidden: Administrator privileges required for this transition.' });
         return;
       }
@@ -164,11 +179,174 @@ export const updateBookingStatus = async (req: AuthRequest, res: Response): Prom
         }
       }
 
-      const updated = await BookingRepository.atomicStatusTransition(booking.id, [booking.status], status, {}, booking.version);
+      // ── Rejection: provider can't do the job → reassignment ────────────
+      // Unlike cancellation, rejection is NOT terminal. The booking goes back
+      // to provider_searching for a new partner. The customer's payment is
+      // preserved (no refund needed — service continues). The old provider is
+      // released and their slot freed. Amendments are NOT waived — they carry
+      // over to the replacement provider.
+      //
+      // The rejecting provider is recorded in booking_previous_providers so
+      // the dispatch ranking can exclude them from re-matching.
+      //
+      // If no replacement is found within REJECTED_REASSIGNMENT_TIMEOUT_MINUTES
+      // (default 15), the timeout worker cancels with a full refund.
+      let updated: any;
+      if (status === 'rejected') {
+        const db = getDb();
+        const rejectingProviderId = booking.provider_id;
+        const reassignmentTimeoutMin = Number(process.env.REJECTED_REASSIGNMENT_TIMEOUT_MINUTES) || 15;
+        const searchExpiresAt = new Date(Date.now() + reassignmentTimeoutMin * 60 * 1000);
 
-      if (!updated) {
-        res.status(409).json({ message: 'Conflict: booking status already updated' });
-        return;
+        updated = await withTransaction(db, async (client: any) => {
+          // 1. Status CAS → provider_searching + clear provider + set rejected_at
+          //    in one atomic write. The old provider_id is captured for the
+          //    history INSERT below.
+          const transitionRes = await client.query(
+            `UPDATE booking.bookings
+             SET status = 'provider_searching',
+                 provider_id = NULL,
+                 rejected_at = NOW(),
+                 provider_search_expires_at = $3,
+                 version = version + 1,
+                 updated_at = NOW()
+             WHERE (id = public.try_uuid($1) OR legacy_mongo_id = $1 OR booking_id = $1)
+               AND version = $2
+             RETURNING id`,
+            [booking.id, booking.version, searchExpiresAt]
+          );
+          if (transitionRes.rows.length === 0) return null;
+
+          // 2. Record the rejecting provider in history (exclusion list for
+          //    dispatch ranking). The 'rejected' reason distinguishes this
+          //    from timeout-based unassignments.
+          if (rejectingProviderId) {
+            await client.query(
+              `INSERT INTO booking.booking_previous_providers
+                 (booking_id, provider_id, accepted_at, unassigned_at, reason)
+               VALUES (
+                 $1::uuid,
+                 (SELECT id FROM auth.users WHERE id = public.try_uuid($2) OR legacy_mongo_id = $2 LIMIT 1),
+                 $4, NOW(), 'rejected'
+               )`,
+              [booking.id, rejectingProviderId, booking.accepted_at || booking.created_at]
+            );
+          }
+
+          return BookingRepository.findById(transitionRes.rows[0].id);
+        });
+
+        if (!updated) {
+          res.status(409).json({ message: 'Conflict: booking status already updated' });
+          return;
+        }
+
+        // Post-commit side effects (non-critical, fire-and-forget)
+        SlotHoldService.releaseForBooking(booking.id, 'rejected_reassignment')
+          .catch(err => console.error('[BOOKING] Rejection slot release failed:', err?.message));
+
+        // NOTE: amendments are intentionally NOT waived here. The booking
+        // continues with a replacement provider and any customer-requested
+        // changes (extra services, reschedule) must carry over.
+
+        // Release the old provider via provider-service
+        if (rejectingProviderId) {
+          const PROV_URL = process.env.PROVIDER_SERVICE_URL || 'http://127.0.0.1:5003';
+          axios.post(`${PROV_URL}/api/providers/internal/release`, {
+            provider_id: rejectingProviderId,
+            booking_id: booking.id
+          }, {
+            headers: { 'x-internal-service-key': process.env.INTERNAL_SERVICE_KEY || '' }
+          }).catch(e => console.error('[BOOKING] Rejection provider release failed:', e.message));
+        }
+
+        // Auto-dispatch: find a replacement provider. The dispatch ranking
+        // deprioritises providers in booking_previous_providers with reason
+        // 'rejected', so the same provider is very unlikely to be re-matched.
+        dispatchNearbyProviders(String(booking.id)).catch(err =>
+          console.error('[BOOKING] Rejection auto-dispatch failed:', err?.message)
+        );
+
+        // Notify the customer that their booking is being reassigned
+        sendNotification(
+          String(booking.user_id),
+          'Booking Reassigned',
+          `Your booking ${booking.booking_id} is being reassigned to a new provider.`,
+          'booking_alert',
+          { booking_id: booking.id }
+        ).catch(() => {});
+
+      } else if (status === 'cancelled') {
+        const db = getDb();
+        const isPaid = booking.payment_status === 'paid' || booking.payment_status === 'completed';
+        const adminId = (req.user as any)?._id || 'admin';
+
+        updated = await withTransaction(db, async (client: any) => {
+          // 1. Status CAS under row lock
+          const transitionRes = await client.query(
+            `UPDATE booking.bookings
+             SET status = 'cancelled',
+                 cancelled_by = $3,
+                 cancel_reason = $4,
+                 cancelled_at = NOW(),
+                 version = version + 1,
+                 updated_at = NOW()
+             WHERE (id = public.try_uuid($1) OR legacy_mongo_id = $1 OR booking_id = $1)
+               AND version = $2
+             RETURNING id`,
+            [
+              booking.id,
+              booking.version,
+              isAdmin ? 'admin' : 'provider',
+              req.body.reason || `Cancelled via status endpoint by ${adminId}`,
+            ]
+          );
+          if (transitionRes.rows.length === 0) return null;
+
+          // 2. Refund evaluation outbox — unified event_id ensures at most
+          //    one refund across ALL cancel paths (customer / admin / timeout).
+          if (isPaid) {
+            await client.query(
+              `INSERT INTO booking.refund_evaluation_outbox
+                 (event_id, booking_id, reason, status)
+               VALUES ($1, $2::uuid, 'CUSTOMER_CANCELLATION', 'PENDING')
+               ON CONFLICT (event_id) DO NOTHING`,
+              [`refund_${booking.id}`, booking.id]
+            );
+          }
+
+          // 3. Lead refund outbox — keyed on booking_id:provider_id so each
+          //    provider on a multi-assignment booking gets exactly one credit.
+          if (booking.provider_id) {
+            await client.query(
+              `INSERT INTO booking.lead_refund_outbox
+                 (event_id, booking_id, provider_id, amount, reason, status)
+               VALUES ($1, $2::uuid, $3::uuid, $4, $5, 'PENDING')
+               ON CONFLICT (event_id) DO NOTHING`,
+              [
+                `${booking.id}:${booking.provider_id}`,
+                booking.id,
+                booking.provider_id,
+                booking.payable_amount || 0,
+                `Cancelled via status endpoint by ${adminId}`,
+              ]
+            );
+          }
+
+          return BookingRepository.findById(transitionRes.rows[0].id);
+        });
+
+        if (!updated) {
+          res.status(409).json({ message: 'Conflict: booking status already updated' });
+          return;
+        }
+      } else {
+        // Non-cancel transitions use the standard atomic path.
+        updated = await BookingRepository.atomicStatusTransition(booking.id, [booking.status], status, {}, booking.version);
+        if (!updated) {
+          res.status(409).json({ message: 'Conflict: booking status already updated' });
+          return;
+        }
       }
 
       // Log activity
@@ -181,8 +359,61 @@ export const updateBookingStatus = async (req: AuthRequest, res: Response): Prom
       );
 
       // Number masking: terminal states must not leave a callable session
-      if (['cancelled', 'rejected', 'expired'].includes(status)) {
+      if (isVoidBookingStatus(status)) {
         onBookingCancelled(booking.id);
+      }
+
+      // Tracking cleanup: a finished / cancelled / rejected booking must not
+      // leave a live tracking room behind. This ends the customer-facing
+      // stream and evicts every socket from `booking:<id>` — the partner's
+      // own service tracking is unaffected, only this booking's room.
+      if (['completed', 'cancelled', 'rejected'].includes(status)) {
+        cleanupBookingTrackingInternal(String(booking.id))
+          .catch(err => console.error('[BOOKING] Tracking cleanup failed:', err?.message));
+      }
+
+      // Post-commit side effects for cancellation (non-critical, fire-and-forget).
+      // The refund and lead-credit are durable in the outbox (above); these are
+      // notifications and housekeeping that can safely retry independently.
+      if (status === 'cancelled') {
+        const isPaid = booking.payment_status === 'paid' || booking.payment_status === 'completed';
+        const adminId = (req.user as any)?._id || 'admin';
+
+        // Release the provider's reserved slot back to the pool.
+        SlotHoldService.releaseForBooking(booking.id, `cancel:${adminId}`)
+          .catch(err => console.error('[BOOKING] Cancel slot release failed:', err?.message));
+
+        // Waive unpaid amendment deltas so no collection job picks them up.
+        BookingAmendmentRepository.waiveOpenDeltas(String(booking.id), 'booking_cancelled')
+          .catch(() => {});
+
+        // Release the assigned provider and notify them.
+        if (booking.provider_id) {
+          const PROV_URL = process.env.PROVIDER_SERVICE_URL || 'http://127.0.0.1:5003';
+          axios.post(`${PROV_URL}/api/providers/internal/release`, {
+            provider_id: booking.provider_id,
+            booking_id: booking.id
+          }, {
+            headers: { 'x-internal-service-key': process.env.INTERNAL_SERVICE_KEY || '' }
+          }).catch(e => console.error('[BOOKING] Cancel provider release failed:', e.message));
+
+          sendProviderNotification(
+            String(booking.provider_id),
+            'Booking Cancelled',
+            `Booking ${booking.booking_id} has been cancelled.`,
+            'booking_alert',
+            { booking_id: booking.id }
+          ).catch(() => {});
+        }
+
+        // Notify the customer.
+        sendNotification(
+          String(booking.user_id),
+          'Booking Cancelled',
+          `Your booking ${booking.booking_id} has been cancelled.${isPaid ? ' A refund will be processed.' : ''}`,
+          'booking_alert',
+          { booking_id: booking.id }
+        ).catch(() => {});
       }
 
       res.json(updated);
@@ -575,6 +806,10 @@ export const cancelBooking = async (req: AuthRequest, res: Response): Promise<vo
     // Number masking: cancel any live call session immediately
     onBookingCancelled(updated.id);
 
+    // Tracking cleanup: end the booking's tracking room and evict sockets.
+    cleanupBookingTrackingInternal(String(updated.id))
+      .catch(err => console.error('[BOOKING] Cancel tracking cleanup failed:', err?.message));
+
     sendNotification(
       bUserId,
       'Booking Cancelled',
@@ -691,15 +926,9 @@ export const updatePaymentStatusInternal = async (req: Request, res: Response): 
     let resolvedMethod: string | null = null;
     if (payment_method != null) {
       const raw = String(payment_method).trim().toLowerCase();
-      const allowed: Record<string, string> = {
-        online: 'online',
-        prepaid: 'online',
-        cod: 'cod',
-        cash: 'cod',
-        provider_upi: 'provider_upi',
-      };
-      resolvedMethod = allowed[raw] || null;
-      if (!resolvedMethod) {
+      const resolved = resolveSettlementType(payment_method);
+      resolvedMethod = resolved;
+      if (!resolved) {
         res.status(400).json({ message: `UNSUPPORTED_PAYMENT_METHOD: '${raw}'` });
         return;
       }
@@ -805,8 +1034,7 @@ export const rescheduleBooking = async (req: AuthRequest, res: Response): Promis
       return;
     }
 
-    const allowedStatuses = ['pending', 'provider_searching', 'accepted'];
-    if (!allowedStatuses.includes(booking.status)) {
+    if (!isRescheduleEligibleStatus(booking.status)) {
       res.status(400).json({ message: 'Cannot reschedule booking in current status' });
       return;
     }

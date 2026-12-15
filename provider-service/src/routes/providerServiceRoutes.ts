@@ -11,15 +11,20 @@ import {
   getAdminLocationChangeRequests,
   reviewLocationChangeRequest
 } from '../controllers/providerServiceController';
-import { protect, admin, providerOnly } from '../middleware/authMiddleware';
+import { protect, admin, providerOnly, checkPermission } from '../middleware/authMiddleware';
 
 const router = express.Router();
 
 router.put('/locations/manage', protect, providerOnly, updateServiceLocationStatus);
 router.post('/locations/request-change', protect, providerOnly, requestLocationChange);
 router.get('/locations/my-change-request', protect, providerOnly, getMyLocationChangeRequest);
-router.get('/admin/change-requests', protect, admin, getAdminLocationChangeRequests);
-router.put('/admin/change-requests/:id/review', protect, admin, reviewLocationChangeRequest);
+// The admin change-request queue is provider governance: reading it is
+// `providers:view` and reviewing (approving / rejecting a service-area
+// change) is `providers:update`. Both previously carried a bare `admin`
+// guard, so any admin sub-role — finance_admin included — could approve a
+// provider's service-area change.
+router.get('/admin/change-requests', protect, admin, checkPermission('providers', 'view'), getAdminLocationChangeRequests);
+router.put('/admin/change-requests/:id/review', protect, admin, checkPermission('providers', 'update'), reviewLocationChangeRequest);
 
 router.route('/')
   .get(protect, admin, getAllProviderServices)

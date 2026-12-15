@@ -23,7 +23,7 @@
  * throw instead of a `res` object.
  */
 import crypto from 'crypto';
-import { getInternalServiceKey, withTransaction } from '@bharatclap/shared';
+import { getInternalServiceKey, withTransaction, PRE_ASSIGNMENT_BOOKING_STATUSES, sqlStringList } from '@bharatclap/shared';
 import { getDb } from '../config/db';
 import { CartRepository } from '../repositories/cartRepository';
 import { mapBookingRow, BookingEntity } from '../repositories/bookingRepository';
@@ -358,7 +358,7 @@ export const createBookingSet = async (input: CreateBookingSetInput): Promise<Cr
        SET status = 'cancelled', cancelled_at = NOW(), cancelled_by = 'customer', cancellation_reason = 'Re-booked due to high demand timeout'
        WHERE (user_id = public.try_uuid($1) OR user_id = (SELECT id FROM auth.users WHERE id = public.try_uuid($1) OR legacy_mongo_id = $1 LIMIT 1))
          AND (subservice_id::text = ANY($2::text[]) OR legacy_mongo_id = ANY($2::text[]))
-         AND status IN ('pending', 'provider_searching', 'unassigned_timeout', 'no_availability')
+         AND status IN (${sqlStringList(PRE_ASSIGNMENT_BOOKING_STATUSES)})
          AND provider_id IS NULL`,
       [input.rawUserId, cartSubserviceIds]
     );

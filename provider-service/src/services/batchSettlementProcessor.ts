@@ -1,7 +1,7 @@
 import { getDb } from '../config/db';
 import type { Pool } from 'pg';
 import { razorpayXService, classifyFailure, buildSettlementNarration, getPayoutDowntime, normalizePayoutReference } from './razorpayXService';
-import { decrypt } from '@bharatclap/shared';
+import { decrypt, isPayoutTerminalFailure } from '@bharatclap/shared';
 import { postPayoutSettlementJournal } from '../utils/payoutJournal';
 import { sendProviderNotification } from '../utils/internalApi';
 import { recordValidationAttempt } from '../utils/bankVerification';
@@ -596,7 +596,7 @@ export async function processSingleSettlementPayout(
 
     const gatewayStatus = priorStatus ? String(priorStatus.status) : null;
 
-    if (gatewayStatus && ['failed', 'reversed', 'rejected'].includes(gatewayStatus)) {
+    if (gatewayStatus && isPayoutTerminalFailure(gatewayStatus)) {
       // The gateway knows the transfer failed: retrying with the same
       // idempotency key is safe.
       console.log(
@@ -1011,7 +1011,7 @@ export async function reconcileStuckPayouts(): Promise<{ totalStuck: number; rec
       continue;
     }
 
-    if (['failed', 'reversed', 'rejected'].includes(String(payout.status))) {
+    if (isPayoutTerminalFailure(String(payout.status))) {
       const classification = classifyFailure(
         payout.failure_reason,
         'RazorpayX reconciliation reports payout failure'
@@ -1134,7 +1134,7 @@ export async function reconcileStuckPayouts(): Promise<{ totalStuck: number; rec
         });
 
         reconciledCount++;
-      } else if ((payoutStatus.status as string) === 'failed' || payoutStatus.status === 'reversed' || payoutStatus.status === 'rejected') {
+      } else if (isPayoutTerminalFailure(payoutStatus.status)) {
         const classification = classifyFailure(payoutStatus.failure_reason, 'RazorpayX reconciliation reports payout failure');
         const nextStatus = classification.isRetryable ? 'failed' : 'held_by_admin';
 

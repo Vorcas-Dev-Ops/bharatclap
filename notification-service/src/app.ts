@@ -4,7 +4,8 @@ import helmet from "helmet";
 import notificationRoutes from "./routes/notificationRoutes";
 import campaignRoutes from "./routes/campaignRoutes";
 import adminReportRoutes from "./routes/adminReportRoutes";
-import { errorHandler } from "./middleware/errorHandler";
+// ponytail: the local errorHandler copy was dead code — this service has always
+// used the shared globalErrorHandler below. The duplicate is deleted.
 
 const app = express();
 

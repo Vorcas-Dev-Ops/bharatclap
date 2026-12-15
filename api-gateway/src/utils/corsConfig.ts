@@ -1,6 +1,14 @@
+// ponytail: the CORS mechanics live in @bharatclap/shared — this file keeps
+// only the api-gateway allowlist policy so the behaviour is unchanged.
 import cors, { CorsOptions } from 'cors';
-
-const isProd = process.env.NODE_ENV === 'production';
+import {
+  CORS_ALLOWED_HEADERS,
+  CORS_METHODS,
+  createOriginChecker,
+  isOriginAllowed,
+  parseSingleOrigin,
+  resolveAllowedOrigins,
+} from '@bharatclap/shared';
 
 const DEV_ALLOWED_ORIGINS = [
   'http://localhost:3000',
@@ -26,30 +34,13 @@ const PROD_DEFAULT_ORIGINS = [
  * check: a mutating request that arrives from one of these origins is a
  * first-party request, anything else is not.
  */
-export const getAllowedOrigins = (): string[] => {
-  const envOrigins = process.env.CORS_ORIGINS
-    ? process.env.CORS_ORIGINS.split(',')
-        .map((o) => o.trim().replace(/\/$/, ''))
-        .filter(Boolean)
-    : [];
-
-  const frontendOrigin = process.env.FRONTEND_URL
-    ? [process.env.FRONTEND_URL.trim().replace(/\/$/, '')]
-    : [];
-
-  const adminOrigin = process.env.ADMIN_URL
-    ? [process.env.ADMIN_URL.trim().replace(/\/$/, '')]
-    : [];
-
-  const baseOrigins = isProd ? PROD_DEFAULT_ORIGINS : [...PROD_DEFAULT_ORIGINS, ...DEV_ALLOWED_ORIGINS];
-
-  return Array.from(new Set([
-    ...baseOrigins.map((o) => o.replace(/\/$/, '')),
-    ...envOrigins,
-    ...frontendOrigin,
-    ...adminOrigin,
-  ]));
-};
+export const getAllowedOrigins = (): string[] =>
+  resolveAllowedOrigins({
+    prodOnly: PROD_DEFAULT_ORIGINS,
+    devOnly: DEV_ALLOWED_ORIGINS,
+    envList: process.env.CORS_ORIGINS,
+    extra: [...parseSingleOrigin(process.env.FRONTEND_URL), ...parseSingleOrigin(process.env.ADMIN_URL)],
+  });
 
 /**
  * True when `origin` is an origin this application is served from.
@@ -57,44 +48,17 @@ export const getAllowedOrigins = (): string[] => {
  * A browser sets the Origin header itself and a page on another site cannot
  * forge it, so a match is proof that the request came from the application.
  */
-export const isAllowedOrigin = (origin?: string | null): boolean => {
-  if (!origin) return false;
-  const cleanOrigin = origin.trim().replace(/\/$/, '');
-  if (!cleanOrigin) return false;
-  if (getAllowedOrigins().includes(cleanOrigin)) return true;
-  return !isProd && /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(cleanOrigin);
-};
+export const isAllowedOrigin = (origin?: string | null): boolean =>
+  isOriginAllowed(origin, getAllowedOrigins());
 
 export const getCorsOptions = (): CorsOptions => {
-  const allowedOriginsSet = new Set(getAllowedOrigins());
+  const allowedOrigins = getAllowedOrigins();
 
   return {
-    origin: (origin, callback) => {
-      if (!origin) return callback(null, true);
-      const cleanOrigin = origin.trim().replace(/\/$/, '');
-      if (
-        allowedOriginsSet.has(cleanOrigin) ||
-        (!isProd && /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(cleanOrigin))
-      ) {
-        return callback(null, true);
-      }
-      console.warn(`[CORS REJECT] Origin '${origin}' (normalized: '${cleanOrigin}') blocked.`);
-      return callback(null, false);
-    },
+    origin: createOriginChecker(allowedOrigins),
     credentials: true,
-    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-    allowedHeaders: [
-      'Content-Type',
-      'Authorization',
-      'Cache-Control',
-      'Pragma',
-      'X-Requested-With',
-      'Accept',
-      'x-internal-service-key',
-      'x-correlation-id',
-      'x-idempotency-key',
-      'X-Client',
-    ],
+    methods: CORS_METHODS,
+    allowedHeaders: [...CORS_ALLOWED_HEADERS, 'X-Client'],
   };
 };
 

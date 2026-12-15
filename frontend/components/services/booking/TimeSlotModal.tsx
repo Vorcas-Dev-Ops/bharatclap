@@ -3,6 +3,7 @@ import { motion, AnimatePresence } from "framer-motion";
 import { X, Calendar, Clock, AlertCircle } from "lucide-react";
 import { API_URL } from "@/config/api";
 import { authFetch } from "@/utils/authFetch";
+import { DATE_WEEKDAY, MONTH_WEEKDAY } from '@/lib/format';
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 const TIME_SLOTS = [
@@ -30,7 +31,7 @@ function formatDateISO(d: Date): string {
 }
 
 function formatDateDisplay(d: Date): string {
-  return d.toLocaleDateString("en-IN", { day: "numeric", month: "short", weekday: "short" });
+  return d.toLocaleDateString("en-IN", DATE_WEEKDAY);
 }
 
 /** Returns true if a "HH:MM AM/PM" slot is in the past for today (if slot start time <= now) */
@@ -216,7 +217,7 @@ const TimeSlotModal: React.FC<TimeSlotModalProps> = ({
                         <span className={`text-xs font-bold mt-0.5 ${
                           isSelected ? "text-blue-200" : "text-slate-400"
                         }`}>
-                          {day.toLocaleDateString("en-IN", { month: "short", weekday: "short" })}
+                          {day.toLocaleDateString("en-IN", MONTH_WEEKDAY)}
                         </span>
                       </button>
                     );

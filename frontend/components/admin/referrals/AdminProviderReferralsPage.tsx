@@ -19,6 +19,7 @@ import { message, Modal } from "antd";
 import { authFetch } from "@/utils/authFetch";
 import { API_URL } from "@/config/api";
 import { downloadCsv } from "@/lib/csv";
+import { DATE_MEDIUM } from '@/lib/format';
 
 export default function AdminProviderReferralsPage() {
   const [loading, setLoading] = useState(true);
@@ -236,11 +237,7 @@ export default function AdminProviderReferralsPage() {
                     <tr key={r._id} className="hover:bg-slate-50/50 transition">
                       <td className="py-4 px-6 font-mono font-bold text-slate-900">{r.referralCode}</td>
                       <td className="py-4 px-6 text-slate-500 text-xs">
-                        {new Date(r.createdAt).toLocaleDateString("en-IN", {
-                          day: "numeric",
-                          month: "short",
-                          year: "numeric",
-                        })}
+                        {new Date(r.createdAt).toLocaleDateString("en-IN", DATE_MEDIUM)}
                       </td>
                       <td className="py-4 px-6">
                         <span

@@ -7,11 +7,31 @@ import { AdminLogRepository } from '../../repositories/adminLogRepository';
 import { issueAdminSessionResponse } from '../../services/adminSession';
 import crypto from 'crypto';
 import bcrypt from 'bcryptjs';
+import { encrypt, decrypt, DecryptionError } from '@bharatclap/shared';
 
 /** How long a scanned-but-unconfirmed secret stays usable. */
 const PENDING_SECRET_TTL_MS = 30 * 60 * 1000;
 
 const pendingExpiry = () => new Date(Date.now() + PENDING_SECRET_TTL_MS);
+
+/**
+ * TOTP secrets are encrypted at rest using AES-256-GCM (shared encryption.ts).
+ * During the migration window, existing plaintext values in the legacy columns
+ * are still readable. The helpers below transparently handle both formats.
+ */
+const ENCRYPTED_PREFIX_RE = /^v[123]:/;
+
+const encryptTotpSeed = (seed: string): string => encrypt(seed);
+
+const decryptTotpSeed = (stored: string | null | undefined): string | null => {
+  if (!stored) return null;
+  // Already encrypted: decrypt.
+  if (ENCRYPTED_PREFIX_RE.test(stored)) {
+    return decrypt(stored); // throws DecryptionError on failure — fail-closed
+  }
+  // Legacy plaintext (pre-migration): return as-is.
+  return stored;
+};
 
 /** Generate 8 random recovery codes (10-char alphanumeric) */
 function generateRecoveryCodes(): string[] {
@@ -70,8 +90,9 @@ export const setup2FA = async (req: Request, res: Response): Promise<void> => {
 
     // Stage the base32 secret. It is promoted to the live secret only after the
     // admin proves possession, so an abandoned setup can never lock the account out.
+    // Encrypted at rest using AES-256-GCM (shared encryption.ts).
     await AdminRepository.update(admin.id, {
-      pending_totp_secret: secret.base32,
+      pending_totp_secret: encryptTotpSeed(secret.base32),
       pending_totp_expires_at: pendingExpiry(),
     });
 
@@ -106,11 +127,11 @@ export const verifySetup2FA = async (req: Request, res: Response): Promise<void>
     }
 
     // Prefer the staged secret; fall back to a secret staged by an older build
-    // that wrote straight to totp_secret.
+    // that wrote straight to totp_secret. Both are now encrypted at rest.
     const pendingExpired = Boolean(
       admin.pending_totp_expires_at && new Date(admin.pending_totp_expires_at).getTime() < Date.now()
     );
-    const stagedSecret = admin.pending_totp_secret || null;
+    const stagedSecretRaw = admin.pending_totp_secret || null;
 
     // A staged secret that has expired is the one the admin actually scanned,
     // so the code they are now typing belongs to it. Falling back to the
@@ -118,7 +139,7 @@ export const verifySetup2FA = async (req: Request, res: Response): Promise<void>
     // admin is entering a perfectly good code and gets blamed for it, five
     // times over, until the account locks. Report the real cause instead and
     // clear the stale staging slot.
-    if (stagedSecret && pendingExpired) {
+    if (stagedSecretRaw && pendingExpired) {
       await AdminRepository.update(admin.id, {
         pending_totp_secret: null,
         pending_totp_expires_at: null,
@@ -127,7 +148,10 @@ export const verifySetup2FA = async (req: Request, res: Response): Promise<void>
       return;
     }
 
-    const candidateSecret = stagedSecret || admin.totp_secret;
+    // Decrypt the stored seed (handles both legacy plaintext and encrypted).
+    const stagedSecret = decryptTotpSeed(stagedSecretRaw);
+    const liveSecret = decryptTotpSeed(admin.totp_secret);
+    const candidateSecret = stagedSecret || liveSecret;
 
     if (!candidateSecret) {
       res.status(400).json({
@@ -155,9 +179,10 @@ export const verifySetup2FA = async (req: Request, res: Response): Promise<void>
     const plainCodes = generateRecoveryCodes();
     const hashedCodes = await Promise.all(plainCodes.map(c => bcrypt.hash(c, 10)));
 
-    // Activate 2FA in auth.admins and discard the staging slot
+    // Activate 2FA in auth.admins and discard the staging slot.
+    // The TOTP seed is encrypted at rest.
     await AdminRepository.update(admin.id, {
-      totp_secret: candidateSecret,
+      totp_secret: encryptTotpSeed(candidateSecret),
       pending_totp_secret: null,
       pending_totp_expires_at: null,
       two_factor_recovery: hashedCodes,
@@ -209,9 +234,17 @@ export const verify2FA = async (req: Request, res: Response): Promise<void> => {
       return;
     }
 
+    // Decrypt the stored TOTP seed for verification. Fails closed if the
+    // encryption key is missing or the ciphertext is corrupted.
+    const liveSecret = decryptTotpSeed(admin.totp_secret);
+    if (!liveSecret) {
+      console.error('[2FA] No TOTP secret found for admin', admin.id);
+      res.status(500).json({ message: '2FA configuration error' });
+      return;
+    }
     const cleanCode = String(code || '').trim().replace(/\s+/g, '');
     const isValid = speakeasy.totp.verify({
-      secret: admin.totp_secret || '',
+      secret: liveSecret,
       encoding: 'base32',
       token: cleanCode,
       window: 2, // Allow +/- 2 time steps (60s) for clock skew tolerance
@@ -355,9 +388,17 @@ export const reset2FA = async (req: Request, res: Response): Promise<void> => {
       return;
     }
 
+    // Decrypt the stored TOTP seed for verification.
+    const currentSecret = decryptTotpSeed(admin.totp_secret);
+    if (!currentSecret) {
+      console.error('[2FA] Cannot decrypt TOTP secret for admin', admin.id);
+      res.status(500).json({ message: '2FA configuration error' });
+      return;
+    }
+
     // Verify the current TOTP code before allowing reset
     const isValid = speakeasy.totp.verify({
-      secret: admin.totp_secret,
+      secret: currentSecret,
       encoding: 'base32',
       token: code,
       window: 2,
@@ -481,7 +522,7 @@ export const initiateSetup2FA = async (req: Request, res: Response): Promise<voi
     const qrCodeDataUrl = await QRCode.toDataURL(secret.otpauth_url!);
 
     await AdminRepository.update(admin.id, {
-      pending_totp_secret: secret.base32,
+      pending_totp_secret: encryptTotpSeed(secret.base32),
       pending_totp_expires_at: pendingExpiry(),
     });
 
@@ -538,10 +579,11 @@ export const change2FA = async (req: Request, res: Response): Promise<void> => {
     const cleanCode = String(inputCode).trim().replace(/\s+/g, '');
     let isValid = false;
 
-    // 1. Verify against current TOTP secret
-    if (admin.totp_secret) {
+    // 1. Verify against current TOTP secret (decrypt from storage)
+    const currentSecret = decryptTotpSeed(admin.totp_secret);
+    if (currentSecret) {
       isValid = speakeasy.totp.verify({
-        secret: admin.totp_secret,
+        secret: currentSecret,
         encoding: 'base32',
         token: cleanCode,
         window: 2,
@@ -578,9 +620,9 @@ export const change2FA = async (req: Request, res: Response): Promise<void> => {
 
     // Store the new secret in the staging slot. The live totp_secret keeps
     // working until the new device is confirmed, so closing this dialog can no
-    // longer lock the admin out.
+    // longer lock the admin out. Encrypted at rest.
     await AdminRepository.update(admin.id, {
-      pending_totp_secret: newSecret.base32,
+      pending_totp_secret: encryptTotpSeed(newSecret.base32),
       pending_totp_expires_at: pendingExpiry(),
       failed_otp_attempts: 0,
       otp_locked_until: null,

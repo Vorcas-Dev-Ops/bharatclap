@@ -6,6 +6,8 @@
 // (plan Step 3: "totals are never recalculated independently in React"). The one
 // place we add is a presentational percentage, never a currency total.
 
+import { NUMBER_MONEY } from './format';
+
 export type FinancePreset =
   | 'today'
   | 'yesterday'
@@ -53,10 +55,7 @@ export function toQueryParams(f: FinanceDateFilter): Record<string, string> {
 // means the metric is UNAVAILABLE (a missing source), rendered as the plan's
 // "Not calculated" rather than a fabricated ₹0. A real string "0.00" still shows
 // ₹0.00 because the source genuinely reported zero.
-const inr = new Intl.NumberFormat('en-IN', {
-  minimumFractionDigits: 2,
-  maximumFractionDigits: 2,
-});
+const inr = new Intl.NumberFormat('en-IN', NUMBER_MONEY);
 
 export function formatMoney(value: string | number | null | undefined): string {
   if (value === null || value === undefined || value === '') return 'Not calculated';
@@ -78,10 +77,13 @@ export function isUnavailable(value: string | number | null | undefined): boolea
 }
 
 // ── Access gating (display only; the server enforces the real permission) ──────
-// The frontend cannot re-run the canonical matrix, so it gates NAV on the admin
-// sub-role ceiling that mirrors PERMISSION_MATRIX: super_admin sees everything,
-// finance_admin sees the Finance & Revenue reads, other roles see nothing. A
-// granular deny still returns 403 from the BFF, which the pages surface.
+//
+// The frontend does NOT keep a copy of the role matrix. The admin BFF gates
+// every one of these sections behind its own PascalCase permission key, and
+// the server resolves the permissions this admin holds (GET /api/users/me →
+// effective_permissions) from the canonical matrix in @bharatclap/shared. The
+// section → key map below therefore names the SAME key the API checks, so the
+// gate can never drift from it. An absent list denies every section.
 export type FinanceSection =
   | 'overview'
   | 'revenue'
@@ -89,20 +91,21 @@ export type FinanceSection =
   | 'categories'
   | 'transactions';
 
-const ROLE_CAN_VIEW: Record<string, boolean> = {
-  super_admin: true,
-  finance_admin: true,
-  operations_admin: false,
-  support_admin: false,
+/** The admin-service (BFF) permission that guards each finance section. */
+export const FINANCE_SECTION_PERMISSION: Record<FinanceSection, string> = {
+  overview: 'FINANCE_OVERVIEW_VIEW',
+  revenue: 'FINANCE_REVENUE_VIEW',
+  provider_earnings: 'FINANCE_PROVIDER_EARNINGS_VIEW',
+  categories: 'FINANCE_REVENUE_VIEW',
+  transactions: 'FINANCE_TRANSACTIONS_VIEW',
 };
 
 export function canViewFinanceSection(
-  adminRole: string | undefined | null,
+  effectivePermissions: string[] | undefined | null,
   section: FinanceSection
 ): boolean {
-  const role = (adminRole || '').toLowerCase();
-  if (ROLE_CAN_VIEW[role] === undefined) return false; // unknown role → deny
-  return ROLE_CAN_VIEW[role];
+  if (!Array.isArray(effectivePermissions)) return false; // unknown admin → deny
+  return effectivePermissions.includes(FINANCE_SECTION_PERMISSION[section]);
 }
 
 // ── BFF response shapes (mirror admin-service FinanceOverviewService) ──────────

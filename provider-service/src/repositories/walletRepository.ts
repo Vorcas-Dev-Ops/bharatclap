@@ -1,6 +1,11 @@
 import { Pool, PoolClient } from 'pg';
 import { getDb } from '../config/db';
-import { withTransaction, computeWalletHash } from '@bharatclap/shared';
+import {
+  withTransaction,
+  computeWalletHash,
+  isWalletCreditType,
+  isWalletDebitType,
+} from '@bharatclap/shared';
 
 export interface WalletEntity {
   id: string;
@@ -122,8 +127,8 @@ export class WalletRepository {
       const wallet = walletRes.rows[0];
       const balanceBefore = Number(wallet.balance);
 
-      const isCredit = ['recharge', 'refund', 'credit', 'initial_credit', 'release'].includes(options.type);
-      const isDebit = ['deduction', 'debit', 'hold', 'penalty', 'adjustment'].includes(options.type);
+      const isCredit = isWalletCreditType(options.type);
+      const isDebit = isWalletDebitType(options.type);
 
       // ponytail: delta sign computed in JS, but authoritative balance arithmetic is in PostgreSQL NUMERIC
       let delta = 0;

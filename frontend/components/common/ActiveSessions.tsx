@@ -3,7 +3,7 @@
 import React, { useState, useEffect } from 'react';
 
 import { API_URL, apiClient } from '@/config/api';
-import { message, Button, Modal, Spin } from 'antd';
+import { message, Button, Modal } from 'antd';
 import { Laptop, Smartphone, Monitor, ShieldAlert, LogOut, CheckCircle2 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { formatDistanceToNow } from 'date-fns';
@@ -97,14 +97,6 @@ export default function ActiveSessions() {
     
     return userAgent.substring(0, 30) + (userAgent.length > 30 ? '...' : '');
   };
-
-  if (loading) {
-    return (
-      <div className="flex justify-center p-12">
-        <Spin size="large" />
-      </div>
-    );
-  }
 
   return (
     <div className="bg-white rounded-xl shadow-sm border border-slate-100 overflow-hidden">

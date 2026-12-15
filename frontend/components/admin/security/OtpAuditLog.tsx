@@ -13,6 +13,9 @@ import {
 import { API_URL } from '@/config/api';
 import { authFetch } from '@/utils/authFetch';
 import { useDebounce } from '@/hooks/useDebounce';
+import ServiceIconsLoader from '@/components/common/ServiceIconsLoader';
+import { DATETIME_FULL } from '@/lib/format';
+import { OTP_PURPOSE_OPTIONS } from '@/lib/labels';
 
 /**
  * Admin OTP Audit Log.
@@ -75,10 +78,7 @@ function fmtTime(iso: string | null): string {
   if (!iso) return '—';
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return '—';
-  return d.toLocaleString(undefined, {
-    year: 'numeric', month: 'short', day: '2-digit',
-    hour: '2-digit', minute: '2-digit', second: '2-digit',
-  });
+  return d.toLocaleString(undefined, DATETIME_FULL);
 }
 
 const OtpAuditLog: React.FC = () => {
@@ -219,10 +219,9 @@ const OtpAuditLog: React.FC = () => {
               className="bg-transparent text-[10px] font-black uppercase tracking-widest text-gray-600 focus:outline-none cursor-pointer appearance-none pr-3"
             >
               <option value="">All Purposes</option>
-              <option value="LOGIN_REGISTRATION">Login / Registration</option>
-              <option value="PASSWORD_RESET">Password Reset</option>
-              <option value="PHONE_CHANGE">Phone Change</option>
-              <option value="ACCOUNT_DELETION">Account Deletion</option>
+              {OTP_PURPOSE_OPTIONS.map(({ value, label }) => (
+                <option key={value} value={value}>{label}</option>
+              ))}
             </select>
           </div>
 
@@ -300,7 +299,7 @@ const OtpAuditLog: React.FC = () => {
                 <tr>
                   <td colSpan={8} className="px-6 py-32 text-center">
                     <div className="flex flex-col items-center gap-4">
-                      <RefreshCcw size={40} className="text-blue-500 animate-spin opacity-50" />
+                      <ServiceIconsLoader size={64} />
                       <p className="text-[10px] font-black text-blue-600 uppercase tracking-[0.2em] animate-pulse">Loading OTP trace…</p>
                     </div>
                   </td>

@@ -4,14 +4,18 @@ import {
   getAdminNotifications, markAdminAsRead, deleteAdminNotification,
   markAsDelivered, markAsSeen, sendEmailNotification, listStuckEmails
 } from '../controllers/notificationController';
-import { protect, admin, internalOrAdmin } from '../middleware/authMiddleware';
+import { protect, admin, internalOrAdmin, checkPermission } from '../middleware/authMiddleware';
 
 const router = express.Router();
 
 // Admin routes (must be before /:id routes to avoid matching 'admin' as an id)
-router.get('/admin', protect, admin, getAdminNotifications);
-router.put('/admin/:id/read', protect, admin, markAdminAsRead);
-router.delete('/admin/:id', protect, admin, deleteAdminNotification);
+// The admin inbox is a `notifications:view` surface (every sub-role holds it,
+// so the admin header bell keeps working for all of them), while deleting a
+// notification record is a `notifications:update` write (operations_admin and
+// super_admin). Both previously carried a bare `admin` guard.
+router.get('/admin', protect, admin, checkPermission('notifications', 'view'), getAdminNotifications);
+router.put('/admin/:id/read', protect, admin, checkPermission('notifications', 'view'), markAdminAsRead);
+router.delete('/admin/:id', protect, admin, checkPermission('notifications', 'update'), deleteAdminNotification);
 
 router.route('/')
   .get(protect, getNotifications)
@@ -26,7 +30,7 @@ router.post('/enqueue', internalOrAdmin, enqueueNotification);
 // or an admin enqueue; every send is retried, deduped and recorded.
 router.post('/email', internalOrAdmin, sendEmailNotification);
 // Operational read for the admin monitoring surface (must precede /:id routes).
-router.get('/email/stuck', protect, admin, listStuckEmails);
+router.get('/email/stuck', protect, admin, checkPermission('notifications', 'view'), listStuckEmails);
 
 // Bulk mark all as seen (must be before /:id routes)
 router.put('/seen', protect, markAsSeen);

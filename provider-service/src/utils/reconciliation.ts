@@ -1,4 +1,5 @@
 import { getDb } from '../config/db';
+import { sqlWalletCreditTypeList } from '@bharatclap/shared';
 import { walletMetrics } from '../services/walletMetrics';
 
 interface DiscrepancyReport {
@@ -54,7 +55,7 @@ export const runWalletReconciliationJob = async (jobId?: string, forceFullScan: 
         const txRes = await db.query(`
           SELECT 
             COALESCE(SUM(CASE 
-              WHEN type IN ('recharge', 'refund', 'credit', 'initial_credit', 'release') THEN amount 
+              WHEN type IN (${sqlWalletCreditTypeList()}) THEN amount 
               ELSE -amount 
             END), 0)::float AS computed_balance
           FROM provider.wallet_transactions

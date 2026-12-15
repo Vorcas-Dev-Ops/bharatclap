@@ -1,3 +1,5 @@
+import { COMPLETED_BOOKING_STATUSES } from '@bharatclap/shared';
+
 export interface ReferralRewardReferral {
   id: string;
   referrer_id: string;
@@ -21,7 +23,9 @@ export interface ReferralRewardBooking {
   deleted_at?: Date | string | null;
 }
 
-const COMPLETED_BOOKING_STATUSES = new Set(['completed', 'service_completed']);
+// ponytail: the completed pair is the shared booking vocabulary; this is the
+// Set form the `.has` lookups below need.
+const COMPLETED_STATUSES = new Set<string>(COMPLETED_BOOKING_STATUSES);
 
 /** Returns the first reason a provider referral reward is not eligible. */
 export function getReferralRewardBlockReason(input: {
@@ -43,7 +47,7 @@ export function getReferralRewardBlockReason(input: {
   if (!booking.provider_id || String(booking.provider_id) !== String(provider.user_id)) {
     return 'Booking is not assigned to this provider';
   }
-  if (!COMPLETED_BOOKING_STATUSES.has(booking.status)) {
+  if (!COMPLETED_STATUSES.has(booking.status)) {
     return 'Referral reward requires a completed booking';
   }
 

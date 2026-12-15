@@ -1,5 +1,5 @@
 {
-  "maxErrors": 1164,
-  "maxWarnings": 863,
+  "maxErrors": 1126,
+  "maxWarnings": 821,
   "note": "Ratcheting ESLint baseline. The gate fails when the error or warning count goes ABOVE these numbers, so the backlog can only shrink. Lower the numbers in the same commit that fixes the findings -- `npm run lint:baseline -- --update` rewrites this file with the current counts."
 }

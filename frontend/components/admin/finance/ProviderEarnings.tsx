@@ -22,7 +22,7 @@ import {
 // in pending (acceptance gates 5 & 6 are enforced in provider-service SQL).
 export default function ProviderEarnings() {
   const [filter, setFilter] = useState<FinanceDateFilter>(DEFAULT_DATE_FILTER);
-  const { data, loading, errorStatus, errorMessage, refetch } = useFinanceData<ProviderEarningsResponse>(
+  const { data, errorStatus, errorMessage, refetch } = useFinanceData<ProviderEarningsResponse>(
     '/v1/admin/finance/provider-earnings',
     toQueryParams(filter)
   );
@@ -71,7 +71,7 @@ export default function ProviderEarnings() {
 
       <FinanceDateFilterBar value={filter} onChange={setFilter} />
 
-      <FinanceGate section="provider_earnings" loading={loading} errorStatus={errorStatus} errorMessage={errorMessage} onRetry={refetch}>
+      <FinanceGate section="provider_earnings" errorStatus={errorStatus} errorMessage={errorMessage} onRetry={refetch}>
         {!d ? (
           <div className="bg-white border border-slate-200 rounded-2xl p-10 text-center shadow-sm">
             <p className="text-xs font-bold text-slate-500">Provider earnings unavailable for this period.</p>

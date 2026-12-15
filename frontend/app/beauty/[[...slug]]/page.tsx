@@ -3,7 +3,7 @@ import { BeautyWellnessModal } from "@/components/landing/BeautyWellnessModal";
 import Navbar from "@/components/common/Navbar";
 import Hero from "@/components/landing/Hero";
 import Categories from "@/components/landing/Categories";
-import PromoBanners from "@/components/landing/PromoBanners";
+import BannerSlot from "@/components/common/BannerSlot";
 import TrustSection from "@/components/landing/TrustSection";
 import HowItWorks from "@/components/landing/HowItWorks";
 import PartnerSection from "@/components/landing/PartnerSection";
@@ -37,10 +37,13 @@ export async function generateMetadata({
 
 export default async function BeautyPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ slug?: string[] }>;
+  searchParams: Promise<{ category_id?: string | string[] }>;
 }) {
   const { slug } = await params;
+  const { category_id } = await searchParams;
 
   // Resolve slug segments
   const gender = slug?.[0] as "female" | "male" | undefined;
@@ -53,9 +56,11 @@ export default async function BeautyPage({
       <main className="min-h-screen bg-gray-50">
         <Navbar />
         <BeautyCatalogPage
+          key={`${gender}:${JSON.stringify(category_id)}`}
           gender={gender}
           initialGroup={group}
           initialTier={segment}
+          initialCategoryId={Array.isArray(category_id) ? '__invalid_category_scope__' : category_id}
         />
         <Footer />
       </main>
@@ -67,7 +72,7 @@ export default async function BeautyPage({
       <Navbar />
       <Hero />
       <Categories />
-      <PromoBanners />
+      <BannerSlot placement="homepage_after_categories" />
       <TrustSection />
       <HowItWorks />
       <PartnerSection />

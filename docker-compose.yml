@@ -1,3 +1,18 @@
+# PORT EXPOSURE POLICY
+# ---------------------
+# Only the public entry points are bound to every host interface:
+#   * api-gateway  5000  — the single edge for /api/*
+#   * frontend     3000  — the Next.js app
+#   * nginx        8088  — the optional edge proxy (loadbalancer profile)
+#
+# Every internal service (5001-5008), the database and the pooler are bound to
+# 127.0.0.1 only. They still talk to each other over the compose network, and
+# the host can still reach them for debugging, but they are NOT reachable from
+# outside the host. A service port that is publicly reachable makes the
+# service's own route guards the only thing standing between the internet and
+# its data, and the api-gateway's `x-internal-service-key` stripping (which
+# keeps browsers from presenting an internal credential) no longer applies to
+# traffic that bypasses the gateway.
 services:
   # ----------------------------------------------------
   # INFRASTRUCTURE: POSTGRESQL (WITH POSTGIS) & REDIS
@@ -31,8 +46,9 @@ services:
       - -c
       - statement_timeout=30000
     ports:
-      # Bound to host 5433 by default to avoid collision with local Windows Postgres (5432)
-      - "${POSTGRES_PORT:-5433}:5432"
+      # Bound to host 5433 by default to avoid collision with local Windows Postgres (5432),
+      # and to the loopback interface only: the database is not a public entry point.
+      - "127.0.0.1:${POSTGRES_PORT:-5433}:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     networks:
@@ -47,15 +63,23 @@ services:
     image: redis:alpine
     container_name: bharatclap-redis
     restart: unless-stopped
-    ports:
-      # Bound to host 6380 by default to avoid collision with local Windows Redis (6379)
-      - "${REDIS_PORT:-6380}:6379"
+    # Host port publishing removed: Redis is reachable only via the Docker
+    # network. Authentication is enforced via ACL users (see redis/users.acl.template).
+    # To access Redis from the host for debugging, use:
+    #   docker exec bharatclap-redis redis-cli --user app -a $REDIS_PASSWORD
+    environment:
+      - REDIS_PASSWORD=${REDIS_PASSWORD:?REDIS_PASSWORD must be set in the repo-root .env}
     volumes:
       - redis_data:/data
+      - ./redis/redis.conf:/etc/redis/redis.conf:ro
+      - ./redis/users.acl.template:/etc/redis/users.acl.template:ro
+      - ./redis/docker-entrypoint.sh:/usr/local/bin/docker-entrypoint.sh:ro
+    entrypoint: ["/usr/local/bin/docker-entrypoint.sh"]
     networks:
       - bharatclap-network
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      # Authenticated ping using the healthcheck ACL user (PING-only).
+      test: ["CMD", "redis-cli", "--user", "healthcheck", "-a", "${REDIS_PASSWORD}", "ping"]
       interval: 5s
       timeout: 3s
       retries: 5
@@ -107,7 +131,7 @@ services:
     volumes:
       - ./pgbouncer/pgbouncer.ini:/etc/pgbouncer/pgbouncer.ini:ro
     ports:
-      - "${PGBOUNCER_PORT:-6432}:6432"
+      - "127.0.0.1:${PGBOUNCER_PORT:-6432}:6432"
     networks:
       - bharatclap-network
     healthcheck:
@@ -126,7 +150,7 @@ services:
     container_name: bharatclap-auth-service
     restart: unless-stopped
     ports:
-      - "5001:5001"
+      - "127.0.0.1:5001:5001"
     environment:
       - PORT=5001
       # Every service states its environment explicitly. There is no
@@ -145,7 +169,7 @@ services:
       - PG_POOL_MAX=${PG_POOL_MAX:-8}
       - PG_STATEMENT_TIMEOUT_MS=${PG_STATEMENT_TIMEOUT_MS:-15000}
       - PG_QUERY_TIMEOUT_MS=${PG_QUERY_TIMEOUT_MS:-20000}
-      - REDIS_URL=redis://redis:6379
+      - REDIS_URL=redis://app:${REDIS_PASSWORD}@redis:6379
       - JWT_SECRET=${JWT_SECRET}
       - JWT_REFRESH_SECRET=${JWT_REFRESH_SECRET}
       - ADMIN_ENFORCE_2FA=${ADMIN_ENFORCE_2FA:-true}
@@ -175,7 +199,7 @@ services:
     container_name: bharatclap-catalog-service
     restart: unless-stopped
     ports:
-      - "5002:5002"
+      - "127.0.0.1:5002:5002"
     volumes:
       # The category and sub-service artwork is uploaded through the admin
       # panel and lands in this folder, which is gitignored, so it cannot be
@@ -192,7 +216,7 @@ services:
       - PG_POOL_MAX=${PG_POOL_MAX:-8}
       - PG_STATEMENT_TIMEOUT_MS=${PG_STATEMENT_TIMEOUT_MS:-15000}
       - PG_QUERY_TIMEOUT_MS=${PG_QUERY_TIMEOUT_MS:-20000}
-      - REDIS_URL=redis://redis:6379
+      - REDIS_URL=redis://app:${REDIS_PASSWORD}@redis:6379
       - JWT_SECRET=${JWT_SECRET}
       - INTERNAL_SERVICE_KEY=${INTERNAL_SERVICE_KEY}
       # Peer URLs (Compose DNS) -- see the note in auth-service.
@@ -216,7 +240,7 @@ services:
     container_name: bharatclap-provider-service
     restart: unless-stopped
     ports:
-      - "5003:5003"
+      - "127.0.0.1:5003:5003"
     environment:
       - PORT=5003
       - NODE_ENV=${NODE_ENV:?NODE_ENV must be set explicitly in the repo-root .env (development|staging|production)}
@@ -225,7 +249,7 @@ services:
       - PG_POOL_MAX=${PG_POOL_MAX:-8}
       - PG_STATEMENT_TIMEOUT_MS=${PG_STATEMENT_TIMEOUT_MS:-15000}
       - PG_QUERY_TIMEOUT_MS=${PG_QUERY_TIMEOUT_MS:-20000}
-      - REDIS_URL=redis://redis:6379
+      - REDIS_URL=redis://app:${REDIS_PASSWORD}@redis:6379
       - JWT_SECRET=${JWT_SECRET}
       - INTERNAL_SERVICE_KEY=${INTERNAL_SERVICE_KEY}
       - GOOGLE_MAPS_API_KEY=${GOOGLE_MAPS_API_KEY}
@@ -275,7 +299,7 @@ services:
     container_name: bharatclap-booking-service
     restart: unless-stopped
     ports:
-      - "5004:5004"
+      - "127.0.0.1:5004:5004"
     environment:
       - PORT=5004
       - NODE_ENV=${NODE_ENV:?NODE_ENV must be set explicitly in the repo-root .env (development|staging|production)}
@@ -284,7 +308,7 @@ services:
       - PG_POOL_MAX=${PG_POOL_MAX:-8}
       - PG_STATEMENT_TIMEOUT_MS=${PG_STATEMENT_TIMEOUT_MS:-15000}
       - PG_QUERY_TIMEOUT_MS=${PG_QUERY_TIMEOUT_MS:-20000}
-      - REDIS_URL=redis://redis:6379
+      - REDIS_URL=redis://app:${REDIS_PASSWORD}@redis:6379
       - JWT_SECRET=${JWT_SECRET}
       - INTERNAL_SERVICE_KEY=${INTERNAL_SERVICE_KEY}
       # Number masking telephony. The provider is NOT defaulted here: an
@@ -299,6 +323,8 @@ services:
       - EXOTEL_API_TOKEN=${EXOTEL_API_TOKEN:-}
       - EXOTEL_SUBDOMAIN=${EXOTEL_SUBDOMAIN:-api.exotel.com}
       - EXOTEL_DEFAULT_EXOPHONE=${EXOTEL_DEFAULT_EXOPHONE:-}
+      - MASKING_GRACE_HOURS=${MASKING_GRACE_HOURS:-48}
+      - MASKING_NUMBER_COOLING_MINUTES=${MASKING_NUMBER_COOLING_MINUTES:-30}
       # Peer URLs (Compose DNS) -- see the note in auth-service. PROVIDER_SERVICE_URL
       # matters most here: booking-service calls it from the admin dashboard, the
       # dispatch workers and the OTP/lifecycle controllers.
@@ -316,49 +342,6 @@ services:
     networks:
       - bharatclap-network
 
-  masking-service:
-    build:
-      context: .
-      dockerfile: ./masking-service/Dockerfile
-    container_name: bharatclap-masking-service
-    restart: unless-stopped
-    ports:
-      - "5009:5009"
-    environment:
-      - PORT=5009
-      - NODE_ENV=${NODE_ENV:?NODE_ENV must be set explicitly in the repo-root .env (development|staging|production)}
-      - DATABASE_URL=postgresql://postgres:postgres@${PG_ROUTE_HOST:-postgres}:${PG_ROUTE_PORT:-5432}/bharatclap_migration_test
-      - PG_URI=postgresql://postgres:postgres@${PG_ROUTE_HOST:-postgres}:${PG_ROUTE_PORT:-5432}/bharatclap_migration_test
-      - PG_POOL_MAX=${PG_POOL_MAX:-8}
-      - PG_STATEMENT_TIMEOUT_MS=${PG_STATEMENT_TIMEOUT_MS:-15000}
-      - PG_QUERY_TIMEOUT_MS=${PG_QUERY_TIMEOUT_MS:-20000}
-      - REDIS_URL=redis://redis:6379
-      - JWT_SECRET=${JWT_SECRET}
-      - INTERNAL_SERVICE_KEY=${INTERNAL_SERVICE_KEY}
-      - NOTIFICATION_SERVICE_URL=http://notification-service:5006
-      - AUTH_SERVICE_URL=http://auth-service:5001
-      # Number masking telephony. The provider is NOT defaulted here: an
-      # unset TELEPHONY_PROVIDER must reach the service so that the boot
-      # validation can refuse it in production. In development the service
-      # falls back to the mock driver on its own.
-      - TELEPHONY_PROVIDER=${TELEPHONY_PROVIDER:-}
-      - TELEPHONY_WEBHOOK_SECRET=${TELEPHONY_WEBHOOK_SECRET:-}
-      - WEBHOOK_BASE_URL=${WEBHOOK_BASE_URL:-}
-      - EXOTEL_ACCOUNT_SID=${EXOTEL_ACCOUNT_SID:-}
-      - EXOTEL_API_KEY=${EXOTEL_API_KEY:-}
-      - EXOTEL_API_TOKEN=${EXOTEL_API_TOKEN:-}
-      - EXOTEL_SUBDOMAIN=${EXOTEL_SUBDOMAIN:-api.exotel.com}
-      - EXOTEL_DEFAULT_EXOPHONE=${EXOTEL_DEFAULT_EXOPHONE:-}
-      - MASKING_GRACE_HOURS=${MASKING_GRACE_HOURS:-48}
-      - MASKING_NUMBER_COOLING_MINUTES=${MASKING_NUMBER_COOLING_MINUTES:-30}
-    depends_on:
-      postgres:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
-    networks:
-      - bharatclap-network
-
   payment-service:
     build:
       context: .
@@ -366,7 +349,7 @@ services:
     container_name: bharatclap-payment-service
     restart: unless-stopped
     ports:
-      - "5005:5005"
+      - "127.0.0.1:5005:5005"
     environment:
       - PORT=5005
       - NODE_ENV=${NODE_ENV:?NODE_ENV must be set explicitly in the repo-root .env (development|staging|production)}
@@ -375,7 +358,7 @@ services:
       - PG_POOL_MAX=${PG_POOL_MAX:-8}
       - PG_STATEMENT_TIMEOUT_MS=${PG_STATEMENT_TIMEOUT_MS:-15000}
       - PG_QUERY_TIMEOUT_MS=${PG_QUERY_TIMEOUT_MS:-20000}
-      - REDIS_URL=redis://redis:6379
+      - REDIS_URL=redis://app:${REDIS_PASSWORD}@redis:6379
       - JWT_SECRET=${JWT_SECRET}
       - INTERNAL_SERVICE_KEY=${INTERNAL_SERVICE_KEY}
       - RAZORPAY_KEY_ID=${RAZORPAY_KEY_ID}
@@ -402,7 +385,7 @@ services:
     container_name: bharatclap-notification-service
     restart: unless-stopped
     ports:
-      - "5006:5006"
+      - "127.0.0.1:5006:5006"
     environment:
       - PORT=5006
       - NODE_ENV=${NODE_ENV:?NODE_ENV must be set explicitly in the repo-root .env (development|staging|production)}
@@ -411,7 +394,7 @@ services:
       - PG_POOL_MAX=${PG_POOL_MAX:-8}
       - PG_STATEMENT_TIMEOUT_MS=${PG_STATEMENT_TIMEOUT_MS:-15000}
       - PG_QUERY_TIMEOUT_MS=${PG_QUERY_TIMEOUT_MS:-20000}
-      - REDIS_URL=redis://redis:6379
+      - REDIS_URL=redis://app:${REDIS_PASSWORD}@redis:6379
       - JWT_SECRET=${JWT_SECRET}
       - INTERNAL_SERVICE_KEY=${INTERNAL_SERVICE_KEY}
       # Peer URLs (Compose DNS) -- see the note in auth-service.
@@ -434,7 +417,7 @@ services:
     container_name: bharatclap-refund-service
     restart: unless-stopped
     ports:
-      - "5007:5007"
+      - "127.0.0.1:5007:5007"
     environment:
       - PORT=5007
       - NODE_ENV=${NODE_ENV:?NODE_ENV must be set explicitly in the repo-root .env (development|staging|production)}
@@ -443,7 +426,7 @@ services:
       - PG_POOL_MAX=${PG_POOL_MAX:-8}
       - PG_STATEMENT_TIMEOUT_MS=${PG_STATEMENT_TIMEOUT_MS:-15000}
       - PG_QUERY_TIMEOUT_MS=${PG_QUERY_TIMEOUT_MS:-20000}
-      - REDIS_URL=redis://redis:6379
+      - REDIS_URL=redis://app:${REDIS_PASSWORD}@redis:6379
       - JWT_SECRET=${JWT_SECRET}
       - INTERNAL_SERVICE_KEY=${INTERNAL_SERVICE_KEY}
       # Peer URLs (Compose DNS). PAYMENT_SERVICE_URL is the one that was broken in
@@ -468,7 +451,7 @@ services:
     container_name: bharatclap-admin-service
     restart: unless-stopped
     ports:
-      - "5008:5008"
+      - "127.0.0.1:5008:5008"
     environment:
       - PORT=5008
       - NODE_ENV=${NODE_ENV:?NODE_ENV must be set explicitly in the repo-root .env (development|staging|production)}
@@ -477,7 +460,7 @@ services:
       - PG_POOL_MAX=${PG_POOL_MAX:-8}
       - PG_STATEMENT_TIMEOUT_MS=${PG_STATEMENT_TIMEOUT_MS:-15000}
       - PG_QUERY_TIMEOUT_MS=${PG_QUERY_TIMEOUT_MS:-20000}
-      - REDIS_URL=redis://redis:6379
+      - REDIS_URL=redis://app:${REDIS_PASSWORD}@redis:6379
       - JWT_SECRET=${JWT_SECRET}
       - INTERNAL_SERVICE_KEY=${INTERNAL_SERVICE_KEY}
       # Peer URLs (Compose DNS) -- see the note in auth-service.
@@ -518,10 +501,9 @@ services:
       - NOTIFICATION_SERVICE_URL=http://notification-service:5006
       - REFUND_SERVICE_URL=http://refund-service:5007
       - ADMIN_SERVICE_URL=http://admin-service:5008
-      # Cutover switch: set to http://masking-service:5009 to serve /api/masking
-      # from the standalone service; unset keeps booking-service as the target.
-      - MASKING_SERVICE_URL=${MASKING_SERVICE_URL:-}
-      - REDIS_URL=redis://redis:6379
+      # Masking is embedded in booking-service (Stage 2 consolidation).
+      # /api/masking routes through BOOKING_SERVICE_URL.
+      - REDIS_URL=redis://app:${REDIS_PASSWORD}@redis:6379
       # The gateway is the only service that answers browser CORS preflights,
       # so it is the only one that needs the origin list. It is taken from the
       # deployment environment: the file must not ship localhost origins in a
@@ -534,7 +516,6 @@ services:
       - catalog-service
       - provider-service
       - booking-service
-      - masking-service
       - payment-service
       - notification-service
       - refund-service

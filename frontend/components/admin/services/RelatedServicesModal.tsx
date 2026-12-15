@@ -70,7 +70,7 @@ export default function RelatedServicesModal({
       try {
         const [relationsRes, catalogRes] = await Promise.all([
           apiClient.get(`/services/${serviceId}/relations`),
-          apiClient.get('/services?includeInactive=true&limit=500'),
+          apiClient.get('/services/admin?includeInactive=true&limit=500')
         ]);
         if (cancelled) return;
         setRelations(Array.isArray(relationsRes.data) ? relationsRes.data : []);

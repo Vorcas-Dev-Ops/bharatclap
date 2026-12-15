@@ -9,6 +9,8 @@ import {
 import { API_URL, apiClient } from '@/config/api';
 import { authHeaders } from '@/utils/sessionToken';
 import { downloadCsv } from '@/lib/csv';
+import { NUMBER_MONEY } from '@/lib/format';
+import { ADMIN_DATE_RANGE_PRESET_OPTIONS, type AdminDateRangePreset } from '@/lib/labels';
 
 export default function AdminSettlementsPage() {
   const [loading, setLoading] = useState(true);
@@ -25,7 +27,7 @@ export default function AdminSettlementsPage() {
   const [searchTerm, setSearchTerm] = useState<string>('');
   const [actionLoadingId, setActionLoadingId] = useState<string | null>(null);
   const [selectedSettlement, setSelectedSettlement] = useState<any>(null);
-  const [period, setPeriod] = useState<'all' | 'today' | '7days' | '30days' | 'custom'>('all');
+  const [period, setPeriod] = useState<AdminDateRangePreset>('all');
   const [fromDate, setFromDate] = useState<string>('');
   const [toDate, setToDate] = useState<string>('');
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
@@ -273,7 +275,7 @@ export default function AdminSettlementsPage() {
             <span className="text-[10px] font-black uppercase tracking-widest text-gray-400">Pending Hold (3-Day)</span>
             <Clock size={16} />
           </div>
-          <p className="text-xl font-black text-gray-900">₹{Number(stats.totalPendingHold || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</p>
+          <p className="text-xl font-black text-gray-900">₹{Number(stats.totalPendingHold || 0).toLocaleString('en-IN', NUMBER_MONEY)}</p>
           <p className="text-[9px] font-bold text-gray-400">Escrow hold before release</p>
         </div>
 
@@ -282,7 +284,7 @@ export default function AdminSettlementsPage() {
             <span className="text-[10px] font-black uppercase tracking-widest text-gray-400">Ready For Payout</span>
             <ArrowUpRight size={16} />
           </div>
-          <p className="text-xl font-black text-blue-600">₹{Number(stats.totalReadyForPayout || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</p>
+          <p className="text-xl font-black text-blue-600">₹{Number(stats.totalReadyForPayout || 0).toLocaleString('en-IN', NUMBER_MONEY)}</p>
           <p className="text-[9px] font-bold text-blue-400">Verified & approved for transfer</p>
         </div>
 
@@ -291,7 +293,7 @@ export default function AdminSettlementsPage() {
             <span className="text-[10px] font-black uppercase tracking-widest text-gray-400">Total Paid Out</span>
             <CheckCircle2 size={16} />
           </div>
-          <p className="text-xl font-black text-green-600">₹{Number(stats.totalPaid || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</p>
+          <p className="text-xl font-black text-green-600">₹{Number(stats.totalPaid || 0).toLocaleString('en-IN', NUMBER_MONEY)}</p>
           <p className="text-[9px] font-bold text-green-500">Transferred to provider bank</p>
         </div>
 
@@ -300,7 +302,7 @@ export default function AdminSettlementsPage() {
             <span className="text-[10px] font-black uppercase tracking-widest text-gray-400">COD Dues Outstanding</span>
             <Wallet size={16} />
           </div>
-          <p className="text-xl font-black text-purple-600">₹{Number(stats.totalCodOutstanding || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</p>
+          <p className="text-xl font-black text-purple-600">₹{Number(stats.totalCodOutstanding || 0).toLocaleString('en-IN', NUMBER_MONEY)}</p>
           <p className="text-[9px] font-bold text-purple-400">Commission owed by providers</p>
         </div>
       </div>
@@ -314,9 +316,9 @@ export default function AdminSettlementsPage() {
               <div>
                 <h2 className="text-xs font-black uppercase tracking-wider text-amber-800">Bank Verification Holds</h2>
                 <p className="text-[10px] font-bold text-amber-600">
-                  {Number(bankHoldStats?.heldCount || 0)} settlement(s) worth ₹{Number(bankHoldStats?.heldAmount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} across {Number(bankHoldStats?.providerCount || 0)} provider(s)
+                  {Number(bankHoldStats?.heldCount || 0)} settlement(s) worth ₹{Number(bankHoldStats?.heldAmount || 0).toLocaleString('en-IN', NUMBER_MONEY)} across {Number(bankHoldStats?.providerCount || 0)} provider(s)
                   {Number(bankHoldStats?.manualAttentionCount || 0) > 0 && (
-                    <> · {Number(bankHoldStats.manualAttentionCount)} need manual attention (₹{Number(bankHoldStats.manualAttentionAmount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })})</>
+                    <> · {Number(bankHoldStats.manualAttentionCount)} need manual attention (₹{Number(bankHoldStats.manualAttentionAmount || 0).toLocaleString('en-IN', NUMBER_MONEY)})</>
                   )}
                 </p>
               </div>
@@ -413,16 +415,10 @@ export default function AdminSettlementsPage() {
           </div>
           <span className="text-xs font-black text-gray-900 uppercase tracking-wider">Period:</span>
           <div className="flex flex-wrap items-center gap-1 ml-1">
-            {[
-              { id: 'all', label: 'All Time' },
-              { id: 'today', label: 'Today' },
-              { id: '7days', label: '7 Days' },
-              { id: '30days', label: '30 Days' },
-              { id: 'custom', label: 'Custom Range' },
-            ].map(p => (
+            {ADMIN_DATE_RANGE_PRESET_OPTIONS.map(p => (
               <button type="button"
                 key={p.id}
-                onClick={() => setPeriod(p.id as any)}
+                onClick={() => setPeriod(p.id)}
                 className={`px-3 py-1 rounded-lg text-xs font-bold transition-all ${
                   period === p.id
                     ? 'bg-blue-600 text-white shadow-2xs'
@@ -693,15 +689,15 @@ export default function AdminSettlementsPage() {
               </div>
               <div className="flex justify-between text-xs">
                 <span className="font-bold text-gray-500">Gross Amount</span>
-                <span className="font-black text-gray-900">₹{Number(selectedSettlement.gross_amount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+                <span className="font-black text-gray-900">₹{Number(selectedSettlement.gross_amount || 0).toLocaleString('en-IN', NUMBER_MONEY)}</span>
               </div>
               <div className="flex justify-between text-xs">
                 <span className="font-bold text-gray-500">Commission</span>
-                <span className="font-bold text-gray-600">₹{Number(selectedSettlement.commission_amount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+                <span className="font-bold text-gray-600">₹{Number(selectedSettlement.commission_amount || 0).toLocaleString('en-IN', NUMBER_MONEY)}</span>
               </div>
               <div className="flex justify-between text-xs">
                 <span className="font-bold text-gray-500">Net Payable</span>
-                <span className="font-black text-emerald-600">₹{Number(selectedSettlement.net_payable_amount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+                <span className="font-black text-emerald-600">₹{Number(selectedSettlement.net_payable_amount || 0).toLocaleString('en-IN', NUMBER_MONEY)}</span>
               </div>
               <div className="flex justify-between text-xs">
                 <span className="font-bold text-gray-500">Status</span>
@@ -764,7 +760,7 @@ export default function AdminSettlementsPage() {
               <div className="flex justify-between text-xs">
                 <span className="font-bold text-gray-500">Total Net Payout:</span>
                 <span className="font-black text-emerald-600 text-sm">
-                  ₹{Number(settlements.filter(s => selectedIds.includes(s._id)).reduce((sum, s) => sum + (s.net_payable_amount || 0), 0)).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                  ₹{Number(settlements.filter(s => selectedIds.includes(s._id)).reduce((sum, s) => sum + (s.net_payable_amount || 0), 0)).toLocaleString('en-IN', NUMBER_MONEY)}
                 </span>
               </div>
               <div className="flex justify-between text-xs">

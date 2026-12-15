@@ -5,6 +5,7 @@ import { motion } from 'framer-motion';
 import { TrendingUp, TrendingDown, Minus, Trophy, CheckCircle2, CalendarCheck } from 'lucide-react';
 import { authFetch } from '@/utils/authFetch';
 import { API_BASE } from '@/utils/apiBase';
+import { WEEKDAY_LABELS_MON_FIRST } from '@/lib/labels';
 
 
 const WINDOWS = [
@@ -14,7 +15,7 @@ const WINDOWS = [
 ];
 
 const BookingChart: React.FC = () => {
-  const [days, setDays] = useState<string[]>(['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']);
+  const [days, setDays] = useState<string[]>([...WEEKDAY_LABELS_MON_FIRST]);
   const [dates, setDates] = useState<string[]>([]);
   const [currentWeek, setCurrentWeek] = useState<number[]>(Array(7).fill(0));
   const [lastWeek, setLastWeek] = useState<number[]>(Array(7).fill(0));

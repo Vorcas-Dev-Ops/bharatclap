@@ -1,7 +1,7 @@
 import { Request, Response } from 'express';
 import { CollectionRepository } from '../repositories/collectionRepository';
 import { PaymentRepository } from '../repositories/paymentRepository';
-import { sendSuccess, sendError, ErrorCodes, Money } from '@bharatclap/shared';
+import { sendSuccess, sendError, ErrorCodes, Money, isConfirmedCollectionStatus } from '@bharatclap/shared';
 import { getBookingsBatch, resolveCollectionVpa } from '../utils/internalApi';
 import { triggerPaymentEventOutboxFlush } from '../services/paymentEventOutboxPoller';
 
@@ -47,10 +47,8 @@ function amountConsistent(clientAmount: number, authoritative: number): boolean 
  * Statuses from which a collection can never move again. A repeat confirmation
  * from either side must be a no-op, not a transition backwards.
  */
-const COLLECTION_TERMINAL_STATUSES = ['CASH_CONFIRMED', 'VERIFIED', 'CONFIRMED_BY_BOTH'];
-
 function isTerminallyConfirmed(status: string | undefined | null): boolean {
-  return COLLECTION_TERMINAL_STATUSES.includes(String(status || '').toUpperCase());
+  return isConfirmedCollectionStatus(String(status || '').toUpperCase());
 }
 
 /**
@@ -417,7 +415,7 @@ export const initiateCashFallback = async (req: Request, res: Response): Promise
     }
 
     const existingActive = await CollectionRepository.findActiveByBookingId(bId);
-    if (existingActive && ['VERIFIED', 'CONFIRMED_BY_BOTH', 'CASH_CONFIRMED'].includes(existingActive.status)) {
+    if (existingActive && isConfirmedCollectionStatus(existingActive.status)) {
       sendError(res, 400, 'Payment for this booking has already been completed or confirmed.', ErrorCodes.VALIDATION_ERROR);
       return;
     }

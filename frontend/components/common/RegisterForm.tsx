@@ -11,6 +11,7 @@ import Cookies from 'js-cookie';
 import { validateEmail, validatePhone } from "@/utils/validation";
 import { otpDeliveryFailure } from "@/utils/otpDelivery";
 import { setAuthState } from "@/utils/auth";
+import { isAdminSessionRole } from "@/config/adminRoles";
 
 export default function RegisterForm() {
   const router = useRouter();
@@ -148,7 +149,7 @@ export default function RegisterForm() {
         }
       } else {
         // This is an existing user logging in
-        if (data.user.role === "admin") {
+        if (isAdminSessionRole(data.user.role)) {
           router.push("/admin/dashboard");
         } else if (data.user.role === "provider") {
           router.push("/provider/dashboard");

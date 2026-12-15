@@ -17,6 +17,7 @@ import {
   PASSWORD_REGEX,
   PASSWORD_MSG,
 } from '../../middleware/validate';
+import { encrypt, decrypt } from '@bharatclap/shared';
 
 /**
  * Admin ownership handover.
@@ -58,6 +59,22 @@ const isExpired = (expiresAt: Date | string) => new Date(expiresAt).getTime() <=
 
 const clientIp = (req: Request) => req.ip || null;
 
+/**
+ * TOTP secrets are encrypted at rest using AES-256-GCM (shared encryption.ts).
+ * During the migration window, existing plaintext values are still readable.
+ */
+const ENCRYPTED_PREFIX_RE = /^v[123]:/;
+
+const encryptTotpSeed = (seed: string): string => encrypt(seed);
+
+const decryptTotpSeed = (stored: string | null | undefined): string | null => {
+  if (!stored) return null;
+  if (ENCRYPTED_PREFIX_RE.test(stored)) {
+    return decrypt(stored);
+  }
+  return stored;
+};
+
 /** Verifies a live TOTP code and, failing that, a one-time recovery code. */
 async function verifyCurrentFactor(
   admin: NonNullable<Awaited<ReturnType<typeof AdminRepository.findById>>>,
@@ -65,13 +82,17 @@ async function verifyCurrentFactor(
   recoveryCode?: string
 ): Promise<{ ok: boolean; usedRecoveryCode: boolean }> {
   if (code && admin.totp_secret) {
-    const validTotp = speakeasy.totp.verify({
-      secret: admin.totp_secret,
-      encoding: 'base32',
-      token: code,
-      window: 2,
-    });
-    if (validTotp) return { ok: true, usedRecoveryCode: false };
+    // Decrypt the stored TOTP seed for verification.
+    const decryptedSecret = decryptTotpSeed(admin.totp_secret);
+    if (decryptedSecret) {
+      const validTotp = speakeasy.totp.verify({
+        secret: decryptedSecret,
+        encoding: 'base32',
+        token: code,
+        window: 2,
+      });
+      if (validTotp) return { ok: true, usedRecoveryCode: false };
+    }
   }
 
   if (recoveryCode) {
@@ -348,7 +369,7 @@ export const acceptHandover = async (req: Request, res: Response): Promise<void>
       name,
       email,
       passwordHash,
-      pendingTotpSecret: secret.base32,
+      pendingTotpSecret: encryptTotpSeed(secret.base32),
     });
     if (!updated) {
       res.status(409).json({ message: 'This handover code is no longer active.' });
@@ -416,8 +437,16 @@ export const confirmHandover = async (req: Request, res: Response): Promise<void
       return;
     }
 
+    // Decrypt the pending TOTP seed stored during handover acceptance.
+    const pendingSecret = decryptTotpSeed(handover.pending_totp_secret);
+    if (!pendingSecret) {
+      console.error('[HANDOVER] Cannot decrypt pending TOTP secret for handover', handover.id);
+      res.status(500).json({ message: '2FA configuration error' });
+      return;
+    }
+
     const valid = speakeasy.totp.verify({
-      secret: handover.pending_totp_secret,
+      secret: pendingSecret,
       encoding: 'base32',
       token: code,
       window: 2,
@@ -436,7 +465,7 @@ export const confirmHandover = async (req: Request, res: Response): Promise<void
       name: handover.new_name,
       email: handover.new_email,
       passwordHash: handover.new_password_hash,
-      totpSecret: handover.pending_totp_secret,
+      totpSecret: pendingSecret,
       recoveryHashes,
     });
 

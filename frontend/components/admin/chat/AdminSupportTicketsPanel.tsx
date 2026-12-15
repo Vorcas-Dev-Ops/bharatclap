@@ -5,6 +5,7 @@ import {
   Ticket, RefreshCw, AlertCircle, Send, ChevronDown, ChevronUp, User
 } from 'lucide-react';
 import { apiClient } from '@/config/api';
+import { DATETIME_DAY_MONTH_TIME } from '@/lib/format';
 
 interface TicketMsg {
   id: string;
@@ -44,7 +45,7 @@ const STATUS_CLS: Record<string, string> = {
 const fmt = (v?: string) => {
   if (!v) return '';
   const d = new Date(v);
-  return Number.isNaN(d.getTime()) ? '' : d.toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+  return Number.isNaN(d.getTime()) ? '' : d.toLocaleString('en-IN', DATETIME_DAY_MONTH_TIME);
 };
 
 export default function AdminSupportTicketsPanel() {

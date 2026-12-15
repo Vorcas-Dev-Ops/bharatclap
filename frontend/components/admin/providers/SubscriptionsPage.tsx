@@ -7,6 +7,7 @@ import { API_URL } from '@/config/api';
 import { authFetch } from '@/utils/authFetch';
 import SubscriptionManagementModal from './SubscriptionManagementModal';
 import DispatchPauseModal from './DispatchPauseModal';
+import { DATE_SHORT } from '@/lib/format';
 
 export default function SubscriptionsPage() {
   const searchParams = useSearchParams();
@@ -214,7 +215,7 @@ export default function SubscriptionsPage() {
                           const d = new Date(raw);
                           const soon = d.getTime() - Date.now() <= 7 * 86400000;
                           return <span className={soon ? 'text-amber-600' : ''} title={p.subscription_status === 'grace_period' ? 'Grace period ends' : 'Subscription ends'}>
-                            {isNaN(d.getTime()) ? '—' : d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}
+                            {isNaN(d.getTime()) ? '—' : d.toLocaleDateString('en-IN', DATE_SHORT)}
                           </span>;
                         })()}
                       </td>

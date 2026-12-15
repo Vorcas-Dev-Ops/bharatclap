@@ -10,6 +10,8 @@ import {
 
 import { API_URL, apiClient } from "@/config/api";
 import { authHeaders } from "@/utils/sessionToken";
+import { DATE_DAY_MONTH_SHORT } from '@/lib/format';
+import { ADMIN_DATE_RANGE_PRESET_OPTIONS, type AdminDateRangePreset } from '@/lib/labels';
 
 export default function AdminCodCollectionsPage() {
   const [loading, setLoading] = useState(true);
@@ -17,7 +19,7 @@ export default function AdminCodCollectionsPage() {
   const [stats, setStats] = useState<any>({});
   const [searchTerm, setSearchTerm] = useState("");
   const [filterTab, setFilterTab] = useState<'all' | 'overdue' | 'pending' | 'settled'>('all');
-  const [period, setPeriod] = useState<'all' | 'today' | '7days' | '30days' | 'custom'>('all');
+  const [period, setPeriod] = useState<AdminDateRangePreset>('all');
   const [fromDate, setFromDate] = useState<string>('');
   const [toDate, setToDate] = useState<string>('');
 
@@ -283,15 +285,6 @@ export default function AdminCodCollectionsPage() {
     return `₹${Number(num.toFixed(2)).toLocaleString("en-IN")}`;
   };
 
-  if (loading) {
-    return (
-      <div className="flex flex-col items-center justify-center py-32">
-        <div className="animate-spin rounded-full h-10 w-10 border-t-2 border-b-2 border-purple-600 mb-4" />
-        <p className="text-gray-400 font-bold text-sm">Loading COD Collections Workflow...</p>
-      </div>
-    );
-  }
-
   return (
     <div className="space-y-8 animate-in fade-in duration-500 pb-12">
       {/* Header */}
@@ -327,16 +320,10 @@ export default function AdminCodCollectionsPage() {
           </div>
           <span className="text-xs font-black text-gray-900 uppercase tracking-wider">Select Period:</span>
           <div className="flex flex-wrap items-center gap-1.5 ml-2">
-            {[
-              { id: 'all', label: 'All Time' },
-              { id: 'today', label: 'Today' },
-              { id: '7days', label: '7 Days' },
-              { id: '30days', label: '30 Days' },
-              { id: 'custom', label: 'Custom Range' },
-            ].map(p => (
+            {ADMIN_DATE_RANGE_PRESET_OPTIONS.map(p => (
               <button type="button"
                 key={p.id}
-                onClick={() => setPeriod(p.id as any)}
+                onClick={() => setPeriod(p.id)}
                 className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all ${
                   period === p.id
                     ? 'bg-purple-600 text-white shadow-xs'
@@ -589,7 +576,7 @@ export default function AdminCodCollectionsPage() {
                   </td>
                   <td className="px-5 py-3 text-right font-black text-purple-600">₹{Number(Number(s.cod_due_amount || 0).toFixed(2)).toLocaleString("en-IN")}</td>
                   <td className="px-5 py-3 font-bold text-gray-500">
-                    {s.cod_due_by ? new Date(s.cod_due_by).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' }) : '—'}
+                    {s.cod_due_by ? new Date(s.cod_due_by).toLocaleDateString('en-IN', DATE_DAY_MONTH_SHORT) : '—'}
                   </td>
                   <td className="px-5 py-3">
                     <span className={`inline-flex px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider border ${

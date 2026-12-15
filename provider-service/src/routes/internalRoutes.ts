@@ -1,8 +1,27 @@
 import { Router, Request, Response } from 'express';
+import { internalAuth } from '@bharatclap/shared';
 import { emitToUser, emitTrackingEnded, emitBroadcast } from '../services/socketService';
 import { getDb } from '../config/db';
 
 const router = Router();
+
+/**
+ * Every route in this file is service-to-service only.
+ *
+ * The guard is the shared `internalAuth` middleware rather than a key check
+ * copied into each handler, because the copies drifted apart:
+ * `/lead-refund` used `if (internalKey && providedKey !== internalKey)`, which
+ * FAILED OPEN when INTERNAL_SERVICE_KEY was not set — the one route in this
+ * file that moves money was the one route an unconfigured deployment left
+ * public. The others compared the key with `!==` (a timing side channel) and
+ * answered 403 where the shared middleware answers 401.
+ *
+ * `internalAuth` is fail-closed on every count: a missing INTERNAL_SERVICE_KEY
+ * is a 500, a missing header is a 401, and the comparison itself is
+ * constant-time. One `router.use` also means a route added to this file
+ * later cannot silently ship without the guard.
+ */
+router.use(internalAuth);
 
 /**
  * Internal service-to-service endpoint.
@@ -13,19 +32,6 @@ const router = Router();
  * Body: { userId: string, event: string, data: object }
  */
 router.post('/emit', (req: Request, res: Response): void => {
-  const internalKey = process.env.INTERNAL_SERVICE_KEY;
-
-  if (!internalKey) {
-    res.status(503).json({ message: 'Service misconfigured: internal key not set' });
-    return;
-  }
-
-  const providedKey = req.headers['x-internal-service-key'];
-  if (!providedKey || providedKey !== internalKey) {
-    res.status(403).json({ message: 'Forbidden: invalid or missing internal service key' });
-    return;
-  }
-
   const { userId, event, data } = req.body;
 
   if (!userId || !event) {
@@ -47,18 +53,6 @@ router.post('/emit', (req: Request, res: Response): void => {
  * Body: { channel: 'customers'|'providers'|'all', event: string, data: object }
  */
 router.post('/emit-broadcast', (req: Request, res: Response): void => {
-  const internalKey = process.env.INTERNAL_SERVICE_KEY;
-  if (!internalKey) {
-    res.status(503).json({ message: 'Service misconfigured: internal key not set' });
-    return;
-  }
-
-  const providedKey = req.headers['x-internal-service-key'];
-  if (!providedKey || providedKey !== internalKey) {
-    res.status(403).json({ message: 'Forbidden: invalid or missing internal service key' });
-    return;
-  }
-
   const { channel, event, data } = req.body;
   if (!event) {
     res.status(400).json({ message: 'event is required' });
@@ -82,12 +76,6 @@ router.post('/emit-broadcast', (req: Request, res: Response): void => {
  * Body: { providerId: string, isBusy?: boolean, availability_status?: string }
  */
 router.post('/provider/status', async (req: Request, res: Response): Promise<void> => {
-  const internalKey = process.env.INTERNAL_SERVICE_KEY;
-  if (!internalKey || req.headers['x-internal-service-key'] !== internalKey) {
-    res.status(403).json({ message: 'Forbidden: invalid or missing internal service key' });
-    return;
-  }
-
   const { providerId, isBusy, availability_status } = req.body;
   if (!providerId) {
     res.status(400).json({ message: 'providerId is required' });
@@ -130,12 +118,6 @@ router.post('/provider/status', async (req: Request, res: Response): Promise<voi
  * Body: { booking_id: string }
  */
 router.post('/booking/cleanup-tracking', (req: Request, res: Response): void => {
-  const internalKey = process.env.INTERNAL_SERVICE_KEY;
-  if (!internalKey || req.headers['x-internal-service-key'] !== internalKey) {
-    res.status(403).json({ message: 'Forbidden: invalid or missing internal service key' });
-    return;
-  }
-
   const { booking_id } = req.body;
   if (booking_id) {
     emitTrackingEnded(booking_id.toString());
@@ -152,12 +134,6 @@ router.post('/booking/cleanup-tracking', (req: Request, res: Response): void => 
  * Body: { bookingIds: string[] }
  */
 router.post('/job-requests/expire-batch', async (req: Request, res: Response): Promise<void> => {
-  const internalKey = process.env.INTERNAL_SERVICE_KEY;
-  if (!internalKey || req.headers['x-internal-service-key'] !== internalKey) {
-    res.status(403).json({ message: 'Forbidden: invalid or missing internal service key' });
-    return;
-  }
-
   const { bookingIds } = req.body;
   if (!Array.isArray(bookingIds) || bookingIds.length === 0) {
     res.json({ expired: 0 });
@@ -183,18 +159,10 @@ router.post('/job-requests/expire-batch', async (req: Request, res: Response): P
 /**
  * Internal service-to-service endpoint for stage-based lead refund on booking cancellation.
  *
- * POST /api/providers/internal/lead-refund
+ * POST /api/internal/lead-refund
  */
 router.post('/lead-refund', async (req: Request, res: Response): Promise<void> => {
   try {
-    const internalKey = process.env.INTERNAL_SERVICE_KEY;
-    const providedKey = req.headers['x-internal-service-key'];
-
-    if (internalKey && providedKey !== internalKey) {
-      res.status(403).json({ message: 'Forbidden: invalid or missing internal service key' });
-      return;
-    }
-
     const idempotencyKey = (req.headers['x-idempotency-key'] as string) || req.body.idempotency_key;
     const correlationId = (req.headers['x-correlation-id'] as string) || req.body.correlation_id;
 
@@ -232,12 +200,6 @@ router.post('/lead-refund', async (req: Request, res: Response): Promise<void> =
  * Body: { providerId: string, rating: number, reviewId: string }
  */
 router.post('/provider/submit-rating', async (req: Request, res: Response): Promise<void> => {
-  const internalKey = process.env.INTERNAL_SERVICE_KEY;
-  if (!internalKey || req.headers['x-internal-service-key'] !== internalKey) {
-    res.status(403).json({ message: 'Forbidden: invalid or missing internal service key' });
-    return;
-  }
-
   const { providerId, rating, reviewId, bookingId } = req.body;
   if (!providerId || !reviewId || typeof rating !== 'number' || rating < 1 || rating > 5) {
     res.status(400).json({ message: 'providerId, reviewId, and rating (1-5) are required' });
@@ -326,12 +288,6 @@ router.post('/provider/submit-rating', async (req: Request, res: Response): Prom
  * Body: { providerId: string }  (provider doc id, legacy id, or auth user id)
  */
 router.post('/provider/recompute-rating', async (req: Request, res: Response): Promise<void> => {
-  const internalKey = process.env.INTERNAL_SERVICE_KEY;
-  if (!internalKey || req.headers['x-internal-service-key'] !== internalKey) {
-    res.status(403).json({ message: 'Forbidden: invalid or missing internal service key' });
-    return;
-  }
-
   const providerRef = req.body?.providerId || req.body?.providerUserId;
   if (!providerRef) {
     res.status(400).json({ message: 'providerId is required' });

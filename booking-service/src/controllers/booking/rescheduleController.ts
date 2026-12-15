@@ -18,7 +18,7 @@
 import { Response } from 'express';
 import { AuthRequest } from '../../middleware/authMiddleware';
 import { getDb } from '../../config/db';
-import { withTransaction } from '@bharatclap/shared';
+import { withTransaction, RESCHEDULE_ELIGIBLE_BOOKING_STATUSES } from '@bharatclap/shared';
 import {
   BookingAmendmentRepository,
   TERMINAL_STATUSES,
@@ -48,10 +48,12 @@ const QUOTE_VALIDITY_MINUTES = Number(process.env.AMENDMENT_QUOTE_VALIDITY_MINUT
 const PREP_BUFFER_MINUTES = Number(process.env.AMENDMENT_SERVICE_PREP_BUFFER_MINUTES) || 15;
 const VALID_REASONS = ['different_time', 'professional_requested'];
 
-/** Pre-service-start statuses a customer may reschedule from (mirrors the
- *  naive lifecycleController gate). Starting the service closes the gate; the
- *  TERMINAL_STATUSES CAS guard in applyScopeChange is the hard backstop. */
-export const RESCHEDULE_ELIGIBLE = ['pending', 'provider_searching', 'accepted'];
+/** Pre-service-start statuses a customer may reschedule from. Starting the
+ *  service closes the gate; the TERMINAL_STATUSES CAS guard in applyScopeChange
+ *  is the hard backstop. ponytail: the list itself is shared, because the naive
+ *  lifecycleController gate reads the same one — this is the mutable copy that
+ *  this module's `.includes` calls need. */
+export const RESCHEDULE_ELIGIBLE: string[] = [...RESCHEDULE_ELIGIBLE_BOOKING_STATUSES];
 
 const fail = (res: Response, status: number, message: string, error?: string): void => {
   res.status(status).json({ error: error || 'RESCHEDULE_ERROR', message });

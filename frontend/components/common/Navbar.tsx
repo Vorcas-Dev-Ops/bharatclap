@@ -42,6 +42,7 @@ import { useAuth } from '@/context/AuthContext';
 import { apiClient } from "@/config/api";
 import { connectSocket } from "@/services/socket";
 import { hasStoredSession } from "@/utils/sessionToken";
+import { isAdminSessionRole } from "@/config/adminRoles";
 
 const Navbar = () => {
   const [isLocationModalOpen, setIsLocationModalOpen] = useState(false);
@@ -257,7 +258,7 @@ const Navbar = () => {
 
   const mainNavItems = [
     { icon: Home, label: "Home", href: "/" },
-    ...(user?.role === "admin" || user?.role === "super_admin"
+    ...(isAdminSessionRole(user?.role)
       ? [{ icon: Briefcase, label: "Admin Dashboard", href: "/admin/dashboard" }]
       : []
     ),
@@ -289,7 +290,7 @@ const Navbar = () => {
   ];
 
   const profileMenuItems = [
-    ...(user?.role === "admin" || user?.role === "super_admin"
+    ...(isAdminSessionRole(user?.role)
       ? [{ icon: Briefcase, label: "Admin Dashboard", href: "/admin/dashboard" }]
       : []
     ),

@@ -12,6 +12,7 @@
  */
 import { getDb } from '../config/db';
 import { RecurrencePlanFields } from '../utils/recurrence';
+import type { RecurringFrequency } from '@bharatclap/shared';
 
 /** Something that can run a parameterised query: the pg Pool or a PoolClient. */
 export interface Queryable {
@@ -24,7 +25,7 @@ export interface CreateRecurringPlanInput {
   rawUserId: string;
   subserviceId: string;
   addressId: string;
-  frequency: 'daily' | 'weekly' | 'monthly';
+  frequency: RecurringFrequency;
   daysOfWeek?: number[] | null;
   dayOfMonth?: number | null;
   /** 'HH:MM' or 'HH:MM:SS' (local to `timezone`). */

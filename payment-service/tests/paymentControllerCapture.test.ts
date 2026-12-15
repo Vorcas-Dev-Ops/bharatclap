@@ -14,7 +14,12 @@ const mockFindByTransactionId = jest.fn();
 const mockFetchPayment = jest.fn();
 const mockFetchOrder = jest.fn();
 
+// The shared barrel stays real apart from the two members this suite controls:
+// `Money` (deterministic paise arithmetic) and `postPaymentCaptured` (it
+// writes ledger rows). Listing the barrel's members by hand is what let a
+// controller import break its suite, so the real module is spread in here.
 jest.mock('@bharatclap/shared', () => {
+  const actual = jest.requireActual('@bharatclap/shared');
   const build = (value: any) => {
     const num = Number(value);
     return {
@@ -26,6 +31,8 @@ jest.mock('@bharatclap/shared', () => {
     };
   };
   return {
+    __esModule: true,
+    ...actual,
     Money: {
       from: (value: any) => build(value),
       fromPaise: (value: any) => build(Number(value) / 100),

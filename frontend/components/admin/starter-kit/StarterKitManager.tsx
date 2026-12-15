@@ -3,6 +3,8 @@
 import React, { useState } from 'react';
 import { motion } from 'framer-motion';
 import { Settings, ClipboardList, PackageCheck, Wallet, Banknote, UserMinus, FileImage, Edit3, X, Save } from 'lucide-react';
+import { useStarterKitPermissions, STARTER_KIT_PERMISSIONS } from './permissions';
+import ReadOnlyNotice from './ReadOnlyNotice';
 import ConfigurationTab from './tabs/ConfigurationTab';
 import KitPickupsTab from './tabs/KitPickupsTab';
 import KitCollectionTab from './tabs/KitCollectionTab';
@@ -15,6 +17,18 @@ import SettlementsManagerTab from './tabs/SettlementsManagerTab';
 export default function StarterKitManager() {
   const [activeTab, setActiveTab] = useState('collection');
   const [isEditingConfig, setIsEditingConfig] = useState(false);
+
+  // The write actions on this screen are gated by the SAME cells their
+  // endpoints are guarded by in provider-service. A read-only admin
+  // (support_admin holds providers:view but not providers:update) reads the
+  // screen and finds no Edit button — the API would have refused the request
+  // anyway, so the control is not offered in the first place.
+  const { canManage } = useStarterKitPermissions();
+
+  // The stored flag may survive a permission change mid-session, so the
+  // EFFECTIVE state is the conjunction: without `providers:update` the form
+  // is not editable and no Save button is rendered at all.
+  const editingConfig = isEditingConfig && canManage;
 
   const tabs = [
     { id: 'collection', label: 'Kit Collection Hub', icon: PackageCheck },
@@ -70,9 +84,9 @@ export default function StarterKitManager() {
           </div>
 
           {/* Right: Edit Configuration Button (EXACT SAME ROW) */}
-          {activeTab === 'configuration' && (
+          {activeTab === 'configuration' && canManage && (
             <div className="shrink-0">
-              {!isEditingConfig ? (
+              {!editingConfig ? (
                 <button 
                   type="button"
                   onClick={() => setIsEditingConfig(true)} 
@@ -108,6 +122,12 @@ export default function StarterKitManager() {
       </div>
 
       {/* ── TAB CONTENT ── */}
+      {/* A read-only admin sees the screen but no write actions — say why, so the
+          missing buttons read as the permission model rather than a broken page. */}
+      {activeTab !== 'settlements' && !canManage && (
+        <ReadOnlyNotice permission={STARTER_KIT_PERMISSIONS.manage} />
+      )}
+
       <motion.div
         key={activeTab}
         initial={{ opacity: 0, y: 6 }}
@@ -116,9 +136,9 @@ export default function StarterKitManager() {
       >
         {activeTab === 'collection' && <KitCollectionTab />}
         {activeTab === 'configuration' && (
-          <ConfigurationTab 
-            isEditing={isEditingConfig} 
-            setIsEditing={setIsEditingConfig} 
+          <ConfigurationTab
+            isEditing={editingConfig}
+            setIsEditing={setIsEditingConfig}
           />
         )}
         {activeTab === 'tracking' && <KitTrackingTab />}
